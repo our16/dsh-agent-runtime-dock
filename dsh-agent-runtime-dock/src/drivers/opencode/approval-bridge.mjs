@@ -28,6 +28,9 @@ export class OpenCodeApprovalBridge {
     this.auditIds = []
     this.inFlight = new Map()
     this.mismatches = []
+    this.isHostToolPermission = options.isHostToolPermission ?? (() => false)
+    this.autoAllowedHostPermissions = []
+    this._autoAllowedHostPermissionIds = new Set()
     this.disposed = false
     this.manager = new PendingInteractionManager({
       defaultTimeoutMs: options.timeoutMs ?? 60_000,
@@ -46,6 +49,26 @@ export class OpenCodeApprovalBridge {
     const payload = canonical?.payload ?? {}
     const nativeRequestId = payload.requestId
     if (typeof nativeRequestId !== 'string' || nativeRequestId.length === 0) return undefined
+    // Host Tool namespace (dsh_<rawName>): OpenCode may ask permission under a
+    // wildcard ask rule, but DSH ApprovalService is the ONLY approval authority
+    // for host tools. Answer transport-level once without creating approval/asked.
+    if (this.isHostToolPermission?.(payload.toolName) === true) {
+      if (!this._autoAllowedHostPermissionIds.has(nativeRequestId)) {
+        this._autoAllowedHostPermissionIds.add(nativeRequestId)
+        const record = { nativeRequestId, toolName: payload.toolName, decision: 'once', at: Date.now() }
+        this.autoAllowedHostPermissions.push(record)
+        try {
+          this.adapter?.emitCanonical?.('driver.raw', {
+            nativeType: 'host-tool.permission-auto-allowed',
+            native: { runtime: 'opencode', type: 'host-tool.permission-auto-allowed', raw: record },
+          })
+        } catch { /* diagnostics are contained */ }
+        await this._reply(nativeRequestId, 'once').catch((error) => {
+          this.recordMismatch({ nativeRequestId, reason: 'HOST_TOOL_AUTO_ALLOW_FAILED', message: String(error?.message ?? error) })
+        })
+      }
+      return undefined
+    }
     if (this.manager.getByNativeRequestId(nativeRequestId) !== undefined) return undefined
     const projection = this.adapter?.projection
     const turn = projection?.turn ?? 0
@@ -181,6 +204,7 @@ export class OpenCodeApprovalBridge {
       })),
       inFlight: this.inFlight.size,
       mismatches: [...this.mismatches],
+      autoAllowedHostPermissions: [...this.autoAllowedHostPermissions],
     }
   }
 

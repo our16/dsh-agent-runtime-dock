@@ -69,12 +69,13 @@ export function mapOpenCodeEvent(event, state = {}) {
     case 'session.text.ended':
       return [wrap('agent.message.completed', { itemId: data.assistantMessageID, text: data.text ?? '', turn, step })]
     case 'session.tool.called':
-    case 'session.tool.input.ended':
-      return [wrap('tool.started', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', input: data.input, turn, step })]
+      // OpenCode's session.tool.called payload has no name (B2.3.1 Q1).
+      // Use the name observed on session.tool.input.started for the same id.
+      return [wrap('tool.started', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', input: data.input, turn, step })]
     case 'session.tool.success':
-      return [wrap('tool.completed', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', result: data.content, turn, step })]
+      return [wrap('tool.completed', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', result: data.content, turn, step })]
     case 'session.tool.failed':
-      return [wrap('tool.failed', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', error: data.error, turn, step })]
+      return [wrap('tool.failed', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', error: data.error, turn, step })]
     case 'session.execution.succeeded':
       return [wrap('turn.completed', { turn, reason: { kind: 'completed' } })]
     case 'session.execution.failed':
@@ -263,9 +264,15 @@ export class DshEventProjection {
         this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
         return
       case 'driver.raw':
-      default:
-        this._record(OPENCODE_RAW_RECORD_TYPE, { type: native?.type ?? 'unknown', id: native?.id, data: redact(native?.raw ?? payload, this.secrets) })
+      default: {
+        // Omit an absent native id: DSH appendPluginRecord rejects an own
+        // `id: undefined` as non-lossless JSON, which silently dropped generic
+        // driver.raw records emitted without a native event id.
+        const record = { type: native?.type ?? 'unknown', data: redact(native?.raw ?? payload, this.secrets) }
+        if (native?.id !== undefined) record.id = native.id
+        this._record(OPENCODE_RAW_RECORD_TYPE, record)
         return
+      }
     }
   }
 }
@@ -286,6 +293,7 @@ export class OpenCodeEventAdapter {
     this.state = { turn: 0, step: 1 }
     this.canonicalEvents = []
     this.trackedSteers = new Map()
+    this.toolNames = new Map()
     this.lastTurnCompleted = false
     this.resolvedApprovals = new Set()
   }
@@ -325,7 +333,10 @@ export class OpenCodeEventAdapter {
   ingest(event) {
     const sessionID = event?.data?.sessionID
     if (typeof sessionID === 'string' && this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
-    const inputs = mapOpenCodeEvent(event, { ...this.state, trackedSteers: this.trackedSteers })
+    if (event?.type === 'session.tool.input.started' && typeof event.data?.id === 'string' && typeof event.data?.name === 'string') {
+      this.toolNames.set(event.data.id, event.data.name)
+    }
+    const inputs = mapOpenCodeEvent(event, { ...this.state, trackedSteers: this.trackedSteers, toolNames: this.toolNames })
     const results = []
     for (const input of inputs) {
       if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue

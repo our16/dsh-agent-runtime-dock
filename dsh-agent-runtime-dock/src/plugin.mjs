@@ -116,6 +116,7 @@ export async function apply(ctx, config = {}) {
       driverId: openCodeDriverId,
       runtimeId: 'opencode',
       approvalTimeoutMs: config.openCode?.approvalTimeoutMs,
+      maxParallelToolCalls: config.openCode?.maxParallelToolCalls ?? config.maxParallelToolCalls ?? 1,
     })
     dock.registerDriver(openCodeDriver)
     ctx.effect(() => () => openCodeDriver.dispose(), 'agentRuntimeDock.openCodeDriver.dispose()')

@@ -64,7 +64,8 @@ export class HostToolMcpServer {
     this.disposed = false
     this.sessions = new Map()
     this.inFlightCalls = 0
-    this.stats = { requests: 0, initialize: 0, toolsList: 0, toolCalls: 0, toolCallRejected: 0, ping: 0, notifications: 0, cancelledNotifications: 0, authFailures: 0, sessionsCreated: 0, sessionsDeleted: 0 }
+    this.pendingCalls = new Map()
+    this.stats = { requests: 0, initialize: 0, toolsList: 0, toolCalls: 0, toolCallRejected: 0, ping: 0, notifications: 0, cancelledNotifications: 0, cancelledNotificationsMatched: 0, httpAborts: 0, sessionAborts: 0, duplicateRequestIds: 0, authFailures: 0, sessionsCreated: 0, sessionsDeleted: 0 }
     this._disposing = undefined
   }
 
@@ -133,6 +134,7 @@ export class HostToolMcpServer {
       this._sendJson(res, 404, { jsonrpc: '2.0', id: null, error: { code: MCP_JSONRPC_ERRORS.INVALID_REQUEST, message: 'unknown or missing mcp-session-id' } })
       return
     }
+    this._abortSessionCalls(session.id, 'MCP session deleted')
     this.sessions.delete(session.id)
     this.stats.sessionsDeleted += 1
     res.writeHead(204); res.end()
@@ -161,6 +163,30 @@ export class HostToolMcpServer {
     })
   }
 
+  _pendingKey(sessionId, requestId) { return sessionId + '\u0000' + typeof requestId + ':' + String(requestId) }
+
+  _abortPending(pending, reason) {
+    if (pending === undefined || pending.controller.signal.aborted) return false
+    pending.controller.abort(new Error(reason))
+    return true
+  }
+
+  _abortSessionCalls(sessionId, reason) {
+    let count = 0
+    for (const pending of [...this.pendingCalls.values()]) {
+      if (pending.sessionId !== sessionId) continue
+      if (this._abortPending(pending, reason)) count += 1
+    }
+    if (count > 0) this.stats.sessionAborts += count
+    return count
+  }
+
+  /** Abort every in-flight tools/call controller (dispose/interrupt hook). */
+  abortAll(reason = 'MCP server aborted in-flight calls') {
+    let count = 0
+    for (const pending of [...this.pendingCalls.values()]) if (this._abortPending(pending, reason)) count += 1
+    return count
+  }
   async _handleMessage(message, req, res) {
     const isNotification = !Object.hasOwn(message, 'id') || message.id === undefined
     const id = Object.hasOwn(message, 'id') ? message.id : null
@@ -170,7 +196,17 @@ export class HostToolMcpServer {
     }
     if (isNotification) {
       this.stats.notifications += 1
-      if (message.method === 'notifications/cancelled') this.stats.cancelledNotifications += 1
+      if (message.method === 'notifications/cancelled') {
+        this.stats.cancelledNotifications += 1
+        const requestId = message.params?.requestId
+        const sid = req.headers['mcp-session-id']
+        if (typeof sid === 'string' && (typeof requestId === 'number' || typeof requestId === 'string')) {
+          const pending = this.pendingCalls.get(this._pendingKey(sid, requestId))
+          if (pending !== undefined && this._abortPending(pending, 'MCP notifications/cancelled')) {
+            this.stats.cancelledNotificationsMatched += 1
+          }
+        }
+      }
       res.writeHead(202); res.end()
       return
     }
@@ -223,14 +259,36 @@ export class HostToolMcpServer {
         this._sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: MCP_JSONRPC_ERRORS.TOOL_NOT_IMPLEMENTED, message: TOOL_CALL_NOT_IMPLEMENTED_MESSAGE } }, { 'mcp-session-id': session.id })
         return
       }
+      const key = this._pendingKey(session.id, id)
+      if (this.pendingCalls.has(key)) {
+        this.stats.duplicateRequestIds += 1
+        this._sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: MCP_JSONRPC_ERRORS.INVALID_REQUEST, message: 'duplicate in-flight JSON-RPC request id' } }, { 'mcp-session-id': session.id })
+        return
+      }
       this.inFlightCalls += 1
+      const controller = new AbortController()
+      const pending = { key, requestId: id, sessionId: session.id, controller, startedAt: Date.now() }
+      this.pendingCalls.set(key, pending)
+      let completed = false
+      const abortOnHttpClose = () => {
+        if (completed) return
+        if (this._abortPending(pending, 'MCP HTTP response/request closed before completion')) this.stats.httpAborts += 1
+      }
+      res.once('close', abortOnHttpClose)
+      req.once('aborted', abortOnHttpClose)
       try {
-        const result = await this.onToolCall(message.params ?? {}, { session })
+        const result = await this.onToolCall(message.params ?? {}, { session, requestId: id, signal: controller.signal })
+        completed = true
         this._sendJson(res, 200, { jsonrpc: '2.0', id, result }, { 'mcp-session-id': session.id })
       } catch (error) {
+        completed = true
         const code = Number.isInteger(error?.jsonRpcCode) ? error.jsonRpcCode : MCP_JSONRPC_ERRORS.INTERNAL
         this._sendJson(res, 200, { jsonrpc: '2.0', id, error: { code, message: String(error?.message ?? error) } }, { 'mcp-session-id': session.id })
       } finally {
+        completed = true
+        res.removeListener('close', abortOnHttpClose)
+        req.removeListener('aborted', abortOnHttpClose)
+        this.pendingCalls.delete(key)
         this.inFlightCalls -= 1
       }
       return
@@ -258,6 +316,7 @@ export class HostToolMcpServer {
       running: this.server !== undefined && this.disposed === false,
       sessionCount: this.sessions.size,
       inFlightCalls: this.inFlightCalls,
+      pendingCalls: this.pendingCalls.size,
       stats: { ...this.stats },
     }
   }
@@ -269,6 +328,7 @@ export class HostToolMcpServer {
 
   async _disposeOnce() {
     this.disposed = true
+    this.abortAll('MCP server disposed')
     this.sessions.clear()
     const server = this.server
     this.server = undefined

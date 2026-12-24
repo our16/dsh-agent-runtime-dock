@@ -152,3 +152,118 @@ test('B2.3.2 MCP server: in-flight tracking works for a future handler and dispo
   assert.equal(server.snapshot().running, false)
   await assert.rejects(() => fetch(server.url, { signal: AbortSignal.timeout(1000) }))
 })
+test('B2.3.4 MCP server: notifications/cancelled aborts only the matching session+requestId and settles the handler', async () => {
+  const calls = []
+  const gate = Promise.withResolvers()
+  const { server } = await start({
+    serverOptions: {
+      onToolCall: async (params, ctx) => {
+        const record = { id: params.arguments?.id, signal: ctx.signal, abortedAt: undefined }
+        ctx.signal.addEventListener('abort', () => { record.abortedAt = Date.now(); gate.resolve() }, { once: true })
+        calls.push(record)
+        await Promise.race([new Promise((resolve) => ctx.signal.addEventListener('abort', resolve, { once: true })), new Promise((resolve) => setTimeout(resolve, 3000))])
+        return { content: [{ type: 'text', text: 'settled:' + params.arguments?.id }], isError: ctx.signal.aborted }
+      },
+    },
+  })
+  try {
+    const session = await initialize(server)
+    const secondSession = await initialize(server)
+    const first = rpc(server, 'tools/call', { name: 'alpha', arguments: { id: 'first' } }, { id: 201, session })
+    const second = rpc(server, 'tools/call', { name: 'alpha', arguments: { id: 'second' } }, { id: 201, session: secondSession })
+    const deadline = Date.now() + 2000
+    while (calls.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(calls.length, 2)
+    const wrongSession = await rpc(server, 'notifications/cancelled', { requestId: 201, reason: 'wrong session' }, { session: 'other-session', notification: true })
+    assert.equal(wrongSession.status, 202)
+    assert.equal(calls[0].signal.aborted, false)
+    assert.equal(calls[1].signal.aborted, false)
+    const cancel = await rpc(server, 'notifications/cancelled', { requestId: 201, reason: 'test cancel' }, { session, notification: true })
+    assert.equal(cancel.status, 202)
+    assert.equal(calls[0].signal.aborted, true, 'first session request is aborted')
+    assert.equal(calls[1].signal.aborted, false, 'same numeric id in another session is untouched')
+    const firstResult = await first
+    assert.equal(firstResult.body.result.isError, true)
+    assert.equal(firstResult.body.result.content[0].text, 'settled:first')
+    assert.equal(server.stats.cancelledNotificationsMatched, 1)
+    assert.equal(server.inFlightCalls, 1)
+    assert.equal(secondSession === session, false)
+    // Let the second request finish on its own timeout/abort path.
+    server.abortAll('test cleanup')
+    await second
+    assert.equal(server.pendingCalls.size, 0)
+    assert.equal(server.inFlightCalls, 0)
+  } finally { await server.dispose() }
+})
+
+test('B2.3.4 MCP server: an aborted HTTP client closes the matching call signal (no notification required)', async () => {
+  const calls = []
+  const { server } = await start({
+    serverOptions: {
+      onToolCall: async (params, ctx) => {
+        calls.push(ctx.signal)
+        await new Promise((resolve) => {
+          if (ctx.signal.aborted) return resolve()
+          ctx.signal.addEventListener('abort', resolve, { once: true })
+          setTimeout(resolve, 3000)
+        })
+        return { content: [{ type: 'text', text: 'aborted' }], isError: true }
+      },
+    },
+  })
+  try {
+    const session = await initialize(server)
+    const controller = new AbortController()
+    const pending = fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + server.bearerToken, 'mcp-session-id': session }, body: JSON.stringify({ jsonrpc: '2.0', id: 301, method: 'tools/call', params: { name: 'alpha', arguments: {} } }), signal: controller.signal }).catch((error) => error)
+    const deadline = Date.now() + 2000
+    while (calls.length < 1 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].aborted, false)
+    controller.abort()
+    await pending
+    const deadline2 = Date.now() + 2000
+    while (!calls[0].aborted && Date.now() < deadline2) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(calls[0].aborted, true)
+    assert.equal(server.stats.httpAborts >= 1, true)
+    assert.equal(server.pendingCalls.size, 0)
+    assert.equal(server.inFlightCalls, 0)
+  } finally { await server.dispose() }
+})
+
+test('B2.3.4 MCP server: DELETE/abortAll cancel pending calls and duplicate in-flight JSON-RPC ids are rejected', async () => {
+  const calls = []
+  const release = Promise.withResolvers()
+  const { server } = await start({
+    serverOptions: {
+      onToolCall: async (params, ctx) => {
+        calls.push({ signal: ctx.signal, id: params.arguments?.id })
+        await Promise.race([release.promise, new Promise((resolve) => ctx.signal.addEventListener('abort', resolve, { once: true }))])
+        return { content: [{ type: 'text', text: 'done' }], isError: false }
+      },
+    },
+  })
+  try {
+    const session = await initialize(server)
+    const pending = rpc(server, 'tools/call', { name: 'alpha', arguments: { id: 'delete-me' } }, { id: 401, session })
+    const deadline = Date.now() + 2000
+    while (calls.length < 1 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(calls.length, 1)
+    const duplicate = await rpc(server, 'tools/call', { name: 'alpha', arguments: {} }, { id: 401, session })
+    assert.equal(duplicate.body.error.code, -32600)
+    assert.equal(server.stats.duplicateRequestIds, 1)
+    const del = await fetch(server.url, { method: 'DELETE', headers: { authorization: 'Bearer ' + server.bearerToken, 'mcp-session-id': session } })
+    assert.equal(del.status, 204)
+    assert.equal(calls[0].signal.aborted, true)
+    assert.equal(server.stats.sessionAborts, 1)
+    await pending
+    assert.equal(server.pendingCalls.size, 0)
+
+    const session2 = await initialize(server)
+    const pending2 = rpc(server, 'tools/call', { name: 'alpha', arguments: { id: 'abort-all' } }, { id: 402, session: session2 })
+    while (calls.length < 2) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.equal(server.abortAll('test abort all'), 1)
+    assert.equal(calls[1].signal.aborted, true)
+    await pending2
+    assert.equal(server.pendingCalls.size, 0)
+  } finally { release.resolve(); await server.dispose() }
+})
