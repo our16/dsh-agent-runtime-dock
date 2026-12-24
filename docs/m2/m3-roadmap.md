@@ -2,6 +2,8 @@
 
 > 前置：M2 已完成 Runtime Management 基础设施（Registry/CLI Discovery/Health/Model Resolver/Adapters/Binding/Launcher/Management API/独立控制台/OpenCode Spike），完整测试 71/71、真实环境 14/14、独立 Profile 17/17。
 > 本文档替代旧版 `docs/07` 中“M2 直接做 Claude Driver”的安排：按新要求，外部 Driver 先行验证对象改为 **OpenCode**，Claude/Pi 后移；UI 需从独立控制台迁移进 DSH 原生设置页。
+>
+> **2026-12-25 最新状态：M3 OpenCode 最小可靠阶段 PASS，正式进入 M4 Claude Driver。** 验收 [`docs/m3/m3-acceptance-report.md`](../m3/m3-acceptance-report.md)；全量 149/149，真实 DSH CLI Profile 19/19；五项完整能力/P2/P3 后置见 [`docs/m3/m3-technical-debt.md`](../m3/m3-technical-debt.md)；M4 入口 [`docs/m4/README.md`](../m4/README.md)。以下旧表/门禁保留为历史设计追溯，未完成的 Question Bridge、跨进程恢复、原生 settings UI、完整能力增强不阻塞 M4。
 
 ## 1. 与用户 M2 阶段表的对应
 
@@ -132,3 +134,7 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 > **M3-B2.3.1 Host Tool Bridge 协议 Spike（2026-12-25，报告 `docs/m3/m3-b2.3.1-host-tool-bridge-spike.md`）**：8 项协议验证完成（Q1 ocCallId 无可靠关联 FAIL、Q2 permission PASS、Q3 scope PASS、Q4 cancel/timeout 通知 PASS、Q5 timeout/quiescence PASS、Q6 tools/list_changed 不生效 FAIL→reconnect 可刷新、Q7 log PASS、Q8 image PARTIAL）；未修改生产代码，`compatLevel` 保持 L1。
 >
 > **M3-B2.3.2 Host Tool Bridge Discovery（2026-12-25，报告 `docs/m3/m3-b2.3.2-host-tool-discovery.md`）**：每 Runtime 独立 MCP Server（`127.0.0.1:0` + bearer）、facade 不可变快照、自动 `dsh_` 前缀与 `codemode:false`、`tools/change` → 安全边界 `disconnect`+`connect`、snapshotVersion/connectionGeneration 会话固定、dispose 清理完成；**探针证明 disconnect 会杀在途 tools/call，故 active turn/在途调用期间禁止重连**；`tools/call` 仍 `-32601`（B2.3.3 边界）。新增 18 单元 + 4 真实集成，OpenCode 历史回归 22/22；下一步 B2.3.3 Execution/Result。
+>
+> **M3-B2.3.3–B2.3.4 Host Tool Bridge Execution / Lifecycle（2026-12-25，报告 `docs/m3/m3-b2.3.3-host-tool-execution-result.md`、`docs/m3/m3-b2.3.4-host-tool-lifecycle.md`，实现 `d9b55a3`）**：`tools/call → ctx.tools.execute(agent: facade, signal)`、text-only 结果与显式 image/file 失败、不泄露 value、独立 interactionId/dshCallId/mcpRequestId 与 ocCallId:null（无伪关联）、per-Runtime scheduler（safe parallel / unsafe barrier）、唯一 DSH ApprovalService（OpenCode host permission transport-once）、no-log；取消双通道（notifications/cancelled 按 session+requestId 与 HTTP close）、DSH interrupt/cancel/dispose、timeout、quiescence、审批 pending 取消；新增 16+5 B2.3.3 单元/真实 + 3+6 B2.3.4 单元/真实，真实 CLI Profile 19/19，全量 149/149。
+>
+> **M3 最小可靠验收（2026-12-25，`docs/m3/m3-acceptance-report.md`）**：**PASS；P0/P1=0；下一阶段 M4 Claude Driver**。`compatLevel` L1；完整五项能力（原生 callId、Image/File、完整 Transcript、零中断热更新、边缘事件）保持正式后置路线（`docs/m3/m3-technical-debt.md`），不阻塞 M4。M4 启动计划 `docs/m4/m4-claude-driver-implementation-plan.md`：旧 `relay-dsh-plugin-claude` 是 DSH 0.1.x 的 SDK/LLM-adapter 插件、不是 Driver，须最小移植；本机 claude CLI 2.1.346 已存在、SDK 未安装。
