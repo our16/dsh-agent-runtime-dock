@@ -99,6 +99,12 @@ export class OpenCodeApiClient {
   cancelInbox(sessionID, inboxID) {
     return this.request('DELETE', '/api/session/' + encodeURIComponent(sessionID) + '/inbox/' + encodeURIComponent(inboxID))
   }
+  replyPermission(sessionID, requestID, decision, message) {
+    return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/permission/' + encodeURIComponent(requestID) + '/reply', {
+      decision,
+      ...(message === undefined ? {} : { message }),
+    })
+  }
   listMessages(sessionID) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID) + '/message') }
   activeSessions() { return this.request('GET', '/api/session/active') }
   close() { this.closed = true }

@@ -34,6 +34,7 @@ export const inject = Object.freeze([
   'systemPrompt',
   'sessionProjections',
   'sessionData',
+  'approval',
 ])
 
 export async function apply(ctx, config = {}) {
