@@ -25,6 +25,7 @@ import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 
 const STARTUP_TIMEOUT_MS = 20_000
 const EXECUTION_TIMEOUT_MS = 120_000
+const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'])
 const MAX_STARTUP_LOG = 16_384
 
 async function allocateFreePort() {
@@ -80,7 +81,10 @@ class OpenCodeRuntimeContext {
     this.approvalTimeoutMs = input.approvalTimeoutMs
     this.context = input.context
     this.approvalBridge = undefined
-    this.stream.onEvent = (event) => {
+    this.stream.onEvent = async (event) => {
+      if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
+        try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
+      }
       if (this.adapter !== undefined) this.adapter.ingest(event)
       else this.bufferedEvents.push(event)
     }
@@ -202,7 +206,7 @@ class OpenCodeSessionRuntime {
       // if no turn.completed follows, settle pending here to avoid hanging.
       setTimeout(() => {
         if (this.pendingTurn !== undefined && !this.turnClosed) {
-          this._closeTurn({ kind: 'aborted', reason: { kind: 'user' } })
+          void this._closeTurnAsync({ kind: 'aborted', reason: { kind: 'user' } })
         }
       }, 100).unref?.()
       return
@@ -228,6 +232,12 @@ class OpenCodeSessionRuntime {
     this.pendingTurn = undefined
     if (outcome.error !== undefined) pending.reject(outcome.error)
     else pending.resolve(outcome)
+  }
+
+  /** Await approval settlement before a turn-completing native event is projected (B2.2 hard requirement). */
+  async settleApprovalsBeforeTurnEnd() {
+    if (this.ctx.approvalBridge === undefined) return
+    await this.ctx.approvalBridge.settleAll('cancelled', { turnEnded: true })
   }
 
   /** Settle all in-flight approvals before closing the turn (B2.2 hard requirement). */

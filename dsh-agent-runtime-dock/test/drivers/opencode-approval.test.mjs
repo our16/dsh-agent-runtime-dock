@@ -17,7 +17,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function setupHost(mockUrl, options = {}) {
   const host = await createTestHost()
   const policy = options.policy ?? 'ask'
-  await host.ctx.plugin(ApprovalService, { policy })
   const approvals = []
   if (options.registerAnswerer !== false) {
     host.ctx.on('approval/request', (req) => {
@@ -118,6 +117,7 @@ dshTest('B2.2.1-A: policy=never and unavailable answerer both fail closed withou
   let handle
   try {
     handle = await createSession(host, dock, 'b22-never')
+    host.ctx.approval.setPolicy(handle.agent, 'never')
     handle.agent.followup(host.userMessage('M3B1_TOOL run echo via bash'))
     await handle.agent.whenIdle()
     assert.equal(eventsOf(handle.agent, 'approval/decided')[0].data.outcome, 'rejected')
@@ -241,6 +241,13 @@ dshTest('F-A4: cancel / interrupt / dispose settle pending approvals before turn
       assert.ok(approvals[0].signal.aborted, mode + ' must abort approval signal')
       assert.equal(approvalBridgeOf(handle).snapshot().active.length, 0)
       assert.ok(!host.trace.some((e) => String(e.detail?.message ?? '').includes('outside an open turn')))
+      const allEvents = handle.agent.session.snapshotEvents()
+      const decidedIdx = allEvents.findIndex((e) => e.type === 'approval/decided')
+      const turnEndIdx = allEvents.findIndex((e) => e.type === 'turn/end')
+      const askedIdx = allEvents.findIndex((e) => e.type === 'approval/asked')
+      assert.ok(askedIdx >= 0 && decidedIdx > askedIdx, mode + ' must record approval/asked then decided')
+      assert.ok(decidedIdx < turnEndIdx, mode + ' must settle approval before turn/end')
+      assert.equal(allEvents.filter((e) => e.type === 'turn/end').length, 1)
     } finally {
       await handle?.dispose?.().catch(() => {})
       await mock.close()
@@ -327,6 +334,66 @@ dshTest('Native approval isolation: native DSH session works alongside external 
     assert.equal(native.agent.status, 'idle')
   } finally {
     await native?.dispose?.().catch(() => {})
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
+
+dshTest('B2.2.1-C: two concurrent pending approvals route by nativeRequestId, duplicates are idempotent', async () => {
+  const mock = await createMockLlm()
+  const { host, dock, approvals } = await setupHost(mock.url, {
+    decision: async (req) => {
+      if (req.callId === 'call_b22_second') return 'rejected'
+      await sleep(300)
+      return 'allowed-once'
+    },
+  })
+  let handle
+  try {
+    handle = await createSession(host, dock, 'b22-two-approvals')
+    const ctx = handle.runtime.ctx
+    const client = ctx.client
+    const replies = []
+    const origReply = client.replyPermission.bind(client)
+    client.replyPermission = async (...args) => { replies.push(args.slice(1)); return origReply(...args) }
+    handle.agent.followup(host.userMessage('M3B1_TOOL run echo via bash'))
+    const deadline = Date.now() + 8000
+    while (Date.now() < deadline && approvals.length === 0) await sleep(50)
+    assert.equal(approvals.length, 1)
+    const realAsked = handle.agent.session.snapshotEvents().filter((e) => e.type === 'plugin:agent-driver/opencode-tool' && e.data?.canonical === 'tool.approval.required')[0]
+    const realNativeId = realAsked.data.payload.requestId
+    const realRaw = realAsked.data.native.raw.data
+    // duplicate permission.asked while the first is still pending -> ignored by bridge
+    ctx.stream.onEvent({ type: 'permission.asked', id: 'evt_dup_ask', data: realRaw })
+    // second concurrent permission.asked in the same open turn
+    ctx.stream.onEvent({ type: 'permission.asked', id: 'evt_second_ask', data: {
+      id: 'per_b22_second', sessionID: handle.link.nativeSessionId, action: 'shell', resources: ['echo second'], source: { type: 'tool', messageID: 'msg_b22_second', id: 'call_b22_second' },
+    } })
+    const deadline2 = Date.now() + 5000
+    while (Date.now() < deadline2 && approvals.length < 2) await sleep(50)
+    assert.equal(approvals.length, 2)
+    const asked = eventsOf(handle.agent, 'approval/asked')
+    assert.equal(asked.length, 2, 'duplicate asked must not create a second DSH approval')
+    await handle.agent.whenIdle()
+    const decided = eventsOf(handle.agent, 'approval/decided')
+    assert.equal(decided.length, 2)
+    const byCall = Object.fromEntries(asked.map((a) => [a.data.callId, decided.find((d) => d.data.id === a.data.id).data.outcome]))
+    assert.equal(byCall['call_b22_second'], 'rejected')
+    assert.ok(byCall[realRaw.source.id] === 'allowed-once')
+    assert.equal(replies.length, 2, 'duplicate asked must not produce a second native reply')
+    assert.deepEqual(replies.find((x) => x[0] === 'per_b22_second').slice(0, 2), ['per_b22_second', 'reject'])
+    assert.deepEqual(replies.find((x) => x[0] === realNativeId).slice(0, 2), [realNativeId, 'once'])
+    // duplicate permission.replied after completion -> no duplicate resolved canonical
+    const resolvedBefore = handle.agent.session.snapshotEvents().filter((e) => e.type === 'plugin:agent-driver/control' && e.data?.canonical === 'tool.approval.resolved').length
+    ctx.stream.onEvent({ type: 'permission.replied', id: 'evt_dup_replied', data: { sessionID: handle.link.nativeSessionId, requestID: realNativeId, reply: 'once' } })
+    await sleep(200)
+    const resolvedAfter = handle.agent.session.snapshotEvents().filter((e) => e.type === 'plugin:agent-driver/control' && e.data?.canonical === 'tool.approval.resolved').length
+    assert.equal(resolvedAfter, resolvedBefore)
+    // The injected synthetic second request has no real OpenCode inbox item, so its reject reply yields a 404 recorded as ALREADY_SETTLED.
+    const mismatches = approvalBridgeOf(handle).snapshot().mismatches
+    assert.ok(mismatches.every((m) => m.nativeRequestId === 'per_b22_second' && m.reason === 'ALREADY_SETTLED'))
+  } finally {
     await handle?.dispose?.().catch(() => {})
     await mock.close()
     await host.dispose()

@@ -66,7 +66,7 @@ export class OpenCodeEventStream {
             const record = { type: parsed.type, data: parsed.data, id: parsed.id, created: parsed.created, location: parsed.location }
             this.events.push(record)
             if (this.events.length > MAX_BUFFERED_EVENTS) this.events.shift()
-            try { this.onEvent?.(record) } catch { /* observer containment */ }
+            try { await this.onEvent?.(record) } catch { /* observer containment */ }
           }
         }
         if (this.status !== 'closing' && this.status !== 'closed') {
