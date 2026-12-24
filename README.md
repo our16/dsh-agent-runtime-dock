@@ -28,7 +28,7 @@ Full design: [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contrac
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.en.md) | Cordis plugin package (`src/`, `test/`, `test-support/`, `ui/`, `experiments/`) |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver Contract, architecture, and M1/M2/M3 verification reports |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.2.1) |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.3.0) |
 | [`docs/architecture.svg`](./docs/architecture.svg) | Compact architecture diagram (vector) |
 | [`LICENSE`](./LICENSE) | MIT License |
 
