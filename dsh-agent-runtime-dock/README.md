@@ -7,6 +7,36 @@
 > **当前状态**：M1/M2 已完成；M3-A OpenCode 实机验证（59/59）；M3-B0 Runtime API 选型（38/38）；**M3-B1 通用 `ExternalAgentFacade` + OpenCode Driver（L1）已实现并注册**（自动化测试 79/79、真实 DSH Profile 12/12）。路线见 [`../docs/m2/m3-roadmap.md`](../docs/m2/m3-roadmap.md) 与 [`../docs/m3/README.md`](../docs/m3/README.md)。
 > 方案 C 依赖 DSH/Cordis 内部机制，DSH 升级必须重跑兼容金丝雀 + 测试；详见 `../docs/04`、`../docs/07`。
 
+## 架构总览
+
+```mermaid
+flowchart LR
+  subgraph DSH["DSH Host 0.3.x"]
+    A["ctx.agents（唯一 AgentFactory）"]
+    M["DSH 模型配置 + 凭证"]
+    S["Session Store / 投影 / UI"]
+  end
+  subgraph Dock["Dock 插件"]
+    C["AgentRuntimeDock<br/>路由 / Link 持久化"]
+    N["Native Driver（官方 loop 代理）"]
+    F["ExternalAgentFacade"]
+    B["Model Resolver + Binding + Adapter"]
+    L["Runtime Launcher"]
+    O["OpenCode Driver<br/>API client + SSE + Event Adapter"]
+  end
+  subgraph OC["私有 OpenCode 2.6.7（每 Session 一个）"]
+    Srv["opencode serve + 原生 Agent Loop"]
+  end
+  A --> C
+  C -->|默认| N
+  C -->|显式绑定| F
+  M --> B --> L -->|启动私有进程| Srv
+  F --> O <-->|HTTP + SSE| Srv
+  O -->|canonical + DSH 事件| F --> S
+```
+
+详见[仓库根 README](../README.zh-CN.md) 与 [`../docs/m2/architecture.md`](../docs/m2/architecture.md)。
+
 ## 已实现能力
 
 ### M1（保持并通过回归）

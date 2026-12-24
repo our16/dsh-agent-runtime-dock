@@ -4,6 +4,59 @@
 
 > **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：以 DSH 为唯一模型配置来源，提供隔离的 Runtime 启动与管理，以及通用的 `ExternalAgentFacade` + OpenCode Driver（v2 Server API）。
 
+## 项目简介
+
+DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop` 会在启动时自动注册。本项目通过 **Factory Capture** 接管该槽位，按 Session 将输入路由到唯一 Driver，从而实现：
+
+- **Native Driver**：代理捕获到的官方 factory，完整保留 DSH 原生 Loop 行为（默认，不受影响）。
+- **外部 Driver**：让外部 Runtime（当前为 OpenCode 2.6.7）拥有自己的**原生 Agent Loop**、原生会话、工具与模型请求；DSH 保留外层 Session 身份、持久化事件日志、模型配置、凭证与 UI 投影。
+- **一个 Session 只有一个 Loop**：外部会话不调用官方 DSH AgentLoop，杜绝第二次模型请求。
+- **DSH 是唯一模型来源**：模型/Provider/Endpoint 由 `Model Resolver` → `Session Model Binding` → 版本门控的 `Model Adapter` 解析，仅注入隔离子进程环境；凭证不进入 argv、配置文件、日志或 Link。
+- **每个 DSH Session 一个私有 Runtime**：`opencode serve` 绑定 loopback 随机端口，拥有独立临时配置/数据/DB/缓存和 SSE 事件流，Server 密码仅存于内存。
+
+## 架构图
+
+```mermaid
+flowchart TB
+  subgraph Host["DSH Host 0.3.x"]
+    UI["Session Store / 投影 / UI"]
+    Agents["ctx.agents（唯一 AgentFactory 槽位）"]
+    Model["DSH 模型配置 + 凭证"]
+  end
+
+  subgraph Dock["dsh-agent-runtime-dock（Cordis 插件）"]
+    Capture["Factory Capture（隔离 AgentLoop）"]
+    Core["AgentRuntimeDock<br/>路由 / 绑定 / DriverSessionLink"]
+    Native["Native Driver<br/>（官方 loop 代理）"]
+    Facade["ExternalAgentFacade<br/>（DSH Agent 契约）"]
+    subgraph Mgmt["Runtime Management"]
+      Resolver["Model Resolver + Binding + Adapter"]
+      Launcher["Runtime Launcher<br/>（隔离 env / 临时目录）"]
+    end
+    Driver["OpenCode Driver<br/>API client / SSE / Event Adapter"]
+  end
+
+  subgraph Runtime["私有 OpenCode 2.6.7（每 DSH Session 一个）"]
+    Serve["opencode serve（127.0.0.1:随机端口）"]
+    Loop["OpenCode 原生 Agent Loop<br/>模型 / 原生工具 / 原生会话"]
+  end
+
+  Agents -->|setFactory| Core
+  Capture --> Native
+  Core -->|默认 Driver| Native
+  Core -->|Session 显式绑定| Facade
+  Model --> Resolver --> Launcher -->|启动 serve| Serve
+  Facade --> Driver
+  Driver <-->|HTTP API + SSE /api/event| Serve
+  Serve --> Loop
+  Driver -->|canonical + DSH 已知事件 / plugin: 记录| Facade
+  Facade -->|turn/step、assistant/message、status| UI
+```
+
+**一轮外部会话执行流程**：`agent.followup()` → `DriverSessionRuntime.send()` → `POST /api/session/{id}/prompt` → OpenCode 运行原生 Loop → `GET /api/event` SSE（`session.text.delta`、`session.tool.*`、`session.execution.succeeded`）→ `OpenCodeEventAdapter`（Native → Canonical → DSH Projection）→ 写入 `turn/start`、`user/message`、`step/start`、`assistant/message`（含 `surfaceOp` 与 stream）、`step/end`、`turn/end` 及可忽略的 `plugin:agent-driver/opencode-*` 记录 → `agent/status` 回到 `idle`。
+
+完整设计见 [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contract.md)、[`docs/m2/architecture.md`](./docs/m2/architecture.md) 与 M3-B1 报告 [`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md)。
+
 ## 仓库结构
 
 | 路径 | 说明 |
