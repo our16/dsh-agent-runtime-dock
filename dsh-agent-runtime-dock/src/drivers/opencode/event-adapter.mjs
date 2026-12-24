@@ -302,6 +302,11 @@ export class OpenCodeEventAdapter {
 
   /** Emit a contract-canonical event not caused by an OpenCode native SSE frame. */
   emitCanonical(type, payload, native = { runtime: 'opencode', type: 'driver.control' }) {
+    if (type === 'tool.approval.resolved') {
+      const key = payload?.nativeRequestId ?? payload?.requestId
+      if (typeof key === 'string' && this.resolvedApprovals.has(key)) return undefined
+      if (typeof key === 'string') this.resolvedApprovals.add(key)
+    }
     const envelope = normalizeCanonicalEvent({ type, payload, native }, {
       sessionId: this.sessionId,
       driverId: this.driverId,
@@ -324,7 +329,7 @@ export class OpenCodeEventAdapter {
     for (const input of inputs) {
       if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue
       if (input.type === 'tool.approval.resolved') {
-        const key = input.payload?.nativeRequestId ?? input.payload?.requestId
+        const key = input.payload?.nativeRequestId ?? (input.payload?.origin === 'native' ? input.payload?.requestId : undefined)
         if (typeof key === 'string' && this.resolvedApprovals.has(key)) continue
         if (typeof key === 'string') this.resolvedApprovals.add(key)
       }

@@ -115,6 +115,7 @@ export async function apply(ctx, config = {}) {
       loopCtx: ctx,
       driverId: openCodeDriverId,
       runtimeId: 'opencode',
+      approvalTimeoutMs: config.openCode?.approvalTimeoutMs,
     })
     dock.registerDriver(openCodeDriver)
     ctx.effect(() => () => openCodeDriver.dispose(), 'agentRuntimeDock.openCodeDriver.dispose()')

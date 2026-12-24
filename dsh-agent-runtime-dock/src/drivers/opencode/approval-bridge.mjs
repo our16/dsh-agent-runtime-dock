@@ -80,7 +80,7 @@ export class OpenCodeApprovalBridge {
 
   async _drive(entry) {
     try {
-      this.manager.settle(entry.interactionId, 'awaiting_dsh')
+      this.manager.transition(entry.interactionId, 'awaiting_dsh')
       const outcome = await this.approval.request({
         agent: this.facade,
         toolName: entry.toolName,
@@ -92,7 +92,7 @@ export class OpenCodeApprovalBridge {
       entry.dshApprovalRequestId = dshApprovalRequestId
       const decision = OUTCOME_TO_DECISION[outcome] ?? 'reject'
       if (!ACTIVE_INTERACTION_STATUSES.includes(entry.status)) return
-      this.manager.settle(entry.interactionId, 'responding', { outcome, decision, dshApprovalRequestId })
+      this.manager.transition(entry.interactionId, 'responding', { outcome, decision, dshApprovalRequestId, response: { outcome, decision, dshApprovalRequestId } })
       await this._reply(entry.nativeRequestId, decision)
       this.adapter?.emitCanonical('tool.approval.resolved', {
         requestId: entry.interactionId,
@@ -114,9 +114,10 @@ export class OpenCodeApprovalBridge {
   }
 
   async _expire(entry) {
+    if (!ACTIVE_INTERACTION_STATUSES.includes(entry.status)) return
+    this.manager.settle(entry.interactionId, 'expired', { outcome: 'cancelled', decision: 'reject' })
     try { entry.controller.abort() } catch { /* ignore */ }
     await this._reply(entry.nativeRequestId, 'reject', 'APPROVAL_TIMEOUT').catch(() => {})
-    this.manager.settle(entry.interactionId, 'expired', { outcome: 'cancelled', decision: 'reject' })
   }
 
   async _reply(nativeRequestId, decision, message) {
