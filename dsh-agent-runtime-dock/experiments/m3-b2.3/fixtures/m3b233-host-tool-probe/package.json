@@ -1,0 +1,6 @@
+{
+  "name": "m3b233-host-tool-probe",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs"
+}
