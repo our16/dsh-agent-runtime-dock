@@ -40,6 +40,9 @@
   - DSH `ApprovalService` 为唯一审批权威；实现 `permission.asked → approval.request → permission.reply → permission.replied` 全链路、Pending Interaction Manager、三 ID 分离、超时/断连/取消/销毁结算；**绝不产生 `always`**、不写 `approval/asked|decided`；compatLevel 保持 **L1**；
   - 自动化测试 **97 pass / 0 fail**（含 11 项 Approval 测试）；真实 DSH CLI Profile **12/12**；B2.1 真实 Profile 10/10；B1.1 故障注入 16/16；全量历史回归全绿；
   - 报告：[`m3-b2.2.1-approval-bridge.md`](./m3-b2.2.1-approval-bridge.md)；实验：`experiments/m3-b2.2/`。
+- **M3-B2.3.0 Host Tool Bridge 契约审查（2026-12-25）**：**设计完成，待确认后实施**
+  - 基于 DSH `dsh-tools`（`register/getAll/execute`、`tools/pre-execute→approval→execute→post-execute→result`、`isConcurrencySafe`、`timeoutMs`）与 OpenCode v2.6.7 MCP（`PUT/GET /api/experimental/mcp/dsh`、`dsh_<toolName>`）明确 Host Tool Bridge 的发现/执行/结果/审批/取消/并发/身份边界与 H01–H16 测试矩阵；未修改生产代码；
+  - 设计文档：[`m3-b2.3-host-tool-bridge-contract.md`](./m3-b2.3-host-tool-bridge-contract.md)。
 
 ## 未开始 / 下一步
 
@@ -53,8 +56,9 @@
 | M3-B2.1 | Input + Interrupt Bridge | **已完成**；详见 [`m3-b2.1-input-interrupt-bridge.md`](./m3-b2.1-input-interrupt-bridge.md) |
 | M3-B2.2.0 | Approval Bridge 契约审查 | **已通过**；详见 [`m3-b2.2-approval-bridge-contract.md`](./m3-b2.2-approval-bridge-contract.md) |
 | M3-B2.2.1 | Approval Bridge 实现与验证 | **已完成**；详见 [`m3-b2.2.1-approval-bridge.md`](./m3-b2.2.1-approval-bridge.md) |
-| M3-B2.3 / B2.4 | Question Bridge / 集成稳定性 | 未开始 |
-| M3-B3 | Host Tool Bridge | 未开始 |
+| M3-B2.3.0 | Host Tool Bridge 契约审查 | **设计完成，待确认**；详见 [`m3-b2.3-host-tool-bridge-contract.md`](./m3-b2.3-host-tool-bridge-contract.md) |
+| M3-B2.3.1+ | Host Tool Bridge 实现与验证 | 未开始（等待 B2.3.0 确认） |
+| M3-B2.4 | Question Bridge / 集成稳定性 | 未开始 |
 | M3-C | Session 持久化与跨进程恢复 | 未开始（M3-B0 已验证 Server 重启后原生 Session 恢复可行；Link 待做） |
 | M3-D | 完整集成验收 | 未开始；DSH 原生设置页仍为 P1 延后 |
 | M4 / M5 / M6 | Claude Driver / Pi Driver / 原生管理页与 Session 级 Runtime 选择 | 未开始 |
