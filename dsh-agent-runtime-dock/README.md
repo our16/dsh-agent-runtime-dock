@@ -67,6 +67,8 @@ flowchart LR
 
 详见 [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) 与 [`../docs/02-migration-and-roadmap.md`](../docs/02-migration-and-roadmap.md)。
 
+- **M3-B1.1 稳定性验证已完成（COMPLETE）**：真实 DeepSeek 20 轮、并发/隔离、F01–F10 故障注入、资源与安全检查及全量回归全绿；报告 [`../docs/m3/m3-b1.1-stability-report.md`](../docs/m3/m3-b1.1-stability-report.md)。
+
 ## 尚未实现（不得误读为已完成）
 
 - **DSH 原生设置页 `Agent Runtime`（client `settings.section` slot）未实现**；当前只有独立控制台。M3.1 计划完成 Remote 命名空间 + client bundle。
