@@ -1,8 +1,10 @@
-# dsh-agent-runtime-dock（M1 + M2 基础设施）
+# dsh-agent-runtime-dock（M1 + M2 + M3-B1 基础设施）
+
+[中文](./README.md) | [English](./README.en.md) | [仓库根 README](../README.zh-CN.md)
 
 > **版本**：`0.2.0-alpha.0`
 > **目标宿主**：DeepSeek Harness Desktop **0.3.0-rc.5**
-> **当前状态**：M1 已完成（Factory Capture + Native Driver + 独立 Profile 实机）；M2 已完成 Runtime Management 基础设施 + DSH 模型统一下发；**M3-A OpenCode Runtime 实机验证通过（OpenCode v2.6.7，59/59）**；**未实现**完整 OpenCode/Claude/Pi Driver（M3-B 起，路线见 `../docs/m2/m3-roadmap.md` 与 `../docs/m3/`）。
+> **当前状态**：M1/M2 已完成；M3-A OpenCode 实机验证（59/59）；M3-B0 Runtime API 选型（38/38）；**M3-B1 通用 `ExternalAgentFacade` + OpenCode Driver（L1）已实现并注册**（自动化测试 79/79、真实 DSH Profile 12/12）。路线见 [`../docs/m2/m3-roadmap.md`](../docs/m2/m3-roadmap.md) 与 [`../docs/m3/README.md`](../docs/m3/README.md)。
 > 方案 C 依赖 DSH/Cordis 内部机制，DSH 升级必须重跑兼容金丝雀 + 测试；详见 `../docs/04`、`../docs/07`。
 
 ## 已实现能力
@@ -25,6 +27,15 @@
 - **Runtime Launcher**（`runtime-launcher.mjs`）：隔离临时目录/文件（无明文凭证）、清洗子进程环境（剥离环境变量密钥）、凭证仅入 env、禁止 secret 进入 argv/文件、超时/树杀/`dispose` 清理、输出脱敏。
 - **Management API**（`manager.mjs`）：Cordis 服务 `ctx.get('agentRuntimeManagement')`（同时 `ctx.agentRuntimeDock.management`）；方法见 `../docs/m2/api-contract.md`。
 - **独立管理控制台**（`console-server.mjs` + `ui/console.html`）：暗色主题、真实 API 驱动、token 保护、loopback；**需在配置中 `management.console.enabled: true` 才会启动**。
+
+## 参考项目（两个）
+
+本包的设计与迁移以以下两个既有项目为参考（均保持独立、未修改）：
+
+1. **[`dsh-loop-dock`](https://github.com/our16/dsh-loop-dock)**（v0.1.0）：原多 Loop / Driver Dock，参考「唯一 AgentFactory」、Factory Capture、Session Link 与模块迁移；不复用其 0.1 时代 vendored loop。
+2. **[`relay-dsh-plugin-claude`](https://github.com/our16/relay-dsh-plugin-claude)**（v0.2.5-rc.1）：Claude Code 接入 DSH 的成熟实践（L0），参考原生会话生命周期、事件归一化、审批/提问桥接，作为 M4 Claude Driver 能力来源；不沿用 `llm/stream` 双环拦截。
+
+详见 [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) 与 [`../docs/02-migration-and-roadmap.md`](../docs/02-migration-and-roadmap.md)。
 
 ## 尚未实现（不得误读为已完成）
 
