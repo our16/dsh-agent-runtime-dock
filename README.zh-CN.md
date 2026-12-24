@@ -16,42 +16,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 ## 架构图
 
-```mermaid
-flowchart TB
-  subgraph Host["DSH Host 0.3.x"]
-    UI["Session Store / 投影 / UI"]
-    Agents["ctx.agents（唯一 AgentFactory 槽位）"]
-    Model["DSH 模型配置 + 凭证"]
-  end
-
-  subgraph Dock["dsh-agent-runtime-dock（Cordis 插件）"]
-    Capture["Factory Capture（隔离 AgentLoop）"]
-    Core["AgentRuntimeDock<br/>路由 / 绑定 / DriverSessionLink"]
-    Native["Native Driver<br/>（官方 loop 代理）"]
-    Facade["ExternalAgentFacade<br/>（DSH Agent 契约）"]
-    subgraph Mgmt["Runtime Management"]
-      Resolver["Model Resolver + Binding + Adapter"]
-      Launcher["Runtime Launcher<br/>（隔离 env / 临时目录）"]
-    end
-    Driver["OpenCode Driver<br/>API client / SSE / Event Adapter"]
-  end
-
-  subgraph Runtime["私有 OpenCode 2.6.7（每 DSH Session 一个）"]
-    Serve["opencode serve（127.0.0.1:随机端口）"]
-    Loop["OpenCode 原生 Agent Loop<br/>模型 / 原生工具 / 原生会话"]
-  end
-
-  Agents -->|setFactory| Core
-  Capture --> Native
-  Core -->|默认 Driver| Native
-  Core -->|Session 显式绑定| Facade
-  Model --> Resolver --> Launcher -->|启动 serve| Serve
-  Facade --> Driver
-  Driver <-->|HTTP API + SSE /api/event| Serve
-  Serve --> Loop
-  Driver -->|canonical + DSH 已知事件 / plugin: 记录| Facade
-  Facade -->|turn/step、assistant/message、status| UI
-```
+![架构图](./docs/architecture.svg)
 
 **一轮外部会话执行流程**：`agent.followup()` → `DriverSessionRuntime.send()` → `POST /api/session/{id}/prompt` → OpenCode 运行原生 Loop → `GET /api/event` SSE（`session.text.delta`、`session.tool.*`、`session.execution.succeeded`）→ `OpenCodeEventAdapter`（Native → Canonical → DSH Projection）→ 写入 `turn/start`、`user/message`、`step/start`、`assistant/message`（含 `surfaceOp` 与 stream）、`step/end`、`turn/end` 及可忽略的 `plugin:agent-driver/opencode-*` 记录 → `agent/status` 回到 `idle`。
 
@@ -63,7 +28,8 @@ flowchart TB
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.md) | Cordis 插件包（`src/`、`test/`、`test-support/`、`ui/`、`experiments/`） |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver 契约、架构设计与 M1/M2/M3 实机验证报告 |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B1） |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B2.1） |
+| [`docs/architecture.svg`](./docs/architecture.svg) | 紧凑矢量架构图 |
 | [`LICENSE`](./LICENSE) | MIT 开源协议 |
 
 ## 参考项目（两个）
@@ -84,6 +50,8 @@ flowchart TB
 - **M3-A**：OpenCode CLI v2.6.7 实机验证（59/59；真实 DeepSeek + 本地 mock + 清理）。
 - **M3-B0**：OpenCode Runtime 接口选型 Spike（38/38；确定 `opencode serve` v2 API + SSE 为主，ACP 备选，嵌入式 SDK 延后）。
 - **M3-B1**：`ExternalAgentFacade` + `OpenCode Driver`（L1；每个 DSH Session 一个私有 `opencode serve`）— 自动化测试 79/79、真实 DSH CLI Profile 端到端 12/12。
+- **M3-B1.1**：稳定性验证 **COMPLETE** — 真实 DeepSeek 20 轮、并发/隔离、F01–F10 故障注入、资源与安全检查、全量回归；修复 3 个真实问题。
+- **M3-B2.0 / M3-B2.1**：控制/输入契约审查 + `send` / `steer` / `inject` / `interrupt` / `cancel` / 状态对账 — 86/86 自动化测试、10/10 真实 DSH CLI Profile 集成。
 
 最新实现报告：[`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md)；后续路线：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
