@@ -44,6 +44,8 @@
 > **M3-B1 结论（2026-12-24，报告 `docs/m3/m3-b1-external-agent-facade-opencode-driver.md`）**：通用 `ExternalAgentFacade` 与 `OpenCode Driver` 已落地并注册（L1，Native 仍为默认）。真实 DSH CLI Profile 端到端 12/12、完整自动化 79/79、M1/M2/M3-A/M3-B0 回归全绿。M3-B2 起开发 steer/interrupt/审批/提问桥接，M3-B3 开发 Host Tool Bridge；跨进程原生 Session 恢复在 M3-C 实现。
 >
 > **M3-B1.1 结论（2026-12-24，COMPLETE，报告 `docs/m3/m3-b1.1-stability-report.md`）**：真实 DeepSeek 20 轮、双 Session 并发与独立销毁、5 次生命周期、F01–F10 真实进程故障注入、资源与安全检查及全量回归全部通过；修复并发 dispose 重复清理、超时后原生会话仍运行、销毁中断分类。具备进入 M3-B2 的条件。
+>
+> **M3-B2.0 契约审查（2026-12-24，设计文档 `docs/m3/m3-b2-control-input-contract.md`）**：完成 DSH 0.3 Agent Contract 与 OpenCode v2.6.7 控制 API 审查，明确 send/steer/interrupt/cancel、Approval/Question 生命周期、Pending Interaction Manager、状态转换与 Canonical Event 增补建议；未修改生产代码，等待确认后进入 B2.1。
 
 **交付**：
 1. 外部 Driver Scaffold（M2 未实现）：用公开 DSH 0.3 API 创建/发布 Session、`Agent` 运行时面、turn/step 编排、canonical 事件落盘/投影；FakeExternalDriver 先通过 L1 门禁。
