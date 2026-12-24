@@ -316,6 +316,7 @@ export class OpenCodeEventAdapter {
     })
     if (!validateCanonicalEvent(envelope).ok) return undefined
     this.canonicalEvents.push(envelope)
+    if (type === 'turn.completed') this.lastTurnCompleted = true
     try { this.projection?.apply(envelope) } catch { /* contained */ }
     try { this.onCanonical?.(envelope) } catch { /* contained */ }
     return envelope

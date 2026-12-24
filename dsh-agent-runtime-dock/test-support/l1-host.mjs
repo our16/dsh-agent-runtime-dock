@@ -23,6 +23,7 @@ export function loadDshModules() {
     const { default: AgentRegistry } = await mod('dsh-agent')
     const { default: SystemPrompt } = await mod('dsh-system-prompt')
     const { default: ToolsService } = await mod('dsh-tools')
+    const { default: ApprovalService } = await mod('dsh-user-approval')
     const jsonl = await mod('dsh-session-persistence-jsonl')
     const ToolRegistryNative = await mod('dsh-tool-registry-native')
     return {
@@ -36,6 +37,7 @@ export function loadDshModules() {
       AgentRegistry,
       SystemPrompt,
       ToolsService,
+      ApprovalService,
       jsonl,
       ToolRegistryNative,
     }
@@ -116,6 +118,7 @@ export async function createTestHost({ reply = 'pong' } = {}) {
     ['AgentRegistry', D.AgentRegistry, undefined],
     ['SystemPrompt', D.SystemPrompt, { personaPrefix: '' }],
     ['ToolsService', D.ToolsService, undefined],
+    ['ApprovalService', D.ApprovalService, { policy: 'ask' }],
     ['tool-registry-native', D.ToolRegistryNative, undefined],
     ['session-persistence-jsonl', D.jsonl, { root: sessionRoot, compression: 'none' }],
   ]
