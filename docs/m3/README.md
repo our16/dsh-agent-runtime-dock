@@ -29,6 +29,10 @@
 - **M3-B2.0 Control / Input Bridge 契约审查（2026-12-24）**：**设计完成，待确认后实施**
   - 基于 DSH 0.3.0-rc.5 源码与 OpenCode v2.6.7 OpenAPI 明确 send/steer/interrupt/cancel 语义、Pending Interaction Manager、状态转换与 Canonical Event 增补建议；未修改生产代码；
   - 设计文档：[`m3-b2-control-input-contract.md`](./m3-b2-control-input-contract.md)。
+- **M3-B2.1 Input + Interrupt Bridge（2026-12-24）**：**完成**
+  - 实现 send/steer/inject/interrupt/cancel、单飞中断、状态对账、`input.steered` 与 `execution.interrupted`；能力声明开启 `lifecycle.{interrupt,steer,followupQueue}`；
+  - 86/86 自动化测试、真实 DSH CLI Profile 10/10、M3-B1.1 故障注入 16/16、全量历史回归全绿；
+  - 报告：[`m3-b2.1-input-interrupt-bridge.md`](./m3-b2.1-input-interrupt-bridge.md)；实验：`experiments/m3-b2.1/`。
 
 ## 未开始 / 下一步
 
@@ -39,7 +43,9 @@
 | M3-B1 | External Agent Facade + OpenCode Driver | **已完成**；详见 [`m3-b1-external-agent-facade-opencode-driver.md`](./m3-b1-external-agent-facade-opencode-driver.md) |
 | M3-B1.1 | OpenCode Driver 稳定性验证与问题修复 | **COMPLETE**；详见 [`m3-b1.1-stability-report.md`](./m3-b1.1-stability-report.md) |
 | M3-B2.0 | Control / Input Bridge 契约审查 | **设计完成，待确认**；详见 [`m3-b2-control-input-contract.md`](./m3-b2-control-input-contract.md) |
-| M3-B2.1–B2.4 | Input+Interrupt / Approval / Question / 集成稳定性 | 未开始（等待 B2.0 确认） |
+| M3-B2.1 | Input + Interrupt Bridge | **已完成**；详见 [`m3-b2.1-input-interrupt-bridge.md`](./m3-b2.1-input-interrupt-bridge.md) |
+| M3-B2.2 | Approval Bridge | 未开始（下一步） |
+| M3-B2.3 / B2.4 | Question Bridge / 集成稳定性 | 未开始 |
 | M3-B3 | Host Tool Bridge | 未开始 |
 | M3-C | Session 持久化与跨进程恢复 | 未开始（M3-B0 已验证 Server 重启后原生 Session 恢复可行；Link 待做） |
 | M3-D | 完整集成验收 | 未开始；DSH 原生设置页仍为 P1 延后 |

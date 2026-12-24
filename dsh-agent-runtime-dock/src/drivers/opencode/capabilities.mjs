@@ -52,9 +52,9 @@ export function openCodeCapabilities() {
       effort: false,
     },
     lifecycle: {
-      interrupt: false,
-      steer: false,
-      followupQueue: false,
+      interrupt: true,
+      steer: true,
+      followupQueue: true,
       maintenance: false,
       cancelOnDispose: true,
     },

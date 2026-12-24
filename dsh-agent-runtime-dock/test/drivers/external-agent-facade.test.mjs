@@ -14,10 +14,12 @@ dshTest('ExternalAgentFacade: real DSH publication, capabilities, status, teardo
     assert.equal(mounted.error, undefined)
     const { createExternalAgentHandle } = await import('../../src/runtime/external-agent-facade.mjs')
     const { DriverCapabilityUnsupportedError } = await import('../../src/errors.mjs')
-    const calls = { send: 0, dispose: 0, texts: [] }
+    const calls = { send: 0, steer: 0, inject: 0, dispose: 0, texts: [] }
     let facade
     const runtime = {
       async send(input) { calls.send += 1; calls.texts.push(input.text); facade.emitStatus('running'); facade.emitStatus('idle') },
+      async steer(input) { calls.steer += 1; calls.texts.push('steer:' + input.text) },
+      async inject(input) { calls.inject += 1; calls.texts.push('inject:' + input.text) },
       async dispose() { calls.dispose += 1 },
     }
     const handle = await createExternalAgentHandle({
@@ -37,10 +39,16 @@ dshTest('ExternalAgentFacade: real DSH publication, capabilities, status, teardo
     assert.equal(facade.id, 'sess-facade')
     assert.equal(host.llmCalls.length, 0)
     assert.ok(facade.ctx && facade.scope)
-    assert.throws(() => facade.steer(host.userMessage('x')), DriverCapabilityUnsupportedError)
-    assert.throws(() => facade.inject(host.userMessage('x')), DriverCapabilityUnsupportedError)
+    // B2.1: steer/inject are implemented by control-capable drivers (no longer blanket-refused).
+    assert.doesNotThrow(() => facade.steer(host.userMessage('x')))
+    assert.doesNotThrow(() => facade.inject(host.userMessage('y')))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(calls.inject, 1)
+    assert.ok(calls.texts.includes('inject:y'))
+    assert.ok(calls.texts.includes('x'), 'steer on idle degenerates to followup')
     assert.throws(() => facade.runMaintenance(async () => {}), DriverCapabilityUnsupportedError)
     assert.throws(() => facade.model.select({ provider: 'm1-ping', model: 'ping' }), DriverCapabilityUnsupportedError)
+    calls.texts.length = 0
     facade.followup(host.userMessage('hello external'))
     await facade.whenIdle()
     assert.deepEqual(calls.texts, ['hello external'])

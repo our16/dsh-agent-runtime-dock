@@ -14,6 +14,7 @@ import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.
 export const OPENCODE_RAW_RECORD_TYPE = 'plugin:agent-driver/opencode-raw'
 export const OPENCODE_TOOL_RECORD_TYPE = 'plugin:agent-driver/opencode-tool'
 export const OPENCODE_LIFECYCLE_RECORD_TYPE = 'plugin:agent-driver/opencode-lifecycle'
+export const OPENCODE_CONTROL_RECORD_TYPE = 'plugin:agent-driver/control'
 
 function cloneJson(value, maxDepth = 6) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
@@ -35,6 +36,12 @@ function redact(value, secrets = []) {
   }
   text = text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})\b/g, '[REDACTED]')
   return text.slice(0, 16000)
+}
+
+function abortedReasonFromOpenCode(reason) {
+  if (reason === 'shutdown') return { kind: 'aborted', reason: { kind: 'disposed' } }
+  if (reason === 'superseded') return { kind: 'aborted', reason: { kind: 'parent' } }
+  return { kind: 'aborted', reason: { kind: 'user' } }
 }
 
 export function nativeRef(event) {
@@ -76,7 +83,15 @@ export function mapOpenCodeEvent(event, state = {}) {
         wrap('turn.completed', { turn, reason: { kind: 'error', error: { message: String(data.error?.message ?? 'OpenCode execution failed'), code: 'UNKNOWN' } } }),
       ]
     case 'session.execution.interrupted':
-      return [wrap('turn.completed', { turn, reason: { kind: 'aborted', reason: { kind: 'user' } } })]
+      return [
+        wrap('execution.interrupted', { reason: data.reason ?? 'user', requestedBy: 'runtime' }),
+        wrap('turn.completed', { turn, reason: abortedReasonFromOpenCode(data.reason) }),
+      ]
+    case 'session.inbox.delivered': {
+      const steer = state.trackedSteers?.get(data.inboxID)
+      if (steer === undefined) return [wrap('driver.raw', { nativeType: event.type, native })]
+      return [wrap('input.steered', { inboxId: data.inboxID, text: steer.text, delivery: steer.delivery, ordinal: steer.ordinal, turn })]
+    }
     case 'permission.asked':
       return [wrap('tool.approval.required', { requestId: data.id, toolName: data.action, origin: 'native', input: data.resources })]
     case 'form.created':
@@ -225,6 +240,10 @@ export class DshEventProjection {
       case 'user.question.required':
         this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
         return
+      case 'input.steered':
+      case 'execution.interrupted':
+        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        return
       case 'agent.error':
         this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
         return
@@ -263,15 +282,47 @@ export class OpenCodeEventAdapter {
     this.seq = 0
     this.state = { turn: 0, step: 1 }
     this.canonicalEvents = []
+    this.trackedSteers = new Map()
+    this.lastTurnCompleted = false
+  }
+
+  trackSteer(inboxId, meta) { this.trackedSteers.set(inboxId, meta) }
+
+  untrackSteer(inboxId) { this.trackedSteers.delete(inboxId) }
+
+  beginTurn(turn) {
+    this.state.turn = turn
+    this.state.step = 1
+    this.lastTurnCompleted = false
+  }
+
+  /** Emit a contract-canonical event not caused by an OpenCode native SSE frame. */
+  emitCanonical(type, payload, native = { runtime: 'opencode', type: 'driver.control' }) {
+    const envelope = normalizeCanonicalEvent({ type, payload, native }, {
+      sessionId: this.sessionId,
+      driverId: this.driverId,
+      nativeSessionId: this.nativeSessionId,
+      seq: this.seq++,
+      runtimeKind: 'opencode',
+    })
+    if (!validateCanonicalEvent(envelope).ok) return undefined
+    this.canonicalEvents.push(envelope)
+    try { this.projection?.apply(envelope) } catch { /* contained */ }
+    try { this.onCanonical?.(envelope) } catch { /* contained */ }
+    return envelope
   }
 
   ingest(event) {
     const sessionID = event?.data?.sessionID
     if (typeof sessionID === 'string' && this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
-    const inputs = mapOpenCodeEvent(event, this.state)
+    const inputs = mapOpenCodeEvent(event, { ...this.state, trackedSteers: this.trackedSteers })
     const results = []
     for (const input of inputs) {
       if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue
+      if (input.type === 'turn.completed') {
+        if (this.lastTurnCompleted) continue
+        this.lastTurnCompleted = true
+      }
       if (input.type === 'turn.started') this.state.turn += 1
       if (input.type === 'step.started') this.state.step = input.payload.step ?? 1
       const envelope = normalizeCanonicalEvent(input, {

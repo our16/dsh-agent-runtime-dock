@@ -89,7 +89,16 @@ export class OpenCodeApiClient {
   createSession(body) { return this.request('POST', '/api/session', body) }
   getSession(sessionID) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID)) }
   prompt(sessionID, body) { return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/prompt', body) }
-  interrupt(sessionID) { return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/interrupt') }
+  interrupt(sessionID, options = {}) {
+    const query = options.resume === undefined ? '' : '?resume=' + encodeURIComponent(String(options.resume))
+    return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/interrupt' + query, undefined, { signal: options.signal })
+  }
+  updateInbox(sessionID, inboxID, delivery) {
+    return this.request('PATCH', '/api/session/' + encodeURIComponent(sessionID) + '/inbox/' + encodeURIComponent(inboxID), { delivery })
+  }
+  cancelInbox(sessionID, inboxID) {
+    return this.request('DELETE', '/api/session/' + encodeURIComponent(sessionID) + '/inbox/' + encodeURIComponent(inboxID))
+  }
   listMessages(sessionID) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID) + '/message') }
   activeSessions() { return this.request('GET', '/api/session/active') }
   close() { this.closed = true }
