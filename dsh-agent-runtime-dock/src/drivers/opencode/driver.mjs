@@ -22,6 +22,7 @@ import { OpenCodeApiClient } from './api-client.mjs'
 import { OpenCodeEventStream } from './event-stream.mjs'
 import { DshEventProjection, OpenCodeEventAdapter } from './event-adapter.mjs'
 import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
+import { HostToolBridge } from './host-tool-bridge.mjs'
 
 const STARTUP_TIMEOUT_MS = 20_000
 const EXECUTION_TIMEOUT_MS = 120_000
@@ -81,6 +82,7 @@ class OpenCodeRuntimeContext {
     this.approvalTimeoutMs = input.approvalTimeoutMs
     this.context = input.context
     this.approvalBridge = undefined
+    this.hostToolBridge = undefined
     this.stream.onEvent = async (event) => {
       if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
         try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
@@ -119,6 +121,15 @@ class OpenCodeRuntimeContext {
       nativeSessionId: this.nativeSessionId,
       timeoutMs: this.approvalTimeoutMs,
     })
+    this.hostToolBridge = new HostToolBridge({
+      context: this.context,
+      facade,
+      client: this.client,
+      adapter: this.adapter,
+      dshSessionId: this.dshSessionId,
+      nativeSessionId: this.nativeSessionId,
+      isTurnActive: () => this.runtime?.activeTurnId !== null && this.runtime?.activeTurnId !== undefined,
+    })
     const buffered = this.bufferedEvents
     this.bufferedEvents = []
     for (const event of buffered) this.adapter.ingest(event)
@@ -142,6 +153,7 @@ class OpenCodeRuntimeContext {
     }
     try { this.runtime?.abortHttp?.() } catch { /* ignore */ }
     try { await this.approvalBridge?.dispose() } catch { /* ignore */ }
+    try { await this.hostToolBridge?.dispose() } catch { /* ignore */ }
     try { await this.stream.stop() } catch { /* ignore */ }
     try { this.client.close() } catch { /* ignore */ }
     try { killProcessTree(this.child) } catch { /* ignore */ }
@@ -175,6 +187,7 @@ class OpenCodeSessionRuntime {
     this.turnClosed = true
     this.turnCompletedByEvent = false
     this.pendingTurn = undefined
+    this.turnStarting = false
     this.interruptPromise = undefined
     this.cancelPromise = undefined
     this.pendingInputs = new Map()
@@ -288,7 +301,17 @@ class OpenCodeSessionRuntime {
     const ctx = this.ctx
     if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
     if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
-    if (this.activeTurnId !== null) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'An active turn already exists for this session')
+    if (this.activeTurnId !== null || this.turnStarting) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'An active turn already exists for this session')
+    // Flush any deferred Host Tool discovery before marking a turn active: reconnect
+    // is forbidden while a turn (and its in-flight tool calls) is running.
+    this.turnStarting = true
+    try {
+      if (ctx.hostToolBridge !== undefined) await ctx.hostToolBridge.waitForReady()
+      if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
+      if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
+    } finally {
+      this.turnStarting = false
+    }
     const turn = ++this.turnCounter
     this.activeTurnId = turn
     this.turnClosed = false
@@ -332,6 +355,10 @@ class OpenCodeSessionRuntime {
       this.pendingTurn = undefined
       this.activeTurnId = null
       this.turnClosed = true
+      // The turn boundary is now safe: flush a tools/change that arrived mid-turn.
+      if (ctx.hostToolBridge !== undefined) {
+        try { await ctx.hostToolBridge.onTurnEnded() } catch { /* discovery failure is recorded on the bridge */ }
+      }
     }
   }
 
@@ -486,6 +513,7 @@ class OpenCodeSessionRuntime {
       pendingInputs: this.pendingInputs.size,
       canonicalCount: this.ctx.adapter?.canonicalEvents.length ?? 0,
       approvals: this.ctx.approvalBridge?.snapshot(),
+      hostTools: this.ctx.hostToolBridge?.snapshot(),
     }
   }
 }
@@ -694,6 +722,9 @@ export function createOpenCodeDriver(options = {}) {
         prepareMode: inputData === undefined ? 'create' : 'create',
       })
       context.attachFacade(handle.agent)
+      // B2.3.2: start Host Tool discovery before publishing the session runtime.
+      // Failure disposes the whole external context in the catch below.
+      await context.hostToolBridge.start()
       active.set(dshSessionId, context)
       return { ...handle, link, originalHandle: handle }
     } catch (error) {

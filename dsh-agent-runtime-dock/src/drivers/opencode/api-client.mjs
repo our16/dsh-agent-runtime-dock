@@ -86,6 +86,20 @@ export class OpenCodeApiClient {
   }
 
   getInfo() { return this.request('GET', '/api/info') }
+  /** MCP server management (experimental API) used by HostToolBridge Discovery. */
+  setMcpServer(name, config, options = {}) {
+    return this.request('PUT', '/api/experimental/mcp/' + encodeURIComponent(name), { config }, options)
+  }
+  listMcpServers(options = {}) { return this.request('GET', '/api/mcp', undefined, options) }
+  connectMcpServer(name, options = {}) {
+    return this.request('POST', '/api/experimental/mcp/' + encodeURIComponent(name) + '/connect', undefined, options)
+  }
+  disconnectMcpServer(name, options = {}) {
+    return this.request('POST', '/api/experimental/mcp/' + encodeURIComponent(name) + '/disconnect', undefined, options)
+  }
+  deleteMcpServer(name, options = {}) {
+    return this.request('DELETE', '/api/experimental/mcp/' + encodeURIComponent(name), undefined, options)
+  }
   createSession(body) { return this.request('POST', '/api/session', body) }
   getSession(sessionID) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID)) }
   prompt(sessionID, body) { return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/prompt', body) }
