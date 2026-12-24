@@ -28,11 +28,18 @@ export async function createMockLlm(options = {}) {
       let body
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { body = {} }
       const prompt = lastUserText(body)
+      const offeredTools = (body?.tools ?? []).map((t) => ({ name: t?.name, description: t?.description, inputSchema: t?.input_schema ?? t?.inputSchema }))
+      const systemText = typeof body?.system === 'string'
+        ? body.system
+        : Array.isArray(body?.system) ? body.system.map((part) => typeof part === 'string' ? part : part?.text ?? '').join('\n') : ''
       requests.push({
         method: req.method, url: req.url, model: body?.model, stream: body?.stream,
         promptSnippet: prompt.slice(0, 400),
         credentialMatchesFake: String(req.headers['x-api-key'] ?? '') === FAKE_SECRET || String(req.headers.authorization ?? '') === 'Bearer ' + FAKE_SECRET,
         hasToolResult: (body?.messages ?? []).some((m) => m?.role === 'user' && Array.isArray(m.content) && m.content.some((c) => c?.type === 'tool_result')),
+        toolNames: offeredTools.map((t) => t.name).filter((name) => typeof name === 'string'),
+        tools: offeredTools,
+        systemText,
       })
       if (!String(req.url).endsWith('/messages')) { res.writeHead(404); res.end('{}'); return }
       if (typeof options.shouldFail === 'function' && options.shouldFail(prompt, requests.length)) {
