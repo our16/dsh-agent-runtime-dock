@@ -28,7 +28,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.md) | Cordis 插件包（`src/`、`test/`、`test-support/`、`ui/`、`experiments/`） |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver 契约、架构设计与 M1/M2/M3 实机验证报告 |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B2.1） |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B2.2.1） |
 | [`docs/architecture.svg`](./docs/architecture.svg) | 紧凑矢量架构图 |
 | [`LICENSE`](./LICENSE) | MIT 开源协议 |
 
@@ -52,6 +52,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **M3-B1**：`ExternalAgentFacade` + `OpenCode Driver`（L1；每个 DSH Session 一个私有 `opencode serve`）— 自动化测试 79/79、真实 DSH CLI Profile 端到端 12/12。
 - **M3-B1.1**：稳定性验证 **COMPLETE** — 真实 DeepSeek 20 轮、并发/隔离、F01–F10 故障注入、资源与安全检查、全量回归；修复 3 个真实问题。
 - **M3-B2.0 / M3-B2.1**：控制/输入契约审查 + `send` / `steer` / `inject` / `interrupt` / `cancel` / 状态对账 — 86/86 自动化测试、10/10 真实 DSH CLI Profile 集成。
+- **M3-B2.2**：Approval Bridge 契约审查与实现（DSH `ApprovalService` 为唯一审批权威，OpenCode `permission.asked`/`replied`，超时/取消/销毁生命周期）— 97/97 自动化测试、11 项审批测试、12/12 真实 DSH CLI Profile 集成；`compatLevel` 保持 L1。
 
 最新实现报告：[`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md)；后续路线：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
