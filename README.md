@@ -28,7 +28,7 @@ Full design: [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contrac
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.en.md) | Cordis plugin package (`src/`, `test/`, `test-support/`, `ui/`, `experiments/`) |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver Contract, architecture, and M1/M2/M3 verification reports |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.1) |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.2.1) |
 | [`docs/architecture.svg`](./docs/architecture.svg) | Compact architecture diagram (vector) |
 | [`LICENSE`](./LICENSE) | MIT License |
 
@@ -52,6 +52,7 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 - **M3-B1**: `ExternalAgentFacade` + `OpenCode Driver` (L1; one private `opencode serve` per DSH Session) — 79/79 automated tests, 12/12 real DSH CLI Profile end-to-end.
 - **M3-B1.1**: Stability verification **COMPLETE** — 20 real DeepSeek turns, concurrency/isolation, F01–F10 fault injection, resource/security checks, full regression; 3 real bugs fixed.
 - **M3-B2.0 / M3-B2.1**: Control/Input Bridge contract review + `send` / `steer` / `inject` / `interrupt` / `cancel` / state reconciliation — 86/86 automated tests, 10/10 real DSH CLI Profile integration.
+- **M3-B2.2**: Approval Bridge contract review + implementation (DSH `ApprovalService` as sole authority, OpenCode `permission.asked`/`replied`, timeout/cancel/dispose lifecycle) — 97/97 automated tests, 11 approval tests, 12/12 real DSH CLI Profile integration; `compatLevel` remains L1.
 
 Current implementation report: [`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
 

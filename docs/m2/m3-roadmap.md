@@ -50,6 +50,8 @@
 > **M3-B2.1 结论（2026-12-24，报告 `docs/m3/m3-b2.1-input-interrupt-bridge.md`）**：Input + Interrupt Bridge 完成，86/86 自动化、10/10 真实 DSH CLI Profile、16/16 B1.1 故障注入与全量回归通过。下一步 M3-B2.2 Approval Bridge。
 >
 > **M3-B2.2.0 契约审查（2026-12-24，设计文档 `docs/m3/m3-b2.2-approval-bridge-contract.md`）**：完成 DSH `ApprovalService` 与 OpenCode `permission.*` 映射、三 ID 分离、审批状态机、并发/幂等、cancel/interrupt/dispose 交互与故障注入矩阵；未修改生产代码，等待确认后进入 B2.2 实现。
+>
+> **M3-B2.2.1 实现完成（2026-12-25，报告 `docs/m3/m3-b2.2.1-approval-bridge.md`）**：Approval Bridge 实现与验证完成（97/97 自动化、真实 DSH CLI Profile 12/12、B1.1 故障 16/16、全量回归全绿）；`compatLevel` 仍 L1；Approval Bridge 完成，下一步 B2.3 Host Tool Bridge 需用户确认后再启动。
 
 **交付**：
 1. 外部 Driver Scaffold（M2 未实现）：用公开 DSH 0.3 API 创建/发布 Session、`Agent` 运行时面、turn/step 编排、canonical 事件落盘/投影；FakeExternalDriver 先通过 L1 门禁。
