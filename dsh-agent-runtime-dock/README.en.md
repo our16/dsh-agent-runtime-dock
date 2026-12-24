@@ -67,6 +67,8 @@ See the [root README](../README.md) and [`../docs/m2/architecture.md`](../docs/m
 - **M3-B0**: OpenCode Runtime API spike (38/38) — `opencode serve` v2 API + SSE chosen; ACP fallback; embedded SDK deferred.
 - **M3-B1**: `src/runtime/external-agent-facade.mjs` (generic DSH `Agent` contract implementation) + `src/drivers/opencode/*` (one private `opencode serve` per DSH Session, three-layer event mapping, canonical/DSH projection, M2 model binding launch chain, honest L1 capability declaration). `src/dsh-packages.mjs` bridges DSH internal packages in real profiles.
 
+- **M3-B1.1 stability verification COMPLETE**: 20 real DeepSeek turns, concurrency/isolation, F01–F10 real-process fault injection, resource/security checks and full regression all green; see [`../docs/m3/m3-b1.1-stability-report.md`](../docs/m3/m3-b1.1-stability-report.md).
+
 ## Not implemented yet
 
 - DSH native `Agent Runtime` settings page (`settings.section` client slot); only the standalone console exists.

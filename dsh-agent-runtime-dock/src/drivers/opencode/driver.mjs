@@ -105,7 +105,12 @@ class OpenCodeRuntimeContext {
     return this
   }
 
-  async dispose() {
+  dispose() {
+    if (this.disposingPromise === undefined) this.disposingPromise = this._disposeOnce()
+    return this.disposingPromise
+  }
+
+  async _disposeOnce() {
     if (this.disposed) return
     this.disposing = true
     try { await this.stream.stop() } catch { /* ignore */ }
@@ -179,8 +184,18 @@ class OpenCodeSessionRuntime {
       if (settled?.code === 'EXTERNAL_EXIT') {
         throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before execution completed', { details: { code: settled.exitCode } })
       }
-      if (ctx.projection.openTurn !== null) ctx.projection.endTurn({ kind: 'completed' })
+      if (ctx.projection.openTurn !== null) {
+        ctx.projection.endTurn(ctx.disposing || ctx.disposed
+          ? { kind: 'aborted', reason: { kind: 'disposed' } }
+          : { kind: 'completed' })
+      }
     } catch (error) {
+      // Keep the OpenCode native execution state aligned with DSH: a timed-out
+      // or disconnected turn must not leave the native session running. On
+      // process death the request fails harmlessly.
+      if (error?.code === 'OPENCODE_EXECUTION_FAILED' || error?.code === 'OPENCODE_SSE_DISCONNECTED') {
+        void Promise.resolve(ctx.client?.interrupt?.(ctx.nativeSessionId)).catch(() => {})
+      }
       if (ctx.projection.openTurn !== null) {
         ctx.projection.endTurn(error?.code === 'OPENCODE_SSE_DISCONNECTED'
           ? { kind: 'aborted', reason: { kind: 'user' } }

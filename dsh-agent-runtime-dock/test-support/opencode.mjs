@@ -24,7 +24,7 @@ export async function createMockLlm(options = {}) {
   const server = http.createServer((req, res) => {
     const chunks = []
     req.on('data', (c) => chunks.push(c))
-    req.on('end', () => {
+    req.on('end', async () => {
       let body
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { body = {} }
       const prompt = lastUserText(body)
@@ -41,6 +41,8 @@ export async function createMockLlm(options = {}) {
         return
       }
       const script = scriptFor(prompt, body, options)
+      if (script?.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, script.delayMs))
+      if (res.destroyed) return
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       const ev = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n')
       ev('message_start', { type: 'message_start', message: { id: 'msg_m3b1', type: 'message', role: 'assistant', model: body?.model ?? 'ping', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } })
