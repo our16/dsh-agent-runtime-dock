@@ -16,42 +16,7 @@ DSH 0.3 has a **single `ctx.agents.setFactory()` slot** and an official `AgentLo
 
 ## Architecture
 
-```mermaid
-flowchart TB
-  subgraph Host["DSH Host 0.3.x"]
-    UI["Session Store / Projections / UI"]
-    Agents["ctx.agents (single AgentFactory slot)"]
-    Model["DSH Model Config + Credentials"]
-  end
-
-  subgraph Dock["dsh-agent-runtime-dock (Cordis plugin)"]
-    Capture["Factory Capture (isolated AgentLoop)"]
-    Core["AgentRuntimeDock<br/>routing / binding / DriverSessionLink"]
-    Native["Native Driver<br/>(official loop proxy)"]
-    Facade["ExternalAgentFacade<br/>(DSH Agent contract)"]
-    subgraph Mgmt["Runtime Management"]
-      Resolver["Model Resolver + Binding + Adapter"]
-      Launcher["Runtime Launcher<br/>(isolated env / temp dirs)"]
-    end
-    Driver["OpenCode Driver<br/>API client / SSE / Event Adapter"]
-  end
-
-  subgraph Runtime["Private OpenCode 2.6.7 (per DSH Session)"]
-    Serve["opencode serve (127.0.0.1:ephemeral)"]
-    Loop["OpenCode native Agent Loop<br/>model / native tools / native session"]
-  end
-
-  Agents -->|setFactory| Core
-  Capture --> Native
-  Core -->|default driver| Native
-  Core -->|explicit session driver binding| Facade
-  Model --> Resolver --> Launcher -->|spawn serve| Serve
-  Facade --> Driver
-  Driver <-->|HTTP API + SSE /api/event| Serve
-  Serve --> Loop
-  Driver -->|canonical events + DSH known events / plugin: records| Facade
-  Facade -->|turn/step, assistant/message, status| UI
-```
+![Architecture](./docs/architecture.svg)
 
 **One turn (external session):** `agent.followup()` → `DriverSessionRuntime.send()` → `POST /api/session/{id}/prompt` → OpenCode runs its native loop → `GET /api/event` SSE (`session.text.delta`, `session.tool.*`, `session.execution.succeeded`) → `OpenCodeEventAdapter` (Native → Canonical → DSH Projection) → `turn/start`, `user/message`, `step/start`, `assistant/message` (with `surfaceOp` + stream), `step/end`, `turn/end` + ignorable `plugin:agent-driver/opencode-*` records → `agent/status` returns to `idle`.
 
@@ -63,7 +28,8 @@ Full design: [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contrac
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.en.md) | Cordis plugin package (`src/`, `test/`, `test-support/`, `ui/`, `experiments/`) |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver Contract, architecture, and M1/M2/M3 verification reports |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B1) |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.1) |
+| [`docs/architecture.svg`](./docs/architecture.svg) | Compact architecture diagram (vector) |
 | [`LICENSE`](./LICENSE) | MIT License |
 
 ## Reference projects
@@ -84,6 +50,8 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 - **M3-A**: OpenCode CLI v2.6.7 real-machine verification (59/59; real DeepSeek + local mock + cleanup).
 - **M3-B0**: OpenCode Runtime API selection spike (38/38; `opencode serve` v2 API + SSE chosen, ACP fallback, embedded SDK deferred).
 - **M3-B1**: `ExternalAgentFacade` + `OpenCode Driver` (L1; one private `opencode serve` per DSH Session) — 79/79 automated tests, 12/12 real DSH CLI Profile end-to-end.
+- **M3-B1.1**: Stability verification **COMPLETE** — 20 real DeepSeek turns, concurrency/isolation, F01–F10 fault injection, resource/security checks, full regression; 3 real bugs fixed.
+- **M3-B2.0 / M3-B2.1**: Control/Input Bridge contract review + `send` / `steer` / `inject` / `interrupt` / `cancel` / state reconciliation — 86/86 automated tests, 10/10 real DSH CLI Profile integration.
 
 Current implementation report: [`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
 

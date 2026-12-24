@@ -9,31 +9,7 @@
 
 ## 架构总览
 
-```mermaid
-flowchart LR
-  subgraph DSH["DSH Host 0.3.x"]
-    A["ctx.agents（唯一 AgentFactory）"]
-    M["DSH 模型配置 + 凭证"]
-    S["Session Store / 投影 / UI"]
-  end
-  subgraph Dock["Dock 插件"]
-    C["AgentRuntimeDock<br/>路由 / Link 持久化"]
-    N["Native Driver（官方 loop 代理）"]
-    F["ExternalAgentFacade"]
-    B["Model Resolver + Binding + Adapter"]
-    L["Runtime Launcher"]
-    O["OpenCode Driver<br/>API client + SSE + Event Adapter"]
-  end
-  subgraph OC["私有 OpenCode 2.6.7（每 Session 一个）"]
-    Srv["opencode serve + 原生 Agent Loop"]
-  end
-  A --> C
-  C -->|默认| N
-  C -->|显式绑定| F
-  M --> B --> L -->|启动私有进程| Srv
-  F --> O <-->|HTTP + SSE| Srv
-  O -->|canonical + DSH 事件| F --> S
-```
+![架构图](../docs/architecture.svg)
 
 详见[仓库根 README](../README.zh-CN.md) 与 [`../docs/m2/architecture.md`](../docs/m2/architecture.md)。
 
