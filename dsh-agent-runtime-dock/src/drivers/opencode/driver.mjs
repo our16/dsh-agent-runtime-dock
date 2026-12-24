@@ -21,6 +21,7 @@ import { openCodeError } from './errors.mjs'
 import { OpenCodeApiClient } from './api-client.mjs'
 import { OpenCodeEventStream } from './event-stream.mjs'
 import { DshEventProjection, OpenCodeEventAdapter } from './event-adapter.mjs'
+import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 
 const STARTUP_TIMEOUT_MS = 20_000
 const EXECUTION_TIMEOUT_MS = 120_000
@@ -75,6 +76,9 @@ class OpenCodeRuntimeContext {
     this.exitResult = undefined
     this.cleanup = input.cleanup
     this.onDisposed = input.onDisposed
+    this.approvalService = input.approvalService
+    this.context = input.context
+    this.approvalBridge = undefined
     this.stream.onEvent = (event) => {
       if (this.adapter !== undefined) this.adapter.ingest(event)
       else this.bufferedEvents.push(event)
@@ -99,6 +103,17 @@ class OpenCodeRuntimeContext {
       autoBoundaries: true,
       onCanonical: this.onCanonical,
     })
+    this.approvalBridge = new OpenCodeApprovalBridge({
+      client: this.client,
+      stream: this.stream,
+      adapter: this.adapter,
+      facade,
+      approval: this.approvalService,
+      context: this.context,
+      dshSessionId: this.dshSessionId,
+      nativeSessionId: this.nativeSessionId,
+      timeoutMs: this.approvalTimeoutMs,
+    })
     const buffered = this.bufferedEvents
     this.bufferedEvents = []
     for (const event of buffered) this.adapter.ingest(event)
@@ -121,6 +136,7 @@ class OpenCodeRuntimeContext {
       ])
     }
     try { this.runtime?.abortHttp?.() } catch { /* ignore */ }
+    try { await this.approvalBridge?.dispose() } catch { /* ignore */ }
     try { await this.stream.stop() } catch { /* ignore */ }
     try { this.client.close() } catch { /* ignore */ }
     try { killProcessTree(this.child) } catch { /* ignore */ }
@@ -163,6 +179,14 @@ class OpenCodeSessionRuntime {
   }
 
   _onCanonical(canonical) {
+    if (canonical.type === 'tool.approval.required') {
+      void this.ctx.approvalBridge?.handleApprovalRequired(canonical).catch(() => {})
+      return
+    }
+    if (canonical.type === 'tool.approval.resolved') {
+      this.ctx.approvalBridge?.onPermissionReplied(canonical)
+      return
+    }
     if (canonical.type === 'input.steered') {
       const inboxId = canonical.payload?.inboxId
       for (const item of this.pendingInputs.values()) {
@@ -203,6 +227,12 @@ class OpenCodeSessionRuntime {
     this.pendingTurn = undefined
     if (outcome.error !== undefined) pending.reject(outcome.error)
     else pending.resolve(outcome)
+  }
+
+  /** Settle all in-flight approvals before closing the turn (B2.2 hard requirement). */
+  async _closeTurnAsync(reason) {
+    await this.ctx.approvalBridge?.settleAll('cancelled', { turnClosed: true })
+    this._closeTurn(reason)
   }
 
   /** Idempotent turn closure: every turn emits exactly one canonical turn.completed. */
@@ -265,7 +295,7 @@ class OpenCodeSessionRuntime {
     try {
       await ctx.client.prompt(ctx.nativeSessionId, { id, text: input.text, delivery: 'steer' }, { signal: this.disposeController.signal })
       timer = setTimeout(() => {
-        this._closeTurn({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
+        void this._closeTurnAsync({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
         void this.interrupt().catch(() => {})
       }, this.executionTimeoutMs)
       timer.unref?.()
@@ -273,14 +303,14 @@ class OpenCodeSessionRuntime {
       if (ctx.exited === true && !this.turnCompletedByEvent) {
         throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before execution completed')
       }
-      if (ctx.projection.openTurn !== null) this._closeTurn({ kind: 'completed' })
+      if (ctx.projection.openTurn !== null) await this._closeTurnAsync({ kind: 'completed' })
       await this._reconcileState({ expectStopped: true, waitMs: 1000 })
     } catch (error) {
       let reason
       if (ctx.disposing || ctx.disposed) reason = { kind: 'aborted', reason: { kind: 'disposed' } }
       else if (error?.code === 'OPENCODE_SSE_DISCONNECTED') reason = { kind: 'aborted', reason: { kind: 'user' } }
       else reason = { kind: 'error', error: { message: String(error?.message ?? error), code: 'UNKNOWN' } }
-      this._closeTurn(reason)
+      await this._closeTurnAsync(reason)
       if (!ctx.disposing && !ctx.disposed && error?.code !== 'OPENCODE_SSE_DISCONNECTED' && error?.code !== 'OPENCODE_DISPOSED') {
         void this.interrupt().catch(() => {})
       }
@@ -409,6 +439,7 @@ class OpenCodeSessionRuntime {
       : kind === 'parent' ? { kind: 'parent' }
         : kind === 'hook' ? { kind: 'hook', reason: String(cause.reason ?? 'cancelled') }
           : { kind: 'user' }
+    await this.ctx.approvalBridge?.settleAll('cancelled', { cause: abortReason })
     this._closeTurn({ kind: 'aborted', reason: abortReason })
     if (interruptError !== undefined) {
       ctx.adapter?.emitCanonical('driver.raw', {
@@ -443,6 +474,7 @@ class OpenCodeSessionRuntime {
       activeTurnId: this.activeTurnId,
       pendingInputs: this.pendingInputs.size,
       canonicalCount: this.ctx.adapter?.canonicalEvents.length ?? 0,
+      approvals: this.ctx.approvalBridge?.snapshot(),
     }
   }
 }
@@ -570,6 +602,9 @@ export function createOpenCodeDriver(options = {}) {
         modelBinding: modelConfig,
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
+        approvalService: loopCtx.approval,
+        approvalTimeoutMs: options.approvalTimeoutMs,
+        context: loopCtx,
       })
       context.stdoutLog = stdoutLog
       context.stderrLog = stderrLog
@@ -579,7 +614,9 @@ export function createOpenCodeDriver(options = {}) {
       ])
       context.stream.onStatus = (status, reason) => {
         if (status === 'disconnected' && !context.disposing && !context.disposed) {
-          context.runtime?._closeTurn?.({ kind: 'aborted', reason: { kind: 'user' } })
+          void Promise.resolve(context.approvalBridge?.settleAll('cancelled', { disconnected: true }))
+            .catch(() => {})
+            .then(() => context.runtime?._closeTurn?.({ kind: 'aborted', reason: { kind: 'user' } }))
           context.runtime?._settlePending?.({
             ok: false,
             reason: { kind: 'aborted', reason: { kind: 'user' } },

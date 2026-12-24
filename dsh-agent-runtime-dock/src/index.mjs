@@ -38,6 +38,7 @@ export const inject = Object.freeze([
   'systemPrompt',
   'sessionProjections',
   'sessionData',
+  'approval',
 ])
 
 /**

@@ -94,6 +94,8 @@ export function mapOpenCodeEvent(event, state = {}) {
     }
     case 'permission.asked':
       return [wrap('tool.approval.required', { requestId: data.id, toolName: data.action, origin: 'native', input: data.resources })]
+    case 'permission.replied':
+      return [wrap('tool.approval.resolved', { requestId: data.requestID, nativeReply: data.reply, origin: 'native' })]
     case 'form.created':
       return [wrap('user.question.required', { requestId: data.form?.id, questions: data.form?.fields })]
     default:
@@ -240,6 +242,7 @@ export class DshEventProjection {
       case 'user.question.required':
         this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
         return
+      case 'tool.approval.resolved':
       case 'input.steered':
       case 'execution.interrupted':
         this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
@@ -284,6 +287,7 @@ export class OpenCodeEventAdapter {
     this.canonicalEvents = []
     this.trackedSteers = new Map()
     this.lastTurnCompleted = false
+    this.resolvedApprovals = new Set()
   }
 
   trackSteer(inboxId, meta) { this.trackedSteers.set(inboxId, meta) }
@@ -319,6 +323,11 @@ export class OpenCodeEventAdapter {
     const results = []
     for (const input of inputs) {
       if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue
+      if (input.type === 'tool.approval.resolved') {
+        const key = input.payload?.nativeRequestId ?? input.payload?.requestId
+        if (typeof key === 'string' && this.resolvedApprovals.has(key)) continue
+        if (typeof key === 'string') this.resolvedApprovals.add(key)
+      }
       if (input.type === 'turn.completed') {
         if (this.lastTurnCompleted) continue
         this.lastTurnCompleted = true

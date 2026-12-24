@@ -36,9 +36,9 @@ export function openCodeCapabilities() {
       additionalContexts: false,
     },
     permissions: {
-      approval: false,
-      callIdCorrelation: false,
-      policyMapping: false,
+      approval: true,
+      callIdCorrelation: true,
+      policyMapping: true,
       userQuestions: false,
     },
     input: {
