@@ -118,12 +118,29 @@ export class ExternalAgentFacade {
     }
   }
 
-  steer() {
-    throw new DriverCapabilityUnsupportedError('External runtime steering is not supported in M3-B1', { details: { driverId: this.driverId } })
+  steer(message) {
+    this._assertLive()
+    const text = extractText(message)
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new DriverCapabilityUnsupportedError('External runtime only accepts text UserMessage input', { details: { driverId: this.driverId } })
+    }
+    // DSH steer() on an idle agent starts a turn; on a running agent it must be
+    // delivered during the active turn, not chained after whenIdle().
+    if (this.status === 'idle') return this.followup(message)
+    void Promise.resolve(this.driverRuntime.steer?.({ text, message })).catch((error) => {
+      this.dispatch.emit('agent/error', { turn: 0, step: 1, error })
+    })
   }
 
-  inject() {
-    throw new DriverCapabilityUnsupportedError('External runtime injection is not supported in M3-B1', { details: { driverId: this.driverId } })
+  inject(message) {
+    this._assertLive()
+    const text = extractText(message)
+    if (typeof text !== 'string' || text.length === 0) {
+      throw new DriverCapabilityUnsupportedError('External runtime only accepts text UserMessage input', { details: { driverId: this.driverId } })
+    }
+    void Promise.resolve(this.driverRuntime.inject?.({ text, message })).catch((error) => {
+      this.dispatch.emit('agent/error', { turn: 0, step: 1, error })
+    })
   }
 
   cancel(cause, options = {}) {
@@ -132,7 +149,7 @@ export class ExternalAgentFacade {
       void this.dispose()
       return
     }
-    void Promise.resolve(this.driverRuntime.interrupt?.(cause, options)).catch(() => {})
+    void Promise.resolve(this.driverRuntime.cancel?.(cause, options)).catch(() => {})
   }
 
   whenIdle() {

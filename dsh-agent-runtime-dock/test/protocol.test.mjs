@@ -45,7 +45,8 @@ test('contract constants: L0 is not a driver level', () => {
   assert.equal(DOCK_SERVICE_NAME, 'agentRuntimeDock')
   assert.deepEqual([...COMPAT_LEVELS], ['L1', 'L2', 'L3'])
   assert.equal(COMPAT_LEVELS.includes('L0'), false)
-  assert.equal(CANONICAL_EVENT_TYPES.length, 27)
+  // B2.1 added input.steered and execution.interrupted (27 -> 29).
+  assert.equal(CANONICAL_EVENT_TYPES.length, 29)
   assert.equal(new Set(CANONICAL_EVENT_TYPES).size, CANONICAL_EVENT_TYPES.length)
   assert.equal(L3_NATIVE_REQUIREMENTS.length, 6)
   assert.equal(DRIVER_HOST_PERMISSIONS.includes('session.pluginRecord'), true)

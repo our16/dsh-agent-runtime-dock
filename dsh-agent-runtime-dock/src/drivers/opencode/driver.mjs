@@ -113,6 +113,14 @@ class OpenCodeRuntimeContext {
   async _disposeOnce() {
     if (this.disposed) return
     this.disposing = true
+    // Close any active DSH turn as disposed before tearing down the process.
+    if (this.runtime?.cancelForDispose !== undefined) {
+      await Promise.race([
+        Promise.resolve(this.runtime.cancelForDispose()).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ])
+    }
+    try { this.runtime?.abortHttp?.() } catch { /* ignore */ }
     try { await this.stream.stop() } catch { /* ignore */ }
     try { this.client.close() } catch { /* ignore */ }
     try { killProcessTree(this.child) } catch { /* ignore */ }
@@ -138,79 +146,285 @@ class OpenCodeSessionRuntime {
   constructor(context, options = {}) {
     this.ctx = context
     this.executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
+    this.steerTimeoutMs = options.steerTimeoutMs ?? 5000
+    this.reconcileTimeoutMs = options.reconcileTimeoutMs ?? 3000
     this.turnCounter = 0
+    this.steerSeq = 0
+    this.activeTurnId = null
+    this.turnClosed = true
+    this.turnCompletedByEvent = false
     this.pendingTurn = undefined
+    this.interruptPromise = undefined
+    this.cancelPromise = undefined
+    this.pendingInputs = new Map()
+    this.inputChain = Promise.resolve()
+    this.disposeController = new AbortController()
     context.onCanonical = (canonical) => this._onCanonical(canonical)
   }
 
   _onCanonical(canonical) {
-    if (this.pendingTurn === undefined) return
+    if (canonical.type === 'input.steered') {
+      const inboxId = canonical.payload?.inboxId
+      for (const item of this.pendingInputs.values()) {
+        if (item.inboxId !== inboxId) continue
+        item.status = 'delivered'
+        item.receipt.resolve(canonical.payload)
+      }
+      return
+    }
+    if (canonical.type === 'execution.interrupted') {
+      // Wait for turn.completed to close the turn with the authoritative cause;
+      // if no turn.completed follows, settle pending here to avoid hanging.
+      setTimeout(() => {
+        if (this.pendingTurn !== undefined && !this.turnClosed) {
+          this._closeTurn({ kind: 'aborted', reason: { kind: 'user' } })
+        }
+      }, 100).unref?.()
+      return
+    }
     if (canonical.type === 'turn.completed') {
-      const pending = this.pendingTurn
-      this.pendingTurn = undefined
-      pending.resolve({ kind: 'completed', reason: canonical.payload?.reason })
-    } else if (canonical.type === 'agent.error' || canonical.type === 'session.error') {
-      this._failPending(openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode execution reported an error', {
+      this.turnCompletedByEvent = true
+      const reason = canonical.payload?.reason ?? { kind: 'completed' }
+      this._settlePending(reason?.kind === 'completed'
+        ? { ok: true, reason }
+        : { ok: false, reason, error: openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode turn ended with ' + String(reason?.kind ?? 'unknown'), { details: { reason } }) })
+      return
+    }
+    if (canonical.type === 'agent.error' || canonical.type === 'session.error') {
+      this._settlePending({ ok: false, error: openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode execution reported an error', {
         details: { error: String(canonical.payload?.error?.message ?? canonical.payload?.error ?? 'unknown') },
-      }))
+      }) })
     }
   }
 
-  _failPending(error) {
+  _settlePending(outcome) {
     if (this.pendingTurn === undefined) return
     const pending = this.pendingTurn
     this.pendingTurn = undefined
-    pending.reject(error)
+    if (outcome.error !== undefined) pending.reject(outcome.error)
+    else pending.resolve(outcome)
+  }
+
+  /** Idempotent turn closure: every turn emits exactly one canonical turn.completed. */
+  _closeTurn(reason) {
+    if (this.activeTurnId === null || this.turnClosed) return
+    this.turnClosed = true
+    const ctx = this.ctx
+    if (!this.turnCompletedByEvent) {
+      ctx.adapter?.emitCanonical('turn.completed', { turn: this.activeTurnId, reason }, { runtime: 'opencode', type: 'driver.control' })
+    }
+    const settled = this.turnCompletedByEvent
+    this._settlePending(reason?.kind === 'completed'
+      ? { ok: true, reason }
+      : { ok: false, reason, error: openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode turn ended with ' + String(reason?.kind ?? 'unknown'), { details: { reason } }) })
+    if (settled === false && ctx.projection?.openTurn !== null) ctx.projection.endTurn(reason)
+  }
+
+  async _nativeActive() {
+    try {
+      const result = await this.ctx.client.activeSessions()
+      return Object.hasOwn(result.json?.data ?? {}, this.ctx.nativeSessionId)
+    } catch { return null }
+  }
+
+  /** Reconcile DSH state with OpenCode native /api/session/active. */
+  async _reconcileState({ expectStopped = false, waitMs = 1000 } = {}) {
+    const deadline = Date.now() + waitMs
+    while (Date.now() < deadline) {
+      const active = await this._nativeActive()
+      if (active === false) return true
+      if (active === null || !expectStopped) return active
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+    this.ctx.adapter?.emitCanonical('driver.raw', {
+      nativeType: 'driver.state-mismatch',
+      native: { runtime: 'opencode', type: 'driver.state-mismatch', raw: { nativeSessionId: this.ctx.nativeSessionId, active: true } },
+    })
+    return false
   }
 
   async send(input) {
     const ctx = this.ctx
     if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
     if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
+    if (this.activeTurnId !== null) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'An active turn already exists for this session')
     const turn = ++this.turnCounter
+    this.activeTurnId = turn
+    this.turnClosed = false
+    this.turnCompletedByEvent = false
+    this.interruptPromise = undefined
+    this.cancelPromise = undefined
+    this.steerSeq = 0
+    this.inputChain = Promise.resolve()
+    ctx.adapter?.beginTurn(turn)
     ctx.projection.beginTurn(turn, toUserMessage(input?.message ?? input?.text ?? ''))
-    const since = ctx.stream.events.length
-    let pending
+    this.pendingTurn = Promise.withResolvers()
+    void this.pendingTurn.promise.catch(() => {})
+    const id = 'msg_dsh_' + ctx.dshSessionId + '_' + turn
+    let timer
     try {
-      pending = Promise.withResolvers()
-      this.pendingTurn = pending
-      await ctx.client.prompt(ctx.nativeSessionId, { text: input.text, delivery: 'steer' })
-      const timer = setTimeout(() => {
-        this._failPending(openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode execution timed out', { details: { timeoutMs: this.executionTimeoutMs } }))
+      await ctx.client.prompt(ctx.nativeSessionId, { id, text: input.text, delivery: 'steer' }, { signal: this.disposeController.signal })
+      timer = setTimeout(() => {
+        this._closeTurn({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
+        void this.interrupt().catch(() => {})
       }, this.executionTimeoutMs)
       timer.unref?.()
-      const settled = await Promise.race([pending.promise, ctx.exitedPromise])
-      clearTimeout(timer)
-      if (settled?.code === 'EXTERNAL_EXIT') {
-        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before execution completed', { details: { code: settled.exitCode } })
+      await Promise.race([this.pendingTurn.promise, ctx.exitedPromise])
+      if (ctx.exited === true && !this.turnCompletedByEvent) {
+        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before execution completed')
       }
-      if (ctx.projection.openTurn !== null) {
-        ctx.projection.endTurn(ctx.disposing || ctx.disposed
-          ? { kind: 'aborted', reason: { kind: 'disposed' } }
-          : { kind: 'completed' })
-      }
+      if (ctx.projection.openTurn !== null) this._closeTurn({ kind: 'completed' })
+      await this._reconcileState({ expectStopped: true, waitMs: 1000 })
     } catch (error) {
-      // Keep the OpenCode native execution state aligned with DSH: a timed-out
-      // or disconnected turn must not leave the native session running. On
-      // process death the request fails harmlessly.
-      if (error?.code === 'OPENCODE_EXECUTION_FAILED' || error?.code === 'OPENCODE_SSE_DISCONNECTED') {
-        void Promise.resolve(ctx.client?.interrupt?.(ctx.nativeSessionId)).catch(() => {})
-      }
-      if (ctx.projection.openTurn !== null) {
-        ctx.projection.endTurn(error?.code === 'OPENCODE_SSE_DISCONNECTED'
-          ? { kind: 'aborted', reason: { kind: 'user' } }
-          : { kind: 'error', error: { message: String(error?.message ?? error), code: 'UNKNOWN' } })
+      let reason
+      if (ctx.disposing || ctx.disposed) reason = { kind: 'aborted', reason: { kind: 'disposed' } }
+      else if (error?.code === 'OPENCODE_SSE_DISCONNECTED') reason = { kind: 'aborted', reason: { kind: 'user' } }
+      else reason = { kind: 'error', error: { message: String(error?.message ?? error), code: 'UNKNOWN' } }
+      this._closeTurn(reason)
+      if (!ctx.disposing && !ctx.disposed && error?.code !== 'OPENCODE_SSE_DISCONNECTED' && error?.code !== 'OPENCODE_DISPOSED') {
+        void this.interrupt().catch(() => {})
       }
       throw error?.code?.startsWith?.('OPENCODE_') ? error
         : openCodeError('OPENCODE_EXECUTION_FAILED', `OpenCode turn failed: ${String(error?.message ?? error)}`, { cause: error })
     } finally {
+      clearTimeout(timer)
       this.pendingTurn = undefined
+      this.activeTurnId = null
+      this.turnClosed = true
     }
   }
 
-  async interrupt() {
-    if (this.ctx.disposing || this.ctx.disposed) return
-    await this.ctx.client.interrupt(this.ctx.nativeSessionId)
+  /** Submit a steer or inject input without forging a DSH step boundary. */
+  async _submitInput(input, delivery, resume) {
+    const ctx = this.ctx
+    if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
+    if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
+    if (this.activeTurnId === null) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Input delivery requires an active turn')
+    // OpenCode v2.6.7 validates prompt.id with /^msg_/; keep a stable DSH key.
+    const id = 'msg_dsh_' + (delivery === 'steer' ? 'steer_' : 'inject_') + ctx.dshSessionId + '_' + this.activeTurnId + '_' + (++this.steerSeq)
+    const receipt = Promise.withResolvers()
+    void receipt.promise.catch(() => {})
+    const item = { id, text: input.text, delivery, status: 'pending', receipt, inboxId: id }
+    this.pendingInputs.set(id, item)
+    // Track before HTTP so an SSE `session.inbox.delivered` arriving before the
+    // HTTP response still resolves the receipt (SSE/HTTP arrival race).
+    ctx.adapter?.trackSteer(id, { id, text: input.text, delivery, ordinal: this.steerSeq, turn: this.activeTurnId })
+    const timer = setTimeout(() => receipt.reject(openCodeError('OPENCODE_EXECUTION_FAILED', delivery + ' receipt timeout')), this.steerTimeoutMs)
+    timer.unref?.()
+    try {
+      const res = await ctx.client.prompt(ctx.nativeSessionId, {
+        id, text: input.text, delivery, ...(resume === undefined ? {} : { resume }),
+      }, { signal: this.disposeController.signal })
+      const inboxId = res.json?.data?.id ?? id
+      item.inboxId = inboxId
+      if (inboxId !== id) ctx.adapter?.trackSteer(inboxId, { id, text: input.text, delivery, ordinal: this.steerSeq, turn: this.activeTurnId })
+      const settled = await Promise.race([receipt.promise, ctx.exitedPromise])
+      if (settled?.code === 'EXTERNAL_EXIT' || ctx.exited === true) {
+        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before input delivery')
+      }
+      if (this.activeTurnId === null && item.status !== 'delivered') throw openCodeError('OPENCODE_EXECUTION_FAILED', 'execution ended before input delivery')
+      item.status = 'delivered'
+      return { inboxId, delivered: true }
+    } catch (error) {
+      item.status = 'failed'
+      if (item.inboxId !== undefined) {
+        ctx.adapter?.untrackSteer(item.inboxId)
+        try { await ctx.client.cancelInbox(ctx.nativeSessionId, item.inboxId) } catch { /* best effort */ }
+      }
+      throw error?.code?.startsWith?.('OPENCODE_') ? error
+        : openCodeError('OPENCODE_EXECUTION_FAILED', delivery + ' failed: ' + String(error?.message ?? error), { cause: error })
+    } finally {
+      clearTimeout(timer)
+      void receipt.promise.catch(() => {})
+      this.pendingInputs.delete(id)
+    }
+  }
+
+  /** Serialize submissions so multiple steers preserve DSH call order. */
+  _enqueueInput(fn) {
+    const result = this.inputChain.then(fn, fn)
+    this.inputChain = result.catch(() => {})
+    return result
+  }
+
+  steer(input) { return this._enqueueInput(() => this._submitInput(input, 'steer', undefined)) }
+
+  inject(input) { return this._enqueueInput(() => this._submitInput(input, 'queue', false)) }
+
+  /** Runtime-level single-flight interrupt; verifies native execution actually stopped. */
+  interrupt() {
+    if (this.interruptPromise === undefined) this.interruptPromise = this._doInterrupt()
+    return this.interruptPromise
+  }
+
+  async _doInterrupt() {
+    const ctx = this.ctx
+    const started = Date.now()
+    let httpError
+    try {
+      const res = await ctx.client.interrupt(ctx.nativeSessionId, { resume: 'false', signal: this.disposeController.signal })
+      if (res.json?.interrupted === false) httpError = openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode reported no active execution to interrupt')
+    } catch (error) { httpError = error }
+    const since = ctx.stream.status === 'connected' ? ctx.stream.events.length : 0
+    const deadline = Date.now() + this.reconcileTimeoutMs
+    let confirmed = false
+    while (Date.now() < deadline) {
+      if (ctx.stream.events.slice(since).some((e) => e.type === 'session.execution.interrupted')) { confirmed = true; break }
+      const active = await this._nativeActive()
+      if (active === false) { confirmed = true; break }
+      await new Promise((resolve) => setTimeout(resolve, 80))
+    }
+    if (!confirmed) {
+      throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Interrupt did not stop OpenCode native execution', { cause: httpError, details: { elapsedMs: Date.now() - started } })
+    }
+    if (!ctx.stream.events.slice(since).some((e) => e.type === 'session.execution.interrupted')) {
+      ctx.adapter?.emitCanonical('execution.interrupted', { reason: 'user', requestedBy: 'driver' }, { runtime: 'opencode', type: 'driver.interrupt' })
+    }
+    return { interrupted: true, elapsedMs: Date.now() - started }
+  }
+
+  /** DSH Agent-level cancel: settle inputs, stop runtime, close turn with cause. */
+  cancel(cause = { kind: 'user' }, options = {}) {
+    if (this.cancelPromise === undefined) this.cancelPromise = this._doCancel(cause, options)
+    return this.cancelPromise
+  }
+
+  async _doCancel(cause, options) {
+    const ctx = this.ctx
+    for (const item of this.pendingInputs.values()) {
+      item.status = 'cancelled'
+      item.receipt.reject(openCodeError('OPENCODE_DISPOSED', 'Input cancelled'))
+      void item.receipt.promise.catch(() => {})
+      if (item.inboxId !== undefined) {
+        ctx.adapter?.untrackSteer(item.inboxId)
+        try { await ctx.client.cancelInbox(ctx.nativeSessionId, item.inboxId) } catch { /* best effort */ }
+      }
+    }
+    this.pendingInputs.clear()
+    this.inputChain = Promise.resolve()
+    let interruptError
+    try { await this.interrupt() } catch (error) { interruptError = error }
+    const kind = cause?.kind ?? 'user'
+    const abortReason = kind === 'disposed' ? { kind: 'disposed' }
+      : kind === 'parent' ? { kind: 'parent' }
+        : kind === 'hook' ? { kind: 'hook', reason: String(cause.reason ?? 'cancelled') }
+          : { kind: 'user' }
+    this._closeTurn({ kind: 'aborted', reason: abortReason })
+    if (interruptError !== undefined) {
+      ctx.adapter?.emitCanonical('driver.raw', {
+        nativeType: 'driver.interrupt-failed',
+        native: { runtime: 'opencode', type: 'driver.interrupt-failed', raw: { message: String(interruptError?.message ?? interruptError) } },
+      })
+    }
+    return { cancelled: true, cause: abortReason }
+  }
+
+  cancelForDispose() {
+    return this.cancel({ kind: 'disposed' }, { keepInbox: false })
+  }
+
+  abortHttp() {
+    try { this.disposeController.abort() } catch { /* ignore */ }
   }
 
   dispose() {
@@ -226,11 +440,12 @@ class OpenCodeSessionRuntime {
       serverPid: this.ctx.serverPid,
       port: this.ctx.port,
       sseStatus: this.ctx.stream.status,
+      activeTurnId: this.activeTurnId,
+      pendingInputs: this.pendingInputs.size,
       canonicalCount: this.ctx.adapter?.canonicalEvents.length ?? 0,
     }
   }
 }
-
 /**
  * Create one OpenCode Driver bound to an M2 AgentRuntimeManager.
  */
@@ -364,7 +579,12 @@ export function createOpenCodeDriver(options = {}) {
       ])
       context.stream.onStatus = (status, reason) => {
         if (status === 'disconnected' && !context.disposing && !context.disposed) {
-          context.runtime?.failPending?.(openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode SSE stream disconnected', { details: { reason } }))
+          context.runtime?._closeTurn?.({ kind: 'aborted', reason: { kind: 'user' } })
+          context.runtime?._settlePending?.({
+            ok: false,
+            reason: { kind: 'aborted', reason: { kind: 'user' } },
+            error: openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode SSE stream disconnected', { details: { reason } }),
+          })
         }
       }
       return context

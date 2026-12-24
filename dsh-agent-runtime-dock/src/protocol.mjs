@@ -496,6 +496,8 @@ export const CANONICAL_EVENT_TYPES = Object.freeze([
   'step.completed',
   'user.message',
   'agent.message.delta',
+  'input.steered',
+  'execution.interrupted',
   'agent.message.completed',
   'agent.reasoning.delta',
   'agent.reasoning.completed',

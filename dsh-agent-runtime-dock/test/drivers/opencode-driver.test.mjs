@@ -148,7 +148,9 @@ dshTest('M3-B1 OpenCode Driver: two sessions isolated, failure reported, native 
     assert.equal(host.ctx.agents.get('sess-opencode-b'), b.agent)
     assert.equal(b.agent.status, 'idle')
     b.agent.model.select && assert.throws(() => b.agent.model.select({ provider: 'm1-ping', model: 'ping' }))
-    assert.throws(() => b.agent.steer(host.userMessage('unsupported')) )
+    // B2.1: steer/inject supported; maintenance and dynamic model selection still refused.
+    assert.doesNotThrow(() => b.agent.steer(host.userMessage('steer after idle degenerates to followup')))
+    assert.doesNotThrow(() => b.agent.inject(host.userMessage('inject context')))
     assert.throws(() => b.agent.runMaintenance(async () => {}))
 
     // Native Driver remains the default and still works after external sessions.
