@@ -77,6 +77,7 @@ class OpenCodeRuntimeContext {
     this.cleanup = input.cleanup
     this.onDisposed = input.onDisposed
     this.approvalService = input.approvalService
+    this.approvalTimeoutMs = input.approvalTimeoutMs
     this.context = input.context
     this.approvalBridge = undefined
     this.stream.onEvent = (event) => {
@@ -490,6 +491,7 @@ export function createOpenCodeDriver(options = {}) {
   const runtimeId = options.runtimeId ?? OPENCODE_RUNTIME_ID
   const active = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
+  const approvalTimeoutMs = options.approvalTimeoutMs
 
   async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions }) {
     const binding = await manager.resolveModelForSession({
@@ -603,7 +605,7 @@ export function createOpenCodeDriver(options = {}) {
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
         approvalService: loopCtx.approval,
-        approvalTimeoutMs: options.approvalTimeoutMs,
+        approvalTimeoutMs,
         context: loopCtx,
       })
       context.stdoutLog = stdoutLog

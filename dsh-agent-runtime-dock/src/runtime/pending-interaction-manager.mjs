@@ -51,6 +51,15 @@ export class PendingInteractionManager {
       && (dshSessionId === undefined || item.dshSessionId === dshSessionId))
   }
 
+  /** Non-terminal state change: keeps the deadline timer and the lookup index. */
+  transition(interactionId, status, detail = {}) {
+    const entry = this.records.get(interactionId)
+    if (entry === undefined || !ACTIVE_INTERACTION_STATUSES.includes(entry.status)) return undefined
+    entry.status = status
+    if (detail !== undefined && detail !== null) Object.assign(entry, detail)
+    return entry
+  }
+
   settle(interactionId, status, response) {
     const entry = this.records.get(interactionId)
     if (entry === undefined || !ACTIVE_INTERACTION_STATUSES.includes(entry.status)) return undefined
