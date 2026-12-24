@@ -1,16 +1,20 @@
 /**
- * M3-B2.3.2 Host Tool Bridge · Discovery and lifecycle only.
+ * M3-B2.3.2 Discovery + M3-B2.3.3 Execution/Result Host Tool Bridge.
  *
  * Owns one per-Runtime loopback MCP server, an immutable facade-scoped DSH
  * tool snapshot and generation-bound MCP sessions. tools/change refreshes are
  * deferred and only executed at a safe boundary (no active turn, no in-flight
  * tool call): the B2.3.2 probe proved OpenCode disconnect kills an in-flight
- * tools/call without a cancellation notification. tools/call itself is not
- * implemented in this stage (MCP JSON-RPC -32601), so DSH cannot be executed.
+ * tools/call without a cancellation notification. Every tools/call executes
+ * only through DSH ctx.tools.execute({agent: facade}) — never directly via a
+ * ToolDefinition — and maps the final ToolExecutionResult to MCP text content.
  */
 
-import { HostToolMcpServer, createHostToolBearerToken } from './host-tool-mcp-server.mjs'
+import { randomUUID } from 'node:crypto'
+import { HostToolMcpServer, createHostToolBearerToken, McpJsonRpcError, MCP_JSONRPC_ERRORS } from './host-tool-mcp-server.mjs'
 import { createHostToolSnapshot, snapshotSummary } from './host-tool-snapshot.mjs'
+import { HostToolScheduler } from './host-tool-scheduler.mjs'
+import { projectHostToolResult } from './host-tool-result.mjs'
 import { openCodeError } from './errors.mjs'
 
 const DEFAULTS = Object.freeze({
@@ -38,6 +42,10 @@ export class HostToolBridge {
     this.nativeSessionId = options.nativeSessionId
     this.serverName = options.serverName ?? DEFAULTS.serverName
     this.isTurnActive = options.isTurnActive ?? (() => false)
+    this.getTurnId = options.getTurnId ?? (() => null)
+    this.maxParallelToolCalls = options.maxParallelToolCalls ?? 1
+    if (!Number.isInteger(this.maxParallelToolCalls) || this.maxParallelToolCalls < 1) throw new RangeError('maxParallelToolCalls must be a positive integer')
+    this.scheduler = new HostToolScheduler({ maxParallel: this.maxParallelToolCalls })
     this.now = options.now ?? (() => Date.now())
     this.options = {
       connectTimeoutMs: options.connectTimeoutMs ?? DEFAULTS.connectTimeoutMs,
@@ -46,6 +54,7 @@ export class HostToolBridge {
       pollIntervalMs: options.pollIntervalMs ?? DEFAULTS.pollIntervalMs,
       waitRetries: options.waitRetries ?? DEFAULTS.waitRetries,
       retryDelayMs: options.retryDelayMs ?? DEFAULTS.retryDelayMs,
+      disposeDrainTimeoutMs: options.disposeDrainTimeoutMs ?? 15_000,
     }
     this._lifetime = new AbortController()
     this._closed = false
@@ -63,17 +72,22 @@ export class HostToolBridge {
     this.lastError = undefined
     this.lastDisconnectError = undefined
     this.lastRefresh = undefined
+    this._interactions = new Map()
+    this._recentInteractions = []
+    this._recentInteractionLimit = 50
     this.stats = {
       refreshAttempts: 0, reconnects: 0, noopRefreshes: 0, failures: 0,
       snapshotVersions: 0, disconnectErrors: 0, putFallbacks: 0, fallbackRecoveries: 0,
-      startedAt: undefined, lastRefreshAt: undefined,
+      toolCallsReceived: 0, toolCallsCompleted: 0, toolCallsErrored: 0, unsupportedContentResults: 0,
+      quiescenceTimeouts: 0, startedAt: undefined, lastRefreshAt: undefined,
     }
     this._connection = { state: 'idle', needsReconnect: false, lastError: undefined }
     this._onToolsChange = () => { this._markDirty() }
+    this.onToolCall = options.onToolCall ?? ((params, callContext) => this._handleToolCall(params, callContext))
     this.mcp = new HostToolMcpServer({
       bearerToken: options.bearerToken ?? createHostToolBearerToken(),
       getCatalog: () => ({ snapshot: this.activeSnapshot, generation: this.generation }),
-      ...(options.onToolCall === undefined ? {} : { onToolCall: options.onToolCall }),
+      onToolCall: this.onToolCall,
     })
   }
 
@@ -314,6 +328,159 @@ export class HostToolBridge {
     return !this.dirty && this.state === 'ready'
   }
 
+
+  /** Abort every in-flight/queued Host Tool call. Idempotent; no reconnect side effects. */
+  abortInFlight(reason = 'host tools interrupted') {
+    return this.mcp.abortAll(reason)
+  }
+
+  /** Wait until every Host Tool handler and scheduler task has settled. */
+  async waitForQuiescence(timeoutMs = 15_000) {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      if (this.mcp.inFlightCalls === 0 && this.scheduler.running === 0 && this.scheduler.queue.length === 0) return true
+      if (Date.now() >= deadline) {
+        this.stats.quiescenceTimeouts += 1
+        this.lastError = { at: Date.now(), stage: 'quiescence', message: 'Host Tool calls did not settle within ' + timeoutMs + 'ms' }
+        this._emitRaw('host-tool.quiescence-timeout', this.lastError)
+        return false
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  }
+  /** Does this model-visible name belong to the current DSH host snapshot? */
+  isModelToolName(toolName) {
+    if (typeof toolName !== 'string') return false
+    return this.activeSnapshot?.tools.some((tool) => tool.modelName === toolName) === true
+  }
+
+  _currentTurnId() {
+    try { return this.getTurnId() ?? null } catch { return null }
+  }
+
+  _invalidParams(message) { return new McpJsonRpcError(MCP_JSONRPC_ERRORS.INVALID_PARAMS, message) }
+
+  _emitHostToolRecord(kind, record) {
+    this._emitRaw(kind, { ...record, errorMessage: record.errorMessage === undefined ? undefined : this._safeMessage({ message: record.errorMessage }) })
+  }
+
+  _publicInteraction(record) { return { ...record } }
+
+  _finishInteraction(record, extra) {
+    Object.assign(record, extra)
+    record.completedAt = this.now()
+    const safe = { ...record }
+    if (typeof safe.errorMessage === 'string') safe.errorMessage = this._redact(safe.errorMessage).slice(0, 1000)
+    this._interactions.delete(record.interactionId)
+    this._recentInteractions.push(safe)
+    if (this._recentInteractions.length > this._recentInteractionLimit) this._recentInteractions.shift()
+    this._emitHostToolRecord('host-tool.call.completed', safe)
+  }
+
+  /**
+   * MCP tools/call handler (B2.3.3). Each request gets independent IDs and
+   * executes exactly one DSH ToolBatch via ctx.tools.execute(agent: facade).
+   * No FIFO/name pairing is used to connect OpenCode ocCallIds to this call.
+   */
+  async _handleToolCall(params, callContext = {}) {
+    if (this._closed) throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'host tool bridge is disposed')
+    if (params === null || typeof params !== 'object' || Array.isArray(params)) throw this._invalidParams('tools/call params must be an object')
+    const name = params.name
+    if (typeof name !== 'string' || name.length === 0) throw this._invalidParams('tools/call name must be a non-empty string')
+    const session = callContext.session
+    const snapshot = session?.snapshot
+    if (snapshot === undefined || session.generation !== this.generation || snapshot !== this.activeSnapshot) {
+      throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INVALID_PARAMS, 'stale host tool session; the tool catalog has been refreshed; retry in a new MCP session')
+    }
+    const definition = snapshot.definitions?.get?.(name)
+    if (definition === undefined) throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INVALID_PARAMS, 'unknown or unavailable host tool: ' + name)
+    const args = params.arguments === undefined || params.arguments === null ? {} : params.arguments
+    if (typeof args !== 'object' || Array.isArray(args)) throw this._invalidParams('tools/call arguments must be a JSON object')
+    if (typeof this.context.tools.execute !== 'function') throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'host tool execution is unavailable')
+    let concurrencySafe = false
+    try { concurrencySafe = definition.isConcurrencySafe?.(args) === true } catch { concurrencySafe = false }
+    const listed = snapshot.tools.find((tool) => tool.name === name)
+    const record = {
+      interactionId: randomUUID(),
+      ocCallId: null,
+      ocCallIdBinding: 'unavailable',
+      mcpRequestId: callContext.requestId ?? null,
+      dshCallId: 'hostcall_' + randomUUID(),
+      dshSessionId: this.dshSessionId,
+      nativeSessionId: this.nativeSessionId,
+      turnId: this._currentTurnId(),
+      dshToolName: name,
+      exposedName: listed?.modelName ?? (this.serverName + '_' + name),
+      concurrencySafe,
+      status: 'queued',
+      createdAt: this.now(),
+    }
+    this._interactions.set(record.interactionId, record)
+    this.stats.toolCallsReceived += 1
+    this._emitHostToolRecord('host-tool.call.started', { ...record })
+    let output
+    try {
+      output = await this.scheduler.enqueue({
+        concurrencySafe,
+        run: async () => {
+          record.status = 'executing'
+          record.startedAt = this.now()
+          this._emitHostToolRecord('host-tool.call.executing', { ...record })
+          const signal = callContext.signal ?? new AbortController().signal
+          let batch
+          try {
+            batch = await this.context.tools.execute({
+              calls: [{ type: 'tool-call', id: record.dshCallId, name, arguments: JSON.stringify(args) }],
+              signal,
+              agent: this.facade,
+              maxParallelToolCalls: 1,
+              // v1: no log; existing OpenCode tool records are the transcript projection.
+            })
+          } catch (error) {
+            record.status = 'error'
+            throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'DSH host tool execution failed: ' + this._safeMessage(error))
+          }
+          const entry = Array.isArray(batch?.results) ? batch.results.find((item) => item?.callId === record.dshCallId) : undefined
+          if (entry?.result === undefined) {
+            record.status = 'error'
+            throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'DSH host tool execution returned no result')
+          }
+          return { batch, dshResult: entry.result }
+        },
+      })
+    } catch (error) {
+      const infrastructure = error instanceof McpJsonRpcError
+      this._finishInteraction(record, { status: 'error', errorStage: infrastructure ? 'execute' : 'scheduler', errorMessage: this._safeMessage(error) })
+      if (infrastructure) throw error
+      throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'Host tool execution failed: ' + this._safeMessage(error))
+    }
+    let projected
+    try { projected = projectHostToolResult(output.dshResult) }
+    catch (error) {
+      this._finishInteraction(record, { status: 'error', errorStage: 'projection', errorMessage: this._safeMessage(error) })
+      throw new McpJsonRpcError(MCP_JSONRPC_ERRORS.INTERNAL, 'Host tool result projection failed: ' + this._safeMessage(error))
+    }
+    const diagnostics = projected.diagnostics
+    this.stats.toolCallsCompleted += 1
+    if (projected.mcp.isError) this.stats.toolCallsErrored += 1
+    if (diagnostics.unsupportedContent.length > 0) this.stats.unsupportedContentResults += 1
+    this._finishInteraction(record, {
+      status: projected.mcp.isError ? 'error' : 'completed',
+      mappedIsError: projected.mcp.isError,
+      dshResultIsError: diagnostics.sourceIsError,
+      errorCode: diagnostics.errorCode,
+      errorName: diagnostics.errorName,
+      errorMessage: diagnostics.errorMessage,
+      contentKinds: diagnostics.contentKinds,
+      unsupportedContent: diagnostics.unsupportedContent,
+      queueMs: Math.max(0, (record.startedAt ?? record.createdAt) - record.createdAt),
+      durationMs: Math.max(0, this.now() - record.createdAt),
+      batchConcluded: output.batch?.concluded === true,
+      additionalContextsCount: Array.isArray(output.batch?.additionalContexts) ? output.batch.additionalContexts.length : 0,
+    })
+    return projected.mcp
+  }
+
   _safeMessage(error) {
     return this._redact(String(error?.message ?? error)).slice(0, 1000)
   }
@@ -366,6 +533,11 @@ export class HostToolBridge {
         lastError: this._connection.lastError === undefined ? undefined : { ...this._connection.lastError },
       },
       mcp: this.mcp.snapshot(),
+      scheduler: this.scheduler.snapshot(),
+      interactions: {
+        active: [...this._interactions.values()].map((record) => this._publicInteraction(record)),
+        recent: this._recentInteractions.slice(-20),
+      },
       stats: { ...this.stats },
       lastRefresh: this.lastRefresh === undefined ? undefined : { ...this.lastRefresh },
       lastError: this.lastError === undefined ? undefined : { ...this.lastError },
@@ -383,7 +555,9 @@ export class HostToolBridge {
     this._flushDebounce()
     this._unsubscribe()
     this._lifetime.abort()
+    this.abortInFlight('host tool bridge disposed')
     if (this._refreshPromise !== undefined) await this._refreshPromise.catch(() => {})
+    await this.waitForQuiescence(this.options.disposeDrainTimeoutMs)
     if (this._putAttempted) {
       try { await this.client.deleteMcpServer(this.serverName, { signal: AbortSignal.timeout(2000) }) } catch { /* best effort */ }
     }

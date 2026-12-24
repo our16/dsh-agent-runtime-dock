@@ -61,6 +61,7 @@ export function createHostToolSnapshot(definitions, options = {}) {
   const tools = []
   const skipped = []
   const seen = new Set()
+  const definitionsByName = new Map()
   for (const definition of definitions) {
     const rawName = typeof definition?.name === 'string' ? definition.name : ''
     if (rawName === '') { skipped.push({ name: shortName(definition?.name), reason: 'invalid_name' }); continue }
@@ -71,6 +72,7 @@ export function createHostToolSnapshot(definitions, options = {}) {
     seen.add(rawName)
     const inputSchema = cloneSchema(definition?.parameters)
     if (inputSchema === undefined) { skipped.push({ name: rawName, reason: 'invalid_schema' }); continue }
+    definitionsByName.set(rawName, definition)
     tools.push({
       name: rawName,
       description: typeof definition?.description === 'string' ? definition.description : '',
@@ -85,6 +87,9 @@ export function createHostToolSnapshot(definitions, options = {}) {
     digest: digestHostTools(tools),
     tools,
     skipped,
+    // Non-serialized runtime lookup used by the Execution stage for
+    // isConcurrencySafe(args). It is never included in MCP/diagnostics output.
+    definitions: definitionsByName,
     loadedAt: options.now ?? Date.now(),
   }
 }

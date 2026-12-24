@@ -80,12 +80,14 @@ class OpenCodeRuntimeContext {
     this.onDisposed = input.onDisposed
     this.approvalService = input.approvalService
     this.approvalTimeoutMs = input.approvalTimeoutMs
+    this.maxParallelToolCalls = input.maxParallelToolCalls ?? 1
     this.context = input.context
     this.approvalBridge = undefined
     this.hostToolBridge = undefined
     this.stream.onEvent = async (event) => {
       if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
         try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
+        try { await this.runtime?.settleHostToolsBeforeTurnEnd?.(event?.type) } catch { /* contained */ }
       }
       if (this.adapter !== undefined) this.adapter.ingest(event)
       else this.bufferedEvents.push(event)
@@ -120,6 +122,7 @@ class OpenCodeRuntimeContext {
       dshSessionId: this.dshSessionId,
       nativeSessionId: this.nativeSessionId,
       timeoutMs: this.approvalTimeoutMs,
+      isHostToolPermission: (toolName) => this.hostToolBridge?.isModelToolName(toolName) === true,
     })
     this.hostToolBridge = new HostToolBridge({
       context: this.context,
@@ -129,6 +132,8 @@ class OpenCodeRuntimeContext {
       dshSessionId: this.dshSessionId,
       nativeSessionId: this.nativeSessionId,
       isTurnActive: () => this.runtime?.activeTurnId !== null && this.runtime?.activeTurnId !== undefined,
+      getTurnId: () => this.runtime?.activeTurnId ?? null,
+      maxParallelToolCalls: this.maxParallelToolCalls,
     })
     const buffered = this.bufferedEvents
     this.bufferedEvents = []
@@ -253,9 +258,24 @@ class OpenCodeSessionRuntime {
     await this.ctx.approvalBridge.settleAll('cancelled', { turnEnded: true })
   }
 
-  /** Settle all in-flight approvals before closing the turn (B2.2 hard requirement). */
+  /** Wait for in-flight Host Tool calls after OpenCode has stopped the execution. */
+  async settleHostToolsBeforeTurnEnd(nativeType) {
+    const bridge = this.ctx.hostToolBridge
+    if (bridge === undefined) return true
+    // interrupted/failed executions must not leave a host tool running; a
+    // succeeded execution should normally have no in-flight host calls left.
+    if (nativeType !== 'session.execution.succeeded') bridge.abortInFlight('OpenCode ' + nativeType)
+    return bridge.waitForQuiescence(15_000)
+  }
+
+  /** Settle all in-flight approvals and Host Tools before closing the turn (B2.2/B2.3 hard requirement). */
   async _closeTurnAsync(reason) {
     await this.ctx.approvalBridge?.settleAll('cancelled', { turnClosed: true })
+    const bridge = this.ctx.hostToolBridge
+    if (bridge !== undefined) {
+      if (reason?.kind !== 'completed') bridge.abortInFlight('turn closing: ' + String(reason?.kind ?? 'unknown'))
+      await bridge.waitForQuiescence(15_000)
+    }
     this._closeTurn(reason)
   }
 
@@ -430,9 +450,16 @@ class OpenCodeSessionRuntime {
     const started = Date.now()
     let httpError
     try {
-      const res = await ctx.client.interrupt(ctx.nativeSessionId, { resume: 'false', signal: this.disposeController.signal })
+      const requestPromise = ctx.client.interrupt(ctx.nativeSessionId, { resume: 'false', signal: this.disposeController.signal })
+      // Send the OpenCode interrupt and abort host tool signals together; neither
+      // path alone covers both native and DSH-executed work.
+      ctx.hostToolBridge?.abortInFlight('interrupt requested')
+      const res = await requestPromise
       if (res.json?.interrupted === false) httpError = openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode reported no active execution to interrupt')
-    } catch (error) { httpError = error }
+    } catch (error) {
+      httpError = error
+      ctx.hostToolBridge?.abortInFlight('interrupt requested')
+    }
     const since = ctx.stream.status === 'connected' ? ctx.stream.events.length : 0
     const deadline = Date.now() + this.reconcileTimeoutMs
     let confirmed = false
@@ -442,8 +469,12 @@ class OpenCodeSessionRuntime {
       if (active === false) { confirmed = true; break }
       await new Promise((resolve) => setTimeout(resolve, 80))
     }
+    const hostSettled = ctx.hostToolBridge === undefined ? true : await ctx.hostToolBridge.waitForQuiescence(15_000)
     if (!confirmed) {
-      throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Interrupt did not stop OpenCode native execution', { cause: httpError, details: { elapsedMs: Date.now() - started } })
+      throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Interrupt did not stop OpenCode native execution', { cause: httpError, details: { elapsedMs: Date.now() - started, hostSettled } })
+    }
+    if (!hostSettled) {
+      throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Interrupt did not settle in-flight Host Tool calls', { details: { elapsedMs: Date.now() - started } })
     }
     if (!ctx.stream.events.slice(since).some((e) => e.type === 'session.execution.interrupted')) {
       ctx.adapter?.emitCanonical('execution.interrupted', { reason: 'user', requestedBy: 'driver' }, { runtime: 'opencode', type: 'driver.interrupt' })
@@ -478,6 +509,12 @@ class OpenCodeSessionRuntime {
         : kind === 'hook' ? { kind: 'hook', reason: String(cause.reason ?? 'cancelled') }
           : { kind: 'user' }
     await this.ctx.approvalBridge?.settleAll('cancelled', { cause: abortReason })
+    if (ctx.hostToolBridge !== undefined && !(await ctx.hostToolBridge.waitForQuiescence(15_000))) {
+      ctx.adapter?.emitCanonical('driver.raw', {
+        nativeType: 'driver.host-tools-unsettled',
+        native: { runtime: 'opencode', type: 'driver.host-tools-unsettled', raw: { reason: abortReason, message: 'Host Tool calls did not settle after cancel' } },
+      })
+    }
     this._closeTurn({ kind: 'aborted', reason: abortReason })
     if (interruptError !== undefined) {
       ctx.adapter?.emitCanonical('driver.raw', {
@@ -529,6 +566,7 @@ export function createOpenCodeDriver(options = {}) {
   const runtimeId = options.runtimeId ?? OPENCODE_RUNTIME_ID
   const active = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
+  const maxParallelToolCalls = options.maxParallelToolCalls ?? 1
   const approvalTimeoutMs = options.approvalTimeoutMs
 
   async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions }) {
@@ -644,6 +682,7 @@ export function createOpenCodeDriver(options = {}) {
         onDisposed: () => active.delete(dshSessionId),
         approvalService: loopCtx.approval,
         approvalTimeoutMs,
+        maxParallelToolCalls,
         context: loopCtx,
       })
       context.stdoutLog = stdoutLog
