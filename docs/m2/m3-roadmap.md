@@ -130,3 +130,5 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 > **M3-B2.3.0 Host Tool Bridge 契约审查（2026-12-25，设计文档 `docs/m3/m3-b2.3-host-tool-bridge-contract.md`）**：完成 DSH `dsh-tools` 与 OpenCode v2.6.7 MCP 真实 API 审计，明确双向工具映射、审批复用、取消/超时/并发/身份关联边界与 H01–H16 测试矩阵；未修改生产代码，待确认后进入 B2.3.1 spike。
 >
 > **M3-B2.3.1 Host Tool Bridge 协议 Spike（2026-12-25，报告 `docs/m3/m3-b2.3.1-host-tool-bridge-spike.md`）**：8 项协议验证完成（Q1 ocCallId 无可靠关联 FAIL、Q2 permission PASS、Q3 scope PASS、Q4 cancel/timeout 通知 PASS、Q5 timeout/quiescence PASS、Q6 tools/list_changed 不生效 FAIL→reconnect 可刷新、Q7 log PASS、Q8 image PARTIAL）；未修改生产代码，`compatLevel` 保持 L1。
+>
+> **M3-B2.3.2 Host Tool Bridge Discovery（2026-12-25，报告 `docs/m3/m3-b2.3.2-host-tool-discovery.md`）**：每 Runtime 独立 MCP Server（`127.0.0.1:0` + bearer）、facade 不可变快照、自动 `dsh_` 前缀与 `codemode:false`、`tools/change` → 安全边界 `disconnect`+`connect`、snapshotVersion/connectionGeneration 会话固定、dispose 清理完成；**探针证明 disconnect 会杀在途 tools/call，故 active turn/在途调用期间禁止重连**；`tools/call` 仍 `-32601`（B2.3.3 边界）。新增 18 单元 + 4 真实集成，OpenCode 历史回归 22/22；下一步 B2.3.3 Execution/Result。

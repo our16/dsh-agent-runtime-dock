@@ -48,6 +48,12 @@
   - 关键修正：OpenCode 自动给 MCP 工具加 server 名前缀（MCP 暴露原 toolName → 模型 `dsh_<name>`）；`tools/list_changed` 不生效，`disconnect`+`connect` 可刷新；
   - 报告：[`m3-b2.3.1-host-tool-bridge-spike.md`](./m3-b2.3.1-host-tool-bridge-spike.md)；实验：`experiments/m3-b2.3.1/`；
   - 未修改生产代码，未进入 B2.3.2，`compatLevel` 保持 L1。
+- **M3-B2.3.2 Host Tool Bridge Discovery（2026-12-25）**：**完成**
+  - 每私有 OpenCode Runtime 独立 `127.0.0.1:0` HTTP MCP Server + bearer token；仅 `ctx.tools.getAll(facade)` 原始 toolName 快照（OpenCode 自动加 `dsh_` 前缀）；`codemode:false` 让模型直接看到 `dsh_<rawName>`；
+  - 不可变 snapshotVersion + connectionGeneration + MCP session 固定绑定；`tools/change` → debounce → 安全边界 `disconnect`+`connect`（失败 PUT fallback）；active turn/在途 Host Tool 禁止重连，turn end flush；
+  - 探针证明 OpenCode `disconnect` 会立即杀在途 `tools/call`（Connection closed，无 cancelled 通知），因此重连必须推迟；`tools/call` 本阶段明确 `-32601`，不执行 DSH；
+  - 新增 18 项单元 + 4 项真实 DSH+OpenCode 集成测试；现有 OpenCode 回归 22/22；`compatLevel` 保持 L1；
+  - 报告：[`m3-b2.3.2-host-tool-discovery.md`](./m3-b2.3.2-host-tool-discovery.md)；实现提交 `ae19238`。
 
 ## 未开始 / 下一步
 
@@ -63,7 +69,8 @@
 | M3-B2.2.1 | Approval Bridge 实现与验证 | **已完成**；详见 [`m3-b2.2.1-approval-bridge.md`](./m3-b2.2.1-approval-bridge.md) |
 | M3-B2.3.0 | Host Tool Bridge 契约审查 | **已通过**；详见 [`m3-b2.3-host-tool-bridge-contract.md`](./m3-b2.3-host-tool-bridge-contract.md) |
 | M3-B2.3.1 | Host Tool Bridge 协议 Spike | **已完成**；详见 [`m3-b2.3.1-host-tool-bridge-spike.md`](./m3-b2.3.1-host-tool-bridge-spike.md) |
-| M3-B2.3.2+ | Host Tool Bridge 实现与验证 | 未开始（等待 B2.3.1 Spike 确认） |
+| M3-B2.3.2 | Host Tool Bridge Discovery | **已完成**；详见 [`m3-b2.3.2-host-tool-discovery.md`](./m3-b2.3.2-host-tool-discovery.md) |
+| M3-B2.3.3+ | Host Tool Bridge Execution/Result/Lifecycle | 下一步 |
 | M3-B2.4 | Question Bridge / 集成稳定性 | 未开始 |
 | M3-C | Session 持久化与跨进程恢复 | 未开始（M3-B0 已验证 Server 重启后原生 Session 恢复可行；Link 待做） |
 | M3-D | 完整集成验收 | 未开始；DSH 原生设置页仍为 P1 延后 |
