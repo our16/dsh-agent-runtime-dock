@@ -28,7 +28,8 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.md) | Cordis 插件包（`src/`、`test/`、`test-support/`、`ui/`、`experiments/`） |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver 契约、架构设计与 M1/M2/M3 实机验证报告 |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B2.3.0） |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 进度索引（M3-A → M3-B2.3.4 → 最小可靠验收 → M4 交接） |
+| [`docs/m4/README.md`](./docs/m4/README.md) | M4 Claude Driver 入口与实施计划（下一阶段） |
 | [`docs/architecture.svg`](./docs/architecture.svg) | 紧凑矢量架构图 |
 | [`LICENSE`](./LICENSE) | MIT 开源协议 |
 
@@ -53,8 +54,10 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **M3-B1.1**：稳定性验证 **COMPLETE** — 真实 DeepSeek 20 轮、并发/隔离、F01–F10 故障注入、资源与安全检查、全量回归；修复 3 个真实问题。
 - **M3-B2.0 / M3-B2.1**：控制/输入契约审查 + `send` / `steer` / `inject` / `interrupt` / `cancel` / 状态对账 — 86/86 自动化测试、10/10 真实 DSH CLI Profile 集成。
 - **M3-B2.2**：Approval Bridge 契约审查与实现（DSH `ApprovalService` 为唯一审批权威，OpenCode `permission.asked`/`replied`，超时/取消/销毁生命周期）— 97/97 自动化测试、11 项审批测试、12/12 真实 DSH CLI Profile 集成；`compatLevel` 保持 L1。
+- **M3-B2.3.1–B2.3.4**：Host Tool Bridge 协议 Spike → 契约修订 → Discovery → Execution/Result → Lifecycle；每 Runtime 独立 loopback MCP + bearer token、facade 快照、自动 `dsh_` 前缀、安全边界 reconnect、`ctx.tools.execute` 流水线、唯一 DSH 审批、text-only 显式错误、safe/unsafe 调度、双通道取消/超时/quiescence 与 dispose。
+- **M3 最小可靠验收 — PASS（2026-12-25）**：自动化 **149/149**、真实 DSH CLI Profile **19/19**、P0/P1 未解决 **0**；`compatLevel` L1。验收：[`docs/m3/m3-acceptance-report.md`](./docs/m3/m3-acceptance-report.md)；五项完整能力/后置技术债：[`docs/m3/m3-technical-debt.md`](./docs/m3/m3-technical-debt.md)。
 
-最新实现报告：[`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md)；后续路线：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
+**下一阶段：M4 Claude Driver** — 入口 [`docs/m4/README.md`](./docs/m4/README.md)，实施计划 [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
 ## 环境要求
 

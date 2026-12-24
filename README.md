@@ -28,7 +28,8 @@ Full design: [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contrac
 |---|---|
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.en.md) | Cordis plugin package (`src/`, `test/`, `test-support/`, `ui/`, `experiments/`) |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver Contract, architecture, and M1/M2/M3 verification reports |
-| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.3.0) |
+| [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.3.4 → minimal reliable acceptance → M4 handoff) |
+| [`docs/m4/README.md`](./docs/m4/README.md) | M4 Claude Driver entry and implementation plan (next stage) |
 | [`docs/architecture.svg`](./docs/architecture.svg) | Compact architecture diagram (vector) |
 | [`LICENSE`](./LICENSE) | MIT License |
 
@@ -53,8 +54,10 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 - **M3-B1.1**: Stability verification **COMPLETE** — 20 real DeepSeek turns, concurrency/isolation, F01–F10 fault injection, resource/security checks, full regression; 3 real bugs fixed.
 - **M3-B2.0 / M3-B2.1**: Control/Input Bridge contract review + `send` / `steer` / `inject` / `interrupt` / `cancel` / state reconciliation — 86/86 automated tests, 10/10 real DSH CLI Profile integration.
 - **M3-B2.2**: Approval Bridge contract review + implementation (DSH `ApprovalService` as sole authority, OpenCode `permission.asked`/`replied`, timeout/cancel/dispose lifecycle) — 97/97 automated tests, 11 approval tests, 12/12 real DSH CLI Profile integration; `compatLevel` remains L1.
+- **M3-B2.3.1–B2.3.4**: Host Tool Bridge protocol spike → contract revision → Discovery → Execution/Result → Lifecycle; per-runtime loopback MCP with bearer token, facade snapshots, automatic `dsh_` prefix, safe-boundary reconnect, `ctx.tools.execute` pipeline, single DSH approval, text-only error boundary, safe/unsafe scheduling, dual-channel cancel/timeout/quiescence and dispose.
+- **M3 minimal reliable acceptance — PASS (2026-12-25)**: **149/149** automated tests, **19/19** real DSH CLI Profile checks, P0/P1 unresolved **0**; `compatLevel` L1. Acceptance: [`docs/m3/m3-acceptance-report.md`](./docs/m3/m3-acceptance-report.md); deferred full capabilities: [`docs/m3/m3-technical-debt.md`](./docs/m3/m3-technical-debt.md).
 
-Current implementation report: [`docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](./docs/m3/m3-b1-external-agent-facade-opencode-driver.md). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
+**Next stage: M4 Claude Driver** — entry [`docs/m4/README.md`](./docs/m4/README.md), implementation plan [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
 
 ## Requirements
 

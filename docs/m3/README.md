@@ -1,4 +1,4 @@
-# M3 · External Agent Driver（进行中）
+# M3 · External Agent Driver（最小可靠阶段完成 · 增强项后置）
 
 > 阶段目标：以 OpenCode 为首个完整外部 Driver，验证“外部 Runtime 接管 DSH Agent Loop”的端到端闭环；M3-B 起才实现 Driver 本体。
 
@@ -54,8 +54,22 @@
   - 探针证明 OpenCode `disconnect` 会立即杀在途 `tools/call`（Connection closed，无 cancelled 通知），因此重连必须推迟；`tools/call` 本阶段明确 `-32601`，不执行 DSH；
   - 新增 18 项单元 + 4 项真实 DSH+OpenCode 集成测试；现有 OpenCode 回归 22/22；`compatLevel` 保持 L1；
   - 报告：[`m3-b2.3.2-host-tool-discovery.md`](./m3-b2.3.2-host-tool-discovery.md)；实现提交 `ae19238`。
+- **M3-B2.3.3 Host Tool Bridge Execution / Result（2026-12-25）**：**完成**
+  - MCP `tools/call` → 仅 `ctx.tools.execute({agent:facade, signal, maxParallelToolCalls:1})`（no-log，不直接 execute）；text-only 结果映射、DSH error name/code/message、`image`/`file` 显式失败占位；独立 `interactionId`/`dshCallId`/`mcpRequestId`，`ocCallId:null/unavailable`（无伪关联）；
+  - per-Runtime scheduler：`isConcurrencySafe(args)===true` 受控并行（`maxParallelToolCalls`），unsafe exclusive barrier；真实 OpenCode 同 turn 3 工具调用验证 safe overlap/unsafe 顺序；
+  - OpenCode host namespace `dsh_*` wildcard permission 由 ApprovalBridge 做到 transport-level once，不产生第二份 approval；DSH pre-execute ask 是唯一审批；toolName 从 `input.started` 缓存修正 canonical，driver.raw 无 id 不再丢失；
+  - 报告：[`m3-b2.3.3-host-tool-execution-result.md`](./m3-b2.3.3-host-tool-execution-result.md)；提交 `d9b55a3`（与 B2.3.4 同一实现 commit）。
+- **M3-B2.3.4 Host Tool Lifecycle & Verification（2026-12-25）**：**完成**
+  - `notifications/cancelled` 按 session+requestId 精确 abort；HTTP close/req abort 同一 signal；DELETE/abortAll/dispose；重复 in-flight id -32600；
+  - interrupt/cancel/dispose abort Host Tool signal、等待 body/审批结算，stream 在 turn-completing 事件投影前 settle Host Tools；turn/end 不早于工具；真实 timeout/interrupt/cancel/dispose/HTTP drop/approval-pending cancel 6/6；
+  - 真实 DSH CLI Profile 19/19（Host echo + result + canonical name + no-log + dynamic reconnect + native unaffected + dispose）；全量 149/149；
+  - 报告：[`m3-b2.3.4-host-tool-lifecycle.md`](./m3-b2.3.4-host-tool-lifecycle.md)；实验 `experiments/m3-b2.3/`。
+- **M3 OpenCode Driver 最小可靠验收（2026-12-25）**：**PASS — 下一阶段 M4 Claude Driver**
+  - 核心闭环/审批/工具/超时取消/Native 隔离/资源释放/Canonical 核心事件全部通过；P0/P1 未解决项 0；五项完整能力与 P2/P3 保留于 [`m3-technical-debt.md`](./m3-technical-debt.md)；
+  - 验收报告：[`m3-acceptance-report.md`](./m3-acceptance-report.md)；`compatLevel` 保持 L1；真实 DSH CLI Profile 19/19；全量 149/149；
+  - 不是“OpenCode 完整兼容完成”：Question Bridge、跨进程恢复、完整 callId/image/transcript/零中断热更新/边缘事件等为后置增强，不阻塞 M4。
 
-## 未开始 / 下一步
+## 未开始 / 后置能力 / 下一步
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
@@ -70,11 +84,14 @@
 | M3-B2.3.0 | Host Tool Bridge 契约审查 | **已通过**；详见 [`m3-b2.3-host-tool-bridge-contract.md`](./m3-b2.3-host-tool-bridge-contract.md) |
 | M3-B2.3.1 | Host Tool Bridge 协议 Spike | **已完成**；详见 [`m3-b2.3.1-host-tool-bridge-spike.md`](./m3-b2.3.1-host-tool-bridge-spike.md) |
 | M3-B2.3.2 | Host Tool Bridge Discovery | **已完成**；详见 [`m3-b2.3.2-host-tool-discovery.md`](./m3-b2.3.2-host-tool-discovery.md) |
-| M3-B2.3.3+ | Host Tool Bridge Execution/Result/Lifecycle | 下一步 |
-| M3-B2.4 | Question Bridge / 集成稳定性 | 未开始 |
-| M3-C | Session 持久化与跨进程恢复 | 未开始（M3-B0 已验证 Server 重启后原生 Session 恢复可行；Link 待做） |
-| M3-D | 完整集成验收 | 未开始；DSH 原生设置页仍为 P1 延后 |
-| M4 / M5 / M6 | Claude Driver / Pi Driver / 原生管理页与 Session 级 Runtime 选择 | 未开始 |
+| M3-B2.3.3 | Host Tool Bridge Execution/Result | **已完成**；详见 [`m3-b2.3.3-host-tool-execution-result.md`](./m3-b2.3.3-host-tool-execution-result.md) |
+| M3-B2.3.4 | Host Tool Bridge Lifecycle & Verification | **已完成**；详见 [`m3-b2.3.4-host-tool-lifecycle.md`](./m3-b2.3.4-host-tool-lifecycle.md) |
+| M3 最小可靠验收 | OpenCode minimal reliable driver loop | **PASS**；详见 [`m3-acceptance-report.md`](./m3-acceptance-report.md)；**正式进入 M4** |
+| M3-B2.4 | Question Bridge / 集成稳定性 | **后置 P2（不阻塞 M4）**；见 [`m3-technical-debt.md`](./m3-technical-debt.md) |
+| M3-C | Session 持久化与跨进程恢复 | **后置 P2（不阻塞 M4）**；OpenCode resume 仍 deferred；见技术债 |
+| M3-E1..E4 / M6 | callId / image-file / full transcript / zero-interruption hot update / edge events / attachment | **后置完整能力**；见 [`m3-technical-debt.md`](./m3-technical-debt.md) |
+| M4 | Claude Driver | **下一阶段（启动准备完成）**；见 [`../m4/README.md`](../m4/README.md) |
+| M5 / M6 | Pi Driver / 统一能力 | 未开始（M4 最小可靠后推进 M5；M6 统一能力） |
 
 ## M3 工程约束（沿用）
 
