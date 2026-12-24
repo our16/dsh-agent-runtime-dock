@@ -1,0 +1,14 @@
+{
+  "name": "m1-mock-llm",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5"
+  }
+}

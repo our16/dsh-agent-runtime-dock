@@ -1,0 +1,178 @@
+/**
+ * DSH 0.3 Cordis plugin entry for the Agent Runtime Dock (M1).
+ *
+ * Lifecycle:
+ *   1. Capture the official AgentLoop factory through an isolated facade.
+ *   2. Register the Native Driver as an ordinary driver.
+ *   3. Register the Dock itself as the single `ctx.agents` factory.
+ *
+ * Unloading the plugin disposes the captured AgentLoop (which owns live agent
+ * teardown), releases the captured factory, removes the root factory slot, and
+ * drops all in-memory routing state.
+ */
+
+import os from 'node:os'
+import path from 'node:path'
+import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
+import { createAgentRuntimeDock } from './dock.mjs'
+import { DOCK_SERVICE_NAME } from './protocol.mjs'
+import { captureAgentLoopFactory } from './capture.mjs'
+import { createNativeDriver } from './native-driver.mjs'
+import { SessionLinkStore } from './link-store.mjs'
+import { AgentRuntimeManager } from './management/manager.mjs'
+import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-registry.mjs'
+import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
+import { createManagementConsole } from './management/console-server.mjs'
+import { createOpenCodeDriver } from './drivers/opencode/index.mjs'
+
+export const name = 'agent-runtime-dock'
+export const inject = Object.freeze([
+  'agents',
+  'sessions',
+  'llm',
+  'tools',
+  'systemPrompt',
+  'sessionProjections',
+  'sessionData',
+])
+
+export async function apply(ctx, config = {}) {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new TypeError('agent-runtime-dock config must be an object')
+  }
+  const nativeDriverId = config.nativeDriverId ?? config.native?.driverId ?? 'native'
+  const linkStore = new SessionLinkStore({ ctx })
+  const dock = createAgentRuntimeDock({
+    contractVersion: config.contractVersion,
+    levelMismatchPolicy: config.levelMismatchPolicy,
+    sessionDrivers: config.sessionDrivers,
+    linkStore,
+  })
+
+  let capture
+  let nativeDriver
+  let manager
+  let consoleHandle
+  let startupDetection
+  let openCodeDriver
+  try {
+    capture = await captureAgentLoopFactory(ctx, AgentLoop, {
+      loopConfig: { maxParallelToolCalls: config.maxParallelToolCalls ?? 1 },
+      onEvent: (event, detail) => {
+        if (typeof config.onCaptureEvent === 'function') {
+          try {
+            config.onCaptureEvent(event, detail)
+          } catch {
+            // Diagnostic callback failures must never break plugin startup.
+          }
+        }
+      },
+    })
+
+    nativeDriver = createNativeDriver({
+      factory: capture.factory,
+      driverId: nativeDriverId,
+      runtimeKind: config.native?.runtimeKind,
+      version: config.version,
+    })
+    dock.registerDriver(nativeDriver)
+
+    const defaultDriver = config.defaultDriver ?? nativeDriverId
+    dock.setDefaultDriver(defaultDriver)
+
+    if (typeof ctx.provide === 'function') {
+      ctx.provide(DOCK_SERVICE_NAME, dock)
+    }
+
+    // M2 Runtime Management layer (CLI discovery, health, model resolver,
+    // launcher, session model binding). It stays optional/soft-failing when
+    // DSH services such as agentDefaultModel/settings are absent.
+    const managementConfig = config.management ?? {}
+    const stateFile = managementConfig.stateFile ?? (
+      managementConfig.persist === false
+        ? undefined
+        : path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'agent-runtime-dock', 'runtimes.json')
+    )
+    const runtimeRegistry = new RuntimeRegistry({
+      configStore: stateFile === undefined ? undefined : new JsonRuntimeConfigStore(stateFile),
+    })
+    const bindingStore = new SessionModelBindingStore({
+      ctx,
+      getAgent: (sessionId) => ctx.get('agents')?.get?.(sessionId),
+    })
+    manager = new AgentRuntimeManager({
+      ctx,
+      registry: runtimeRegistry,
+      bindingStore,
+      listRegisteredDrivers: () => dock.listDrivers().map((driver) => driver.id),
+      allowUnverifiedAdapters: managementConfig.allowUnverifiedAdapters === true,
+    })
+    dock.management = manager
+    const openCodeDriverId = config.openCode?.driverId ?? 'opencode'
+    openCodeDriver = createOpenCodeDriver({
+      manager,
+      loopCtx: ctx,
+      driverId: openCodeDriverId,
+      runtimeId: 'opencode',
+    })
+    dock.registerDriver(openCodeDriver)
+    ctx.effect(() => () => openCodeDriver.dispose(), 'agentRuntimeDock.openCodeDriver.dispose()')
+    if (typeof ctx.provide === 'function') {
+      ctx.provide('agentRuntimeManagement', manager)
+    }
+    ctx.effect(() => () => {
+      try { consoleHandle?.close?.() } catch { /* ignore */ }
+      manager?.dispose()
+    }, 'agentRuntimeDock.management.dispose()')
+
+    if (managementConfig.console?.enabled === true) {
+      consoleHandle = await createManagementConsole({
+        manager,
+        host: managementConfig.console.host ?? '127.0.0.1',
+        port: managementConfig.console.port ?? 0,
+        token: managementConfig.console.token,
+      })
+      if (typeof ctx.provide === 'function') {
+        ctx.provide('agentRuntimeConsole', {
+          url: consoleHandle.url,
+          host: consoleHandle.host,
+          port: consoleHandle.port,
+        })
+      }
+    }
+    if (managementConfig.autoDetectOnStart === true) {
+      startupDetection = manager.detectAll().catch(() => undefined)
+      void startupDetection
+    }
+
+    // Dispose live native sessions through the driver before the captured loop
+    // itself tears down. Handle disposal is memoized by the official loop, so
+    // this cooperates with FactoryOwnership cleanup rather than racing it.
+    ctx.effect(() => () => nativeDriver.dispose(), 'agentRuntimeDock.nativeDriver.dispose()')
+
+    // The Dock becomes the ONE factory on the host registry. This call
+    // registers its own Cordis effect on this plugin context.
+    ctx.agents.setFactory(dock)
+    dock.factoryAttached = true
+
+    ctx.effect(
+      () => () => {
+        dock.factoryAttached = false
+        dock.dispose()
+      },
+      'agentRuntimeDock.dispose()',
+    )
+    // Cordis treats a plugin apply() return value as an effect; return nothing.
+  } catch (error) {
+    dock.factoryAttached = false
+    try { await consoleHandle?.close?.() } catch { /* ignore */ }
+    manager?.dispose()
+    await capture?.disposeLoop?.().catch(() => {})
+    if (nativeDriver !== undefined) {
+      await Promise.resolve(nativeDriver.dispose()).catch(() => {})
+    }
+    await Promise.resolve(openCodeDriver?.dispose?.()).catch(() => {})
+    dock.dispose()
+    throw error
+  }
+}

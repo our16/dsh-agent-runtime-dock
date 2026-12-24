@@ -1,0 +1,48 @@
+{
+  "name": "dsh-agent-runtime-dock",
+  "version": "0.2.0-alpha.0",
+  "description": "DSH Agent Runtime Dock — unified Agent Driver contract, Runtime Management center, DSH model resolver/adapters, single AgentFactory routing, and Native Driver for DeepSeek Harness 0.3",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./src/index.mjs",
+  "exports": {
+    ".": "./src/index.mjs",
+    "./plugin": "./src/plugin.mjs",
+    "./core": "./src/dock.mjs",
+    "./protocol": "./src/protocol.mjs",
+    "./registry": "./src/registry.mjs",
+    "./capture": "./src/capture.mjs",
+    "./link": "./src/link.mjs",
+    "./link-store": "./src/link-store.mjs",
+    "./native-driver": "./src/native-driver.mjs",
+    "./errors": "./src/errors.mjs",
+    "./management": "./src/management/manager.mjs",
+    "./management/*": "./src/management/*.mjs",
+    "./drivers/opencode": "./src/drivers/opencode/index.mjs",
+    "./runtime/external-agent-facade": "./src/runtime/external-agent-facade.mjs",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "ui",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
+    "@deepseek-ai/dsh-session-store": "0.3.0-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

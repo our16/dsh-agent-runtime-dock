@@ -1,0 +1,24 @@
+# Dependencies / local caches
+node_modules/
+.cordis/
+.pnpm-store/
+*.log
+
+# Local experiment outputs (regenerable, contain machine-specific paths)
+**/logs/
+
+# Local harness / editor scratch
+.ptc-repl*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Unrelated sibling repositories in the local workspace
+/dsh-loop-dock/
+/relay-dsh-plugin-claude/
+
+# Never commit credentials
+.credentials.yaml
+*.pem
+*.key

@@ -1,0 +1,293 @@
+/**
+ * Three-layer event mapping: OpenCode Native Event → Canonical Event → DSH Projection.
+ *
+ * Layer 1 (`mapOpenCodeEvent`) is pure and preserves original native payloads.
+ * Layer 2 uses `normalizeCanonicalEvent` for contract-compliant envelopes.
+ * Layer 3 (`DshEventProjection`) writes only DSH 0.3 known event types and
+ * ignorable `plugin:` records; unknown native events never forge a DSH type.
+ */
+
+import { createAssistantMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.mjs'
+
+export const OPENCODE_RAW_RECORD_TYPE = 'plugin:agent-driver/opencode-raw'
+export const OPENCODE_TOOL_RECORD_TYPE = 'plugin:agent-driver/opencode-tool'
+export const OPENCODE_LIFECYCLE_RECORD_TYPE = 'plugin:agent-driver/opencode-lifecycle'
+
+function cloneJson(value, maxDepth = 6) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'object' || maxDepth <= 0) return undefined
+  if (Array.isArray(value)) return value.slice(0, 64).map((item) => cloneJson(item, maxDepth - 1)).filter((item) => item !== undefined)
+  const out = {}
+  for (const [key, item] of Object.entries(value).slice(0, 64)) {
+    const cloned = cloneJson(item, maxDepth - 1)
+    if (cloned !== undefined) out[key] = cloned
+  }
+  return out
+}
+
+function redact(value, secrets = []) {
+  let text = JSON.stringify(value ?? null)
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length >= 4) text = text.split(secret).join('[REDACTED]')
+  }
+  text = text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})\b/g, '[REDACTED]')
+  return text.slice(0, 16000)
+}
+
+export function nativeRef(event) {
+  return { runtime: 'opencode', type: event.type, ...(event.id === undefined ? {} : { id: String(event.id) }) }
+}
+
+/**
+ * Layer 1: map one OpenCode native SSE event to zero or more canonical inputs.
+ * Pure: no host state is mutated here.
+ */
+export function mapOpenCodeEvent(event, state = {}) {
+  if (event === null || typeof event !== 'object' || typeof event.type !== 'string') return []
+  const data = event.data ?? {}
+  const native = { ...nativeRef(event), raw: cloneJson(event) ?? {} }
+  const turn = state.turn ?? 1
+  const step = state.step ?? 1
+  const wrap = (type, payload) => ({ type, payload, native })
+  switch (event.type) {
+    case 'session.execution.started':
+      return [wrap('turn.started', { turn })]
+    case 'session.step.started':
+      return [wrap('step.started', { turn, step })]
+    case 'session.text.delta':
+      return [wrap('agent.message.delta', { itemId: data.assistantMessageID, delta: data.delta ?? '', turn, step })]
+    case 'session.text.ended':
+      return [wrap('agent.message.completed', { itemId: data.assistantMessageID, text: data.text ?? '', turn, step })]
+    case 'session.tool.called':
+    case 'session.tool.input.ended':
+      return [wrap('tool.started', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', input: data.input, turn, step })]
+    case 'session.tool.success':
+      return [wrap('tool.completed', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', result: data.content, turn, step })]
+    case 'session.tool.failed':
+      return [wrap('tool.failed', { origin: 'native', callId: data.id, toolName: data.name ?? 'unknown', error: data.error, turn, step })]
+    case 'session.execution.succeeded':
+      return [wrap('turn.completed', { turn, reason: { kind: 'completed' } })]
+    case 'session.execution.failed':
+      return [
+        wrap('agent.error', { turn, step, error: data.error ?? { message: 'OpenCode execution failed', code: 'OPENCODE_EXECUTION_FAILED' } }),
+        wrap('turn.completed', { turn, reason: { kind: 'error', error: { message: String(data.error?.message ?? 'OpenCode execution failed'), code: 'UNKNOWN' } } }),
+      ]
+    case 'session.execution.interrupted':
+      return [wrap('turn.completed', { turn, reason: { kind: 'aborted', reason: { kind: 'user' } } })]
+    case 'permission.asked':
+      return [wrap('tool.approval.required', { requestId: data.id, toolName: data.action, origin: 'native', input: data.resources })]
+    case 'form.created':
+      return [wrap('user.question.required', { requestId: data.form?.id, questions: data.form?.fields })]
+    default:
+      return [wrap('driver.raw', { nativeType: event.type, native })]
+  }
+}
+
+/**
+ * Layer 3: project canonical events into the live DSH Session log and
+ * agent-scoped notifications. Only known DSH event types are appended.
+ */
+export class DshEventProjection {
+  constructor(options) {
+    this.session = options.session
+    this.dispatch = options.dispatch
+    this.provider = options.provider ?? 'opencode'
+    this.model = options.model ?? 'unknown'
+    this.appendRecord = options.appendRecord ?? ((type, data) => appendPluginRecord(this.session, type, data))
+    this.secrets = options.secrets ?? []
+    this.turn = 0
+    this.step = 0
+    this.openTurn = null
+    this.openStep = null
+    this.attemptCounter = 0
+    this.revision = 0
+    this.stream = undefined
+    this.pendingTexts = []
+    this.recorded = []
+  }
+
+  _record(type, data) {
+    this.appendRecord(type, data)
+    this.recorded.push({ type, data })
+  }
+
+  /** Open a DSH turn and append the user's message before handing off to OpenCode. */
+  beginTurn(turn, userMessage) {
+    this.turn = turn
+    this.step = 1
+    this.openTurn = turn
+    this.openStep = 1
+    this.session.append('turn/start', { turn })
+    this.session.append('user/message', userMessage, { surfaceOp: 'append' })
+    this.session.append('step/start', { turn, step: 1 })
+  }
+
+  /** Close the currently open DSH turn/step with a durable reason. */
+  endTurn(reason = { kind: 'completed' }) {
+    if (this.openStep !== null) {
+      this.session.append('step/end', { turn: this.turn, step: this.openStep })
+      this.openStep = null
+    }
+    if (this.openTurn !== null) {
+      this.session.append('turn/end', { turn: this.openTurn, reason })
+      this.openTurn = null
+    }
+  }
+
+  _startStream(turn, step) {
+    if (this.stream !== undefined) return this.stream
+    const attemptId = `${this.session.id}:${++this.attemptCounter}`
+    const stream = {
+      attemptId,
+      index: 0,
+      accumulator: new AssistantStreamAccumulator(),
+      assembler: new BlockAssembler(),
+      emit: (frame) => this.dispatch?.emit('agent/assistant-stream', { frame }),
+    }
+    this.stream = stream
+    stream.emit({ type: 'start', attemptId, revision: ++this.revision, turn, step })
+    return stream
+  }
+
+  _pushDelta(delta, turn, step) {
+    if (typeof delta !== 'string' || delta.length === 0) return
+    const stream = this._startStream(turn, step)
+    const chunk = { type: 'text-delta', index: 0, text: delta }
+    const timed = stream.accumulator.push({ time: Date.now(), chunk })
+    stream.assembler.push(timed.chunk)
+    stream.emit({
+      type: 'chunk', attemptId: stream.attemptId, revision: ++this.revision,
+      index: stream.index++, time: timed.time, chunk: timed.chunk,
+    })
+  }
+
+  /**
+   * OpenCode emits one `session.text.ended` per text block. Accumulate all
+   * completed blocks of the turn and commit one DSH `assistant/message`
+   * (with one live stream attempt) when the turn settles.
+   */
+  _commitStream(turn, step) {
+    if (this.pendingTexts.length === 0 && this.stream === undefined) return
+    const stream = this._startStream(turn, step)
+    const text = this.pendingTexts.join('')
+    if (text.length > 0 && stream.index === 0) this._pushDelta(text, turn, step)
+    const message = createAssistantMessage({
+      content: [{ type: 'text', text: stream.assembler.blocks().map((block) => block.text ?? '').join('') }],
+      source: { provider: this.provider, model: this.model },
+    })
+    const event = this.session.append('assistant/message', {
+      turn,
+      step,
+      message,
+      stream: stream.accumulator.snapshot(),
+    }, { surfaceOp: 'append' })
+    stream.emit({
+      type: 'end', attemptId: stream.attemptId, revision: ++this.revision,
+      index: stream.index, outcome: { kind: 'committed', eventType: 'assistant/message', seq: event.seq },
+    })
+    this.stream = undefined
+    this.pendingTexts = []
+  }
+
+  apply(canonical) {
+    const payload = canonical.payload ?? {}
+    const native = canonical.native
+    switch (canonical.type) {
+      case 'agent.status.changed':
+        this.dispatch?.emit('agent/status', { status: payload.status })
+        return
+      case 'turn.started':
+        this.turn = payload.turn ?? ++this.turn
+        this.step = 0
+        this.openStep = null
+        this.openTurn = this.turn
+        this.session.append('turn/start', { turn: this.turn })
+        this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.started', turn: this.turn, native })
+        return
+      case 'step.started':
+        this.step = payload.step ?? ++this.step
+        this.openStep = this.step
+        this.session.append('step/start', { turn: this.turn, step: this.step })
+        return
+      case 'agent.message.delta':
+        this._pushDelta(payload.delta, this.turn, this.step)
+        return
+      case 'agent.message.completed':
+        if (typeof payload.text === 'string' && payload.text.length > 0) this.pendingTexts.push(payload.text)
+        return
+      case 'tool.started':
+      case 'tool.completed':
+      case 'tool.failed':
+      case 'tool.approval.required':
+      case 'user.question.required':
+        this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        return
+      case 'agent.error':
+        this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
+        return
+      case 'turn.completed':
+        this._commitStream(this.turn, this.step)
+        if (this.openStep !== null) {
+          this.session.append('step/end', { turn: this.turn, step: this.openStep })
+          this.openStep = null
+        }
+        if (this.openTurn !== null) {
+          this.session.append('turn/end', { turn: this.openTurn, reason: payload.reason ?? { kind: 'completed' } })
+          this.openTurn = null
+        }
+        this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
+        return
+      case 'driver.raw':
+      default:
+        this._record(OPENCODE_RAW_RECORD_TYPE, { type: native?.type ?? 'unknown', id: native?.id, data: redact(native?.raw ?? payload, this.secrets) })
+        return
+    }
+  }
+}
+
+/**
+ * Layer 2+3 orchestrator: consumes native SSE events, emits canonical
+ * envelopes, and projects them into a DSH Session.
+ */
+export class OpenCodeEventAdapter {
+  constructor(options) {
+    this.sessionId = options.sessionId
+    this.driverId = options.driverId
+    this.nativeSessionId = options.nativeSessionId ?? null
+    this.projection = options.projection
+    this.onCanonical = options.onCanonical
+    this.autoBoundaries = options.autoBoundaries === true
+    this.seq = 0
+    this.state = { turn: 0, step: 1 }
+    this.canonicalEvents = []
+  }
+
+  ingest(event) {
+    const sessionID = event?.data?.sessionID
+    if (typeof sessionID === 'string' && this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
+    const inputs = mapOpenCodeEvent(event, this.state)
+    const results = []
+    for (const input of inputs) {
+      if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue
+      if (input.type === 'turn.started') this.state.turn += 1
+      if (input.type === 'step.started') this.state.step = input.payload.step ?? 1
+      const envelope = normalizeCanonicalEvent(input, {
+        sessionId: this.sessionId,
+        driverId: this.driverId,
+        nativeSessionId: this.nativeSessionId,
+        seq: this.seq++,
+        runtimeKind: 'opencode',
+      })
+      const validation = validateCanonicalEvent(envelope)
+      if (!validation.ok) continue
+      this.canonicalEvents.push(envelope)
+      try { this.projection?.apply(envelope) } catch { /* projection failures never break the SSE pump */ }
+      try { this.onCanonical?.(envelope) } catch { /* contained */ }
+      results.push(envelope)
+    }
+    return results
+  }
+}

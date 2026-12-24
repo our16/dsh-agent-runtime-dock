@@ -1,0 +1,51 @@
+# M3 · External Agent Driver（进行中）
+
+> 阶段目标：以 OpenCode 为首个完整外部 Driver，验证“外部 Runtime 接管 DSH Agent Loop”的端到端闭环；M3-B 起才实现 Driver 本体。
+
+## 已完成
+
+- **M3-A OpenCode Runtime 实机验证（2026-12-24）**：**PASS 59/59**
+  - OpenCode CLI **v2.6.7** 在独立临时 DSH Profile 中，经 M2 Model Resolver / OpenCode Adapter / Runtime Launcher 使用真实 DSH `deepseek-official/deepseek-flash` 配置 + 真实 `DEEPSEEK_API_KEY` 完成真实模型请求与流式 JSON 输出（`M3A_OK`）；
+  - 本地 Anthropic-compatible mock 验证 endpoint 路由（`POST /anthropic/messages`）、`x-api-key` 凭证注入、模型 ID、流式响应；
+  - `OPENCODE_CONFIG` / `OPENCODE_CONFIG_CONTENT` 读取与 `OPENCODE_CONFIG_DIR` / `OPENCODE_DB` / `XDG_*` 隔离验证；
+  - 异常退出、超时、主动销毁清理全部通过；无密钥进入配置/日志/输出；
+  - 修复 M2 代码：Launcher 默认 `stdin:'ignore'`（OpenCode 2.6.7 在打开 stdin pipe 时挂起）、DeepSeek 默认 endpoint fallback、OpenCode Adapter 隔离环境与版本门控（`verified:true`, `testedVersions:['2.6.7']`）。
+- 详细报告：[`m3-a-opencode-runtime-verification.md`](./m3-a-opencode-runtime-verification.md)
+- 日志：`dsh-agent-runtime-dock/experiments/m3-a/logs/`；完整测试：`experiments/logs/m3-full-tests.log`（73/73）
+- **M3-B0 OpenCode Runtime 接口选型与控制能力 Spike（2026-12-24）**：**PASS 38/38**
+  - 实机验证 `opencode serve` v2 API（OpenAPI 214 operations、Basic 认证、`GET /api/event` SSE 结构化事件）、`@opencode/client`/`@opencode/sdk` 与 Server API 的关系、`opencode acp` v1 JSON-RPC；
+  - 全部能力通过：原生 Session 创建/跨进程重启恢复、结构化事件与流式增量、原生工具事件、中断、运行中 steer 追加输入、外部工具（本地 MCP HTTP + client-mcp token）、权限审批、提问表单、Runtime 独立销毁、独立 DB/配置/缓存、多 Session 并发隔离；
+  - **决策**：主接入 `opencode serve` v2 API + SSE；ACP 备选；`@opencode/sdk` 嵌入模式不用于第一版；CLI `run --format json` 仅作兼容后备；Runtime 粒度选**方案 A：每 DSH Session 一个私有 OpenCode Runtime**；
+  - 详细报告：[`m3-b0-opencode-runtime-api-spike.md`](./m3-b0-opencode-runtime-api-spike.md)；日志：`dsh-agent-runtime-dock/experiments/m3-b0/logs/m3b0-report.{txt,json}`。
+- **M3-B1 External Agent Facade + OpenCode Driver（2026-12-24）**：**完成**
+  - 五个模块：`external-agent-facade`、`opencode-driver`、`opencode-api-client`、`opencode-event-stream`、`opencode-event-adapter`；Native Driver 仍为默认，OpenCode 通过 Session Driver 显式绑定；
+  - 真实 DSH 0.3.0-rc.5 Host + 真实 OpenCode 2.6.7 验证：创建 Agent、私有 serve、M2 Model Binding 下发、SSE 流式事件、DSH 原生日志投影、状态收敛、独立销毁、双 Session 隔离、失败/断连/启动失败清理；官方 DSH AgentLoop 不发起第二次模型请求；
+  - 真实 DSH CLI Profile 端到端 **12/12**；完整自动化测试 **79/79**；M1/M2/M3-A/M3-B0 回归全部通过；
+  - 详细报告：[`m3-b1-external-agent-facade-opencode-driver.md`](./m3-b1-external-agent-facade-opencode-driver.md)；日志：`experiments/m3-b1/logs/m3b1-report.{txt,json}`。
+
+## 未开始 / 下一步
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| M3-A | OpenCode Runtime 实机验证（CLI + 模型 handoff） | **已完成（59/59）** |
+| M3-B0 | OpenCode Runtime API 选型与控制能力 Spike | **已完成（38/38）**；主方案 Server API + SSE，粒度 A；详见 [`m3-b0-opencode-runtime-api-spike.md`](./m3-b0-opencode-runtime-api-spike.md) |
+| M3-B1 | External Agent Facade + OpenCode Driver | **已完成**；详见 [`m3-b1-external-agent-facade-opencode-driver.md`](./m3-b1-external-agent-facade-opencode-driver.md) |
+| M3-B2 | Event / Input / Control Bridge（steer / interrupt / 审批 / 提问） | 未开始（下一步） |
+| M3-B3 | Host Tool Bridge | 未开始 |
+| M3-C | Session 持久化与跨进程恢复 | 未开始（M3-B0 已验证 Server 重启后原生 Session 恢复可行；Link 待做） |
+| M3-D | 完整集成验收 | 未开始；DSH 原生设置页仍为 P1 延后 |
+| M4 / M5 / M6 | Claude Driver / Pi Driver / 原生管理页与 Session 级 Runtime 选择 | 未开始 |
+
+## M3 工程约束（沿用）
+
+1. 所有测试使用独立临时 `DSH_HOME` / Profile，不触碰生产 `desktop`；
+2. DSH 升级重跑兼容金丝雀 + 全部门禁；
+3. 不支持的 Driver 能力明确声明，不静默降级；
+4. 同一 Session 的 Runtime 绑定不能自动覆盖；
+5. 凭证只在启动阶段按需解析，不落盘/不进日志/不进 argv；
+6. 外部 Runtime 崩溃不得拖垮 DSH（Driver 进程/异常边界）；
+7. 统一记录 Driver、Session、Turn、Step 与原生事件关联；
+8. 卸载 Dock/Driver 后 Native Factory 可恢复。
+
+> 完整 M3 路线与验收见 `docs/m2/m3-roadmap.md`；M3-A 报告为当前最新实机依据。
+> 完整 M3 路线与验收见 `docs/m2/m3-roadmap.md`；M3-A 与 M3-B0 报告为当前最新实机依据。

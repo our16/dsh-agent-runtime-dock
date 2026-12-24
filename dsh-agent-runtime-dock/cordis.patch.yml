@@ -1,0 +1,29 @@
+# dsh-agent-runtime-dock bundle patch (DSH 0.3).
+#
+# The official `agent-loop` row registers itself as the one AgentFactory via
+# ctx.agents.setFactory(). The Dock must own that single slot, so this bundle
+# disables the official row and inserts the Dock row instead. The Dock captures
+# the official AgentLoop factory in an isolated child context and exposes it
+# back through its own ordinary Native Driver.
+
+- id: agent-loop
+  disabled: true
+
+- insert:
+    - id: agent-runtime-dock
+      name: 'dsh-agent-runtime-dock'
+      config:
+        nativeDriverId: native
+        defaultDriver: native
+        maxParallelToolCalls: 1
+        sessionDrivers: {}
+        management:
+          # Runtime Management config is optional. Model configuration is NEVER
+          # stored here: DSH remains the single model source.
+          persist: true
+          autoDetectOnStart: false
+          console:
+            # Standalone loopback management console; disabled by default.
+            enabled: false
+            host: '127.0.0.1'
+            port: 0

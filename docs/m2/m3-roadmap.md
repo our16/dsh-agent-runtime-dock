@@ -1,0 +1,118 @@
+# M3 Implementation Roadmap
+
+> 前置：M2 已完成 Runtime Management 基础设施（Registry/CLI Discovery/Health/Model Resolver/Adapters/Binding/Launcher/Management API/独立控制台/OpenCode Spike），完整测试 71/71、真实环境 14/14、独立 Profile 17/17。
+> 本文档替代旧版 `docs/07` 中“M2 直接做 Claude Driver”的安排：按新要求，外部 Driver 先行验证对象改为 **OpenCode**，Claude/Pi 后移；UI 需从独立控制台迁移进 DSH 原生设置页。
+
+## 1. 与用户 M2 阶段表的对应
+
+| 用户建议阶段 | 工作 | 本仓库状态 |
+|---|---|---|
+| M2-A | Runtime Management API（CLI 检测、版本、状态） | **已完成**（Registry/Discovery/Health/Manager 服务；3 个 Runtime；真实环境检测） |
+| M2-B | Model Resolver（DSH 模型配置统一下发） | **已完成**（Resolver/Adapters/Binding/Launcher；Claude 映射已验证启动；OpenCode 配置 Spike；Pi fail-closed） |
+| M2-C | Runtime Management UI | **部分完成**：独立暗色控制台 + 真实 HTTP API 已实现；**DSH 原生设置页 client slot 未实现** → 移入 M3.1 |
+| M2-D | OpenCode Driver（首个外部 Runtime） | **未开始**（仅完成 Adapter 配置生成与 Spike；OpenCode 未安装） → M3.2 |
+| M2-E | Host Tool Bridge（工具、审批、提问） | **未开始** → M3.3（M2 未实现外部 Driver canonical/Scaffold/Host Bridge） |
+| M2-F | L2 验收（真实任务执行及恢复） | **未开始** → M3.4 |
+
+## 2. M3 工作包
+
+### M3.1 DSH 原生设置页 `Agent Runtime`（补齐 UI）
+
+**目标**：在 DSH 设置中以一级入口 `Agent Runtime` 展示与操作 M2 Management API，采用 DSH 原生组件/暗色主题，替代当前独立控制台入口。
+
+**任务**：
+1. Host 侧新增 DSH Remote 命名空间（或复用 DSH 允许的插件 Remote 注册机制），将 `AgentRuntimeManager` 安全方法映射为 Remote 方法：`listRuntimes`、`detectAll`、`probeRuntime`、`getRuntimeDetail`、`updateRuntimeConfig`、`setEnabled`、`getModelStatus`、`testConnection`、`getLogs`；**不映射 `prepareLaunch`**。
+2. 构建 `dsh.client` 浏览器端 bundle：`window.__ModuleLoader__.load({ id: 'dsh-agent-runtime-dock', factory: require => ... })`，注册 `settings.section`（`id: 'agent-runtime'`，label `Agent Runtime`），使用 `@deepseek-ai/dsh-client-ui-primitives`/`ui-react`/`ui-settings` 共享模块与 `ctx.locale`；页面结构迁移 `docs/m2/ui.md` 的 A–D 区与模型兼容诊断。
+3. 在独立 Desktop/Web 测试 Profile 实际打开设置页验证：Runtime 列表、详情、重新检测、启用/禁用、高级设置保存与拒绝、test-connection、日志、模型只读展示；无 token/权限问题（由 DSH Remote 权限承担，替代独立 token）。
+4. 保留独立控制台作为调试后备（可配置关闭）。
+
+**退出门禁**：真实 DSH Web/Desktop 测试 Profile 中设置页可见可用；无密钥出现在 DOM/网络响应/日志；M1/M2 回归全绿。
+
+### M3.2 OpenCode Driver L1（首个外部 Runtime）
+
+> **M3-A 进展（2026-12-24）**：OpenCode v2.6.7 已安装并完成实机验证（59/59，报告 `docs/m3/m3-a-opencode-runtime-verification.md`）：Model Resolver 读取真实 DSH `deepseek-official/deepseek-flash`、Adapter 隔离配置/版本门控、真实 DeepSeek 请求与流式 JSON、本地 mock endpoint、凭证仅入 env、异常/超时/销毁清理均通过。修复：Launcher 默认 `stdin:'ignore'`（OpenCode 2.6.7 打开 stdin pipe 会挂起）、DeepSeek 默认 endpoint fallback、OpenCode Adapter 隔离 env/DB。**尚未做**：OpenCode Server/API/SDK 入口 Spike、会话恢复、Host Tool Bridge、Control Bridge、Driver 本体。
+
+ **前置验证（M3-A + M3-B0 已完成）**：按 `docs/m2/opencode-spike.md` §5 安装 OpenCode 并验证：
+- 版本输出解析；
+- `OPENCODE_CONFIG`/`OPENCODE_CONFIG_CONTENT` 或实际可用的隔离配置机制；隔离配置优先于项目/全局配置；
+- 以本地 OpenAI-compatible mock 服务验证 `opencode run` 真正消费生成的 provider/model/baseURL/env；
+- `--standalone`/私有 server 行为；共享后台 server 是否应禁用/隔离；
+- 若隔离配置 handoff 不成立，改为官方支持的配置方式（临时工作目录/受控环境/`--config` 官方参数）或降低 Driver 能力声明，绝不改写用户全局配置。
+
+> **M3-B0 结论（2026-12-24，38/38，报告 `docs/m3/m3-b0-opencode-runtime-api-spike.md`）**：`opencode serve` v2 API 是主执行入口（214 operations、`GET /api/event` SSE）；ACP 备选（v2.6.7 中 `session/cancel` 未实现，需用 `$/cancel_request`）；`@opencode/sdk` 为进程内嵌入宿主，不用于第一版；Runtime 启动粒度选**方案 A（每 DSH Session 一个私有 `serve` 进程）**。Session 创建/重启恢复、流式文本增量、原生工具事件、权限审批、中断、运行中 steer、外部 MCP 工具、提问表单、多 Session 并发隔离与独立销毁均已实机通过。
+>
+> **M3-B1 结论（2026-12-24，报告 `docs/m3/m3-b1-external-agent-facade-opencode-driver.md`）**：通用 `ExternalAgentFacade` 与 `OpenCode Driver` 已落地并注册（L1，Native 仍为默认）。真实 DSH CLI Profile 端到端 12/12、完整自动化 79/79、M1/M2/M3-A/M3-B0 回归全绿。M3-B2 起开发 steer/interrupt/审批/提问桥接，M3-B3 开发 Host Tool Bridge；跨进程原生 Session 恢复在 M3-C 实现。
+
+**交付**：
+1. 外部 Driver Scaffold（M2 未实现）：用公开 DSH 0.3 API 创建/发布 Session、`Agent` 运行时面、turn/step 编排、canonical 事件落盘/投影；FakeExternalDriver 先通过 L1 门禁。
+2. `OpenCode Driver`（`src/drivers/opencode/` 或独立包）：
+   - manifest `runtimeKind:'opencode'`、`runtimeMode:'cli'`（或 `server`）、capabilities 如实声明 L1；
+   - 使用 `AgentRuntimeManager` 的 `prepareLaunch`/`resolveModelForSession` 获取模型配置与凭证（Driver 不自己读 DSH 配置/密钥）；
+   - create/resume/createFromData；原生会话 id 写入 `DriverSessionLink`；
+   - canonical 事件（session/turn/step/message/tool native/driver.raw）；
+   - `interrupt`/`whenIdle`/`dispose` 清理进程树与临时配置；
+   - 崩溃/退出映射为 Session 错误态、其他会话不受影响；
+   - resume 失败保留原 Link 并抛 `DRIVER_RESUME_FAILED`。
+3. Adapter `verified:true`（完成实机验证后），manifest 记录 OpenCode testedVersions；更新 Runtime Health：真实认证探针（若 OpenCode 提供非侵入状态命令）或保持 unknown + 明确测试连接。
+
+**退出门禁**：L1-01..L1-11 对 OpenCode Driver + FakeExternalDriver 全通过；真实 OpenCode 至少一次任务执行、中断、进程退出清理、跨进程 resume；Driver 注册后 OpenCode Runtime 在测试环境可达 `ready`（认证探针或显式确认）。
+
+### M3.3 Host Tool Bridge（L2：工具、审批、提问）
+
+- Dock 内唯一 Host Tool Bridge：`ctx.tools.getAll(scope)` 快照、OpenCode 自定义工具/MCP 暴露、`ctx.tools.execute({calls, signal, agent, log:{turn,step}})`、结果规格化、不重复写 `tool/call|result`。
+- 原生工具审批 → `ctx.approval.request`（callId/打开 turn/四态 outcome）；OpenCode 权限事件/策略映射。
+- 用户提问 → `ctx.userQuestions.ask`（若 OpenCode 有对应通道；否则如实声明 L1/L2 降级）。
+- 策略配置读取（`permission/preset`、`sandbox/mode`、`approval/policy`）并映射到 OpenCode 配置；fail-closed。
+- 完善认证/模型连接测试：在受控条件下发最小模型请求（可用本地 mock endpoint），区分“启动成功/认证成功/模型请求成功”。
+
+**退出门禁**：L2 门禁通过（工具/审批/提问/桥接断言）；无重复落盘；不可用能力明确降级声明。
+
+### M3.4 L2 验收与真实任务恢复
+
+- 真实任务执行并恢复：OpenCode 会话中断/退出后恢复继续；跨进程 restart；模型配置变化后的绑定策略（保留/显式切换/凭证刷新）；不兼容阻止。
+- 在独立临时 `DSH_HOME` Profile 中完成完整流程（含 Management UI/Remote、OpenCode Driver、OpenCode CLI、本地 mock 模型 endpoint）。
+- 性能/并发/长会话基础稳定性；安全复查（`envOverrides` 危险变量 denylist、`.cmd` fuzz、控制台/Remote 权限）。
+
+## 3. M3 前置技术验证清单（按顺序）
+
+1. `dsh-remote`/`dsh-api-remotes` 插件 Remote 注册机制与客户端调用方式（源码/实验）。
+2. DSH client plugin bundle 构建方式（如何在本仓库无 DSH 构建链的情况下产出 `lib/client.js`；可参考官方 `dsh-client-ui-settings-agent-loop` 的 `window.__ModuleLoader__.load` 格式，或引入最小 esbuild/tsdown 构建脚本）。
+3. OpenCode 安装（隔离测试环境）与 `opencode --version` / `opencode debug paths` / 隔离配置优先级实验。
+4. OpenCode 运行模式选择：`opencode run` CLI 事件格式（JSON？stream？）与 `--standalone`/server API 的会话/事件/权限接口；确定 Driver 首选接入方式。
+    **已完成（M3-A + M3-B0）**：CLI `run --format json` 与 `serve` v2 API 均已实机验证；Driver 首选 `serve` v2 API + SSE。
+5. 外部 Driver Scaffold 所需公开 DSH API：SessionData/SessionStore 发布顺序、`agents.enter/announce/register`、`scope`、turn/step 事件 schema、Inbox/modelSelection 投影复用或自建。
+6. 本地 mock 模型服务（OpenAI-compatible / Anthropic-compatible）用于模型真实请求验证，避免依赖外部 API Key。
+
+## 4. M3 风险与回退
+
+| 风险 | 应对 / 回退 |
+|---|---|
+| OpenCode 隔离配置环境变量不被支持或与全局配置冲突 | 改用官方支持的配置开关/临时工作目录/私有 server；若无法阻止读取/改写用户全局配置，OpenCode Adapter 保持 fail-closed，考虑只读/SDK 接入或延后 |
+| OpenCode CLI 事件不足（仅 TUI/纯文本） | 不使用终端文本包装为 Agent 事件（红线）；改用官方 server/API 或降级为不可做 Driver |
+| 外部 Scaffold 依赖私有 DSH 构造路径 | 仅使用公开服务/事件；若不可行，触发方案 B/D 评估（与 M1 相同退出原则） |
+| DSH 升级破坏 M1 Factory Capture 或 M2 管理依赖 | 每次升级运行兼容金丝雀 + 全部 71 项测试 + M2 真实环境/Profile 实验；失败按 `docs/07` §1.1 处理 |
+| UI 与 Remote 权限/打包复杂度 | 独立控制台保留为可用后备；原生设置页分小步验证（先只读列表，再操作） |
+| 真实 Driver 默认未注册导致 OpenCode 永远不 Ready | 这是诚实状态；OpenCode Driver 落地后注册 `opencode` driver，并在测试/实机 Profile 中验证 Ready |
+
+## 5. 明确推迟到后续（M4+）
+
+- Claude Code Driver（从 relay 抽取，L1→L3）——按用户调整不再作为 M2 首个 Driver；在 OpenCode 路径验证后开展（M4）。
+- Pi Driver 与 Pi Model Adapter（需先确认 Pi Agent Runtime 的结构化接口与会话能力）。
+- M5：多 Driver 设置页/会话内 Driver 选择、每个 Session 单独选择 Runtime 与模型、能力/等级展示、安装/升级（`dsh plugin add`）完整流程。
+- M6：外部 Runtime 作为 `SubagentProvider`、Fork/导入跨 Driver 语义、契约快照 CI。
+
+## 6. 每步回归要求
+
+每个 M3 里程碑都必须重跑：
+
+```powershell
+$node = "C:\Users\<USER>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\primary-runtime\dependencies\node\bin\node.exe"
+Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
+& $node --test
+& $node experiments/m1-a/run.mjs       # Factory Capture 回归
+& $node experiments/m2/run.mjs         # 真实环境检测/Claude 启动回归
+& $node experiments/m2-profile/run.mjs # 独立 Profile 回归
+& $node experiments/m1-d/run.mjs       # M1 原生 Profile 回归
+```
+
+任何一步破坏 M1 Factory 唯一性/Native Driver、M2 模型统一来源/凭证不泄露，必须先修复再继续。
