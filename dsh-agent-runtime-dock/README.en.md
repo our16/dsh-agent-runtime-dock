@@ -15,6 +15,36 @@ This package was designed and migrated against two existing plugins, both kept u
 
 See [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) and [`../docs/02-migration-and-roadmap.md`](../docs/02-migration-and-roadmap.md).
 
+## Architecture overview
+
+```mermaid
+flowchart LR
+  subgraph DSH["DSH Host 0.3.x"]
+    A["ctx.agents (single AgentFactory)"]
+    M["DSH Model Config + Credentials"]
+    S["Session Store / Projections / UI"]
+  end
+  subgraph Dock["Dock plugin"]
+    C["AgentRuntimeDock<br/>routing / Link persistence"]
+    N["Native Driver (official loop proxy)"]
+    F["ExternalAgentFacade"]
+    B["Model Resolver + Binding + Adapter"]
+    L["Runtime Launcher"]
+    O["OpenCode Driver<br/>API client + SSE + Event Adapter"]
+  end
+  subgraph OC["Private OpenCode 2.6.7 (per Session)"]
+    Srv["opencode serve + native Agent Loop"]
+  end
+  A --> C
+  C -->|default| N
+  C -->|explicit binding| F
+  M --> B --> L -->|spawn private process| Srv
+  F --> O <-->|HTTP + SSE| Srv
+  O -->|canonical + DSH events| F --> S
+```
+
+See the [root README](../README.md) and [`../docs/m2/architecture.md`](../docs/m2/architecture.md) for the full architecture.
+
 ## Implemented capabilities
 
 ### M1 (core)
