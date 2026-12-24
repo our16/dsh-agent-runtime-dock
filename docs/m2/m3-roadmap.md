@@ -128,3 +128,5 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 任何一步破坏 M1 Factory 唯一性/Native Driver、M2 模型统一来源/凭证不泄露，必须先修复再继续。
 >
 > **M3-B2.3.0 Host Tool Bridge 契约审查（2026-12-25，设计文档 `docs/m3/m3-b2.3-host-tool-bridge-contract.md`）**：完成 DSH `dsh-tools` 与 OpenCode v2.6.7 MCP 真实 API 审计，明确双向工具映射、审批复用、取消/超时/并发/身份关联边界与 H01–H16 测试矩阵；未修改生产代码，待确认后进入 B2.3.1 spike。
+>
+> **M3-B2.3.1 Host Tool Bridge 协议 Spike（2026-12-25，报告 `docs/m3/m3-b2.3.1-host-tool-bridge-spike.md`）**：8 项协议验证完成（Q1 ocCallId 无可靠关联 FAIL、Q2 permission PASS、Q3 scope PASS、Q4 cancel/timeout 通知 PASS、Q5 timeout/quiescence PASS、Q6 tools/list_changed 不生效 FAIL→reconnect 可刷新、Q7 log PASS、Q8 image PARTIAL）；未修改生产代码，`compatLevel` 保持 L1。
