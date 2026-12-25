@@ -5,7 +5,7 @@
  * driver module does not spawn or authenticate anything.
  */
 
-import { claudeError, redactClaudeText } from './errors.mjs'
+import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 
 /** Lazy loader for the official SDK (keeps bare module import side-effect free). */
 export async function loadOfficialClaudeSdk() {
@@ -34,6 +34,29 @@ export async function* singleUserPrompt(text, options = {}) {
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function collectEnvSecrets(env) {
+  if (!isPlainObject(env)) return []
+  const values = []
+  for (const key of ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
+    const value = env[key]
+    if (typeof value === 'string' && value.length > 0) values.push(value)
+  }
+  return [...new Set(values)]
+}
+
+/**
+ * Diagnostic copy of SDK options. Env values (which may contain credentials
+ * or host secrets) are replaced with `[REDACTED]` while key names remain
+ * visible for auditing. Never call this to build the options passed to SDK.
+ */
+export function sanitizeClaudeQueryOptionsForDiagnostics(options = {}) {
+  const copy = { ...options }
+  if (isPlainObject(copy.env)) {
+    copy.env = Object.fromEntries(Object.keys(copy.env).map((key) => [key, '[REDACTED]']))
+  }
+  return copy
 }
 
 /**
@@ -134,17 +157,24 @@ export class ClaudeSdkClient {
       sessionId: input.sessionId,
       mcpServers: input.mcpServers,
       allowedTools: input.allowedTools,
-      stderr: (chunk) => {
-        this.stderrLog = redactClaudeText(this.stderrLog + String(chunk ?? '')).slice(-16_384)
-        try { this.onStderr?.(chunk) } catch { /* diagnostics are contained */ }
-      },
+      ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.env === undefined ? {} : { env: input.env }),
     })
+    const secretValues = collectEnvSecrets(options.env)
+    options.stderr = (chunk) => {
+      const text = redactClaudeText(String(chunk ?? ''), secretValues)
+      this.stderrLog = redactClaudeText(this.stderrLog + text, secretValues).slice(-16_384)
+      try { this.onStderr?.(text) } catch { /* diagnostics are contained */ }
+    }
     let query
     try {
       query = this.sdk.query({ prompt: singleUserPrompt(input.text ?? '', { signal: inputAbort.signal }), options })
     } catch (error) {
       inputAbort.abort()
-      throw claudeError('CLAUDE_START_FAILED', 'Claude SDK query() failed to start: ' + redactClaudeText(error?.message ?? error), { cause: error })
+      const message = redactClaudeText(error?.message ?? error, secretValues)
+      throw claudeError('CLAUDE_START_FAILED', 'Claude SDK query() failed to start: ' + message, {
+        cause: sanitizeClaudeCause(error, secretValues),
+      })
     }
     if (query === null || query === undefined || typeof query[Symbol.asyncIterator] !== 'function') {
       inputAbort.abort()
@@ -153,12 +183,22 @@ export class ClaudeSdkClient {
     const record = {
       query,
       turn: input.turn,
-      options,
+      // Diagnostic options never retain the raw child env (which may hold
+      // credentials). The real options object is passed to SDK.query() above.
+      options: sanitizeClaudeQueryOptionsForDiagnostics(options),
       abortController,
       inputAbort,
       closed: false,
       startedAt: Date.now(),
     }
+    Object.defineProperty(record, 'redactText', {
+      enumerable: false,
+      value: (value) => redactClaudeText(value, secretValues),
+    })
+    Object.defineProperty(record, 'sanitizeCause', {
+      enumerable: false,
+      value: (error) => sanitizeClaudeCause(error, secretValues),
+    })
     this.activeQueries.add(record)
     if (typeof query.interrupt === 'function') {
       // Keep Query prototype calls bound to the real Query object.

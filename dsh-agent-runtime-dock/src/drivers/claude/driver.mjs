@@ -23,6 +23,15 @@ import { ClaudeSdkClient } from './sdk-client.mjs'
 import { ClaudeDshEventProjection, ClaudeEventAdapter } from './event-adapter.mjs'
 import { ClaudeApprovalBridge } from './approval-bridge.mjs'
 import { ClaudeSessionRuntime } from './session.mjs'
+import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
+import {
+  assertClaudeModelConfigInputs,
+  buildClaudeTurnLaunch,
+  extractClaudeExtraEnv,
+  normalizeClaudeSelection,
+  preflightClaudeModelBinding,
+  summarizeClaudeModelBinding,
+} from './model-binding.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
 
@@ -35,7 +44,11 @@ class ClaudeRuntimeContext {
     this.nativeSessionId = input.nativeSessionId
     this.sessionEstablished = false
     this.cwd = input.cwd
-    this.model = input.model
+    this.modelBinding = input.modelBinding
+    this.modelConfig = input.modelConfig
+    this.manager = input.manager
+    this.extraEnv = input.extraEnv ?? {}
+    this.model = input.modelBinding?.model?.modelId
     this.sdkClient = input.sdkClient
     this.approvalService = input.approvalService
     this.approvalTimeoutMs = input.approvalTimeoutMs
@@ -61,7 +74,7 @@ class ClaudeRuntimeContext {
     this.projection = new ClaudeDshEventProjection({
       session: facade.session,
       dispatch: facade.dispatch,
-      provider: 'anthropic',
+      provider: this.modelBinding?.model?.providerId ?? 'anthropic',
       model: this.model ?? 'claude',
     })
     this.adapter = new ClaudeEventAdapter({
@@ -82,6 +95,20 @@ class ClaudeRuntimeContext {
       timeoutMs: this.approvalTimeoutMs,
     })
     return this
+  }
+
+  /**
+   * Build the transient per-turn SDK launch from the frozen Session binding.
+   * The credential is resolved only here, immediately before a query starts.
+   */
+  async createModelLaunch() {
+    return buildClaudeTurnLaunch({
+      manager: this.manager,
+      runtimeId: this.runtimeId,
+      config: this.modelConfig,
+      baseEnv: process.env,
+      extraEnv: this.extraEnv,
+    })
   }
 
   dispose() {
@@ -106,6 +133,7 @@ class ClaudeRuntimeContext {
 }
 
 function buildLink(context) {
+  const modelBinding = summarizeClaudeModelBinding(context.modelBinding)
   return {
     runtimeKind: CLAUDE_RUNTIME_KIND,
     nativeSessionId: context.nativeSessionId,
@@ -117,7 +145,7 @@ function buildLink(context) {
       dshSessionId: context.dshSessionId,
       nativeSessionId: context.nativeSessionId,
       sdkVersion: CLAUDE_SDK_VERSION,
-      ...(context.model === undefined ? {} : { model: context.model }),
+      ...(modelBinding === undefined ? {} : { modelBinding }),
     },
   }
 }
@@ -139,38 +167,78 @@ export function createClaudeDriver(options = {}) {
   }
   const driverId = options.driverId ?? CLAUDE_DRIVER_ID
   const runtimeId = options.runtimeId ?? CLAUDE_RUNTIME_ID
+  const manager = options.manager
   const active = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS
   const approvalTimeoutMs = options.approvalTimeoutMs
   const hostToolDrainTimeoutMs = options.hostToolDrainTimeoutMs
   const hostToolMaxParallelToolCalls = options.hostToolMaxParallelToolCalls
   const injectedSdk = options.sdk
+  const driverModel = typeof options.model === 'string' && options.model.length > 0 ? options.model : undefined
+  const rawQueryOptions = options.queryOptions !== undefined && typeof options.queryOptions === 'object' && options.queryOptions !== null
+    ? options.queryOptions
+    : {}
+  const extraEnv = extractClaudeExtraEnv(rawQueryOptions.env)
   const defaults = {
     cwd: undefined,
     permissionMode: options.permissionMode ?? 'default',
     settingSources: Array.isArray(options.settingSources) ? options.settingSources : [],
     includePartialMessages: options.includePartialMessages !== false,
-    ...(typeof options.model === 'string' && options.model.length > 0 ? { model: options.model } : {}),
-    ...(options.queryOptions !== undefined && typeof options.queryOptions === 'object' ? options.queryOptions : {}),
+    ...rawQueryOptions,
   }
+  // Model/auth configuration comes only from DSH Model Binding. Conflicting
+  // driver/queryOptions model fields are rejected during Session create below;
+  // non-model queryOptions continue to pass through. The child env is built
+  // per turn from process.env + non-reserved extraEnv + adapter env.
+  delete defaults.model
+  delete defaults.effort
+  delete defaults.thinking
+  delete defaults.env
 
   async function createForSession(ownerCtx, sessionOptions, inputData) {
     const dshSessionId = sessionOptions.sessionId ?? inputData?.header?.id
     if (typeof dshSessionId !== 'string' || dshSessionId.length === 0) {
       throw new TypeError('Claude Driver createAgent() requires a sessionId')
     }
+    assertClaudeModelConfigInputs({
+      driverModel,
+      queryOptions: rawQueryOptions,
+      agentOptions: sessionOptions.agentOptions,
+    })
+    const selection = normalizeClaudeSelection(sessionOptions.agentOptions)
     const meta = sessionOptions.meta ?? (inputData === undefined ? undefined : { cwd: inputData.header?.cwd })
     const cwd = defaultCwd(meta)
+
+    // Preflight (resolve DSH config -> adapter compatibility -> credential ->
+    // SDK launch -> commit binding) happens before any SDK/DSH Session resource
+    // is created. A failure here never publishes an Agent or starts a query.
+    let preflight
+    try {
+      preflight = await preflightClaudeModelBinding({
+        manager,
+        runtimeId,
+        driverId,
+        sessionId: dshSessionId,
+        selection,
+        baseEnv: process.env,
+        extraEnv,
+      })
+    } catch (error) {
+      try { manager?.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
+      throw error
+    }
+
     const sdkClient = new ClaudeSdkClient({
       sdk: injectedSdk,
       defaults: { ...defaults, cwd },
       onStderr: (chunk) => {
-        // Stderr is bounded/redacted by ClaudeSdkClient; keep only diagnostics.
+        // Stderr is bounded and exact-secret redacted by ClaudeSdkClient.
         try { sessionOptions.onStderr?.(chunk) } catch { /* contained */ }
       },
     })
     let context
     let handle
+    let bindingFlushed = false
     try {
       await sdkClient.start()
       const nativeSessionId = randomUUID()
@@ -180,7 +248,10 @@ export function createClaudeDriver(options = {}) {
         runtimeId,
         nativeSessionId,
         cwd,
-        model: defaults.model,
+        modelBinding: preflight.binding,
+        modelConfig: preflight.config,
+        manager,
+        extraEnv,
         sdkClient,
         approvalService: loopCtx.approval,
         approvalTimeoutMs,
@@ -210,6 +281,19 @@ export function createClaudeDriver(options = {}) {
         prepareMode: 'create',
       })
       context.attachFacade(handle.agent)
+      try {
+        await manager?.flushModelBinding?.(handle.agent)
+        bindingFlushed = true
+      } catch (error) {
+        throw claudeError(
+          'CLAUDE_MODEL_BINDING_FAILED',
+          redactClaudeText('Claude Model Binding could not be persisted to the DSH Session: ' + (error?.message ?? error)),
+          {
+            cause: sanitizeClaudeCause(error),
+            details: { causeCode: 'MODEL_BINDING_PERSIST_FAILED' },
+          },
+        )
+      }
       // Full agent teardown (facade dispose -> runtime dispose -> context
       // dispose + DSH detach/close) for driver-level disposal.
       context.disposeAgent = () => handle.dispose()
@@ -221,6 +305,9 @@ export function createClaudeDriver(options = {}) {
       } else {
         await context?.dispose().catch(() => {})
         if (inputData !== undefined) await Promise.resolve(inputData.close?.()).catch(() => {})
+      }
+      if (!bindingFlushed) {
+        try { manager?.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
       }
       throw error
     }

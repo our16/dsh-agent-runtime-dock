@@ -62,10 +62,14 @@ export class SessionModelBindingStore {
 
   async write(binding) {
     const record = clone(binding)
-    this.pending.set(record.sessionId, record)
     const agent = this.getAgent?.(record.sessionId)
     if (agent?.session !== undefined) {
+      // Persist first; only then update the in-memory view so a failed append
+      // cannot leave memory ahead of the Session log.
       appendPluginRecord(agent.session, MODEL_BINDING_RECORD_TYPE, record)
+      this.pending.set(record.sessionId, clone(record))
+    } else {
+      this.pending.set(record.sessionId, record)
     }
     return record
   }
@@ -77,5 +81,10 @@ export class SessionModelBindingStore {
     if (record === undefined) return false
     appendPluginRecord(agent.session, MODEL_BINDING_RECORD_TYPE, record)
     return true
+  }
+
+  /** Drop only an unflushed pending snapshot (failed create cleanup). */
+  discard(sessionId) {
+    return this.pending.delete(sessionId)
   }
 }

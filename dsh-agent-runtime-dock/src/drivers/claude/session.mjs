@@ -10,8 +10,9 @@
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DriverCapabilityUnsupportedError } from '../../errors.mjs'
-import { claudeError, redactClaudeText } from './errors.mjs'
+import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
+import { summarizeClaudeModelBinding } from './model-binding.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
 const DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS = 15_000
@@ -204,9 +205,9 @@ export class ClaudeSessionRuntime {
           const raw = pumpError === undefined
             ? 'Claude SDK query ended without a result'
             : String(pumpError?.message ?? pumpError)
-          const message = redactClaudeText(raw)
+          const message = record?.redactText?.(raw) ?? redactClaudeText(raw)
           const error = claudeError('CLAUDE_EXECUTION_FAILED', `Claude SDK query failed: ${message}`, {
-            ...(pumpError === undefined ? {} : { cause: pumpError }),
+            ...(pumpError === undefined ? {} : { cause: record?.sanitizeCause?.(pumpError) ?? sanitizeClaudeCause(pumpError) }),
           })
           this._settlePending({
             ok: false,
@@ -268,12 +269,17 @@ export class ClaudeSessionRuntime {
     this.turnDone = Promise.withResolvers()
     const abortController = new AbortController()
     this.turnAbortController = abortController
-    const hostToolTurn = this._createHostToolTurn(turn, abortController)
-    this.hostToolTurn = hostToolTurn
-    ctx.hostToolTurn = hostToolTurn
+    let hostToolTurn
     let timer
     let record
     try {
+      // Resolve the credential and build the child env only when a query is
+      // about to start. A failure here closes the turn before any SDK query or
+      // host tool execution is started.
+      const modelLaunch = await ctx.createModelLaunch()
+      hostToolTurn = this._createHostToolTurn(turn, abortController)
+      this.hostToolTurn = hostToolTurn
+      ctx.hostToolTurn = hostToolTurn
       await hostToolTurn.start()
       ctx.approvalBridge?.bindHostToolTurn?.(hostToolTurn)
       // The first query establishes the explicit native session id; later
@@ -285,6 +291,8 @@ export class ClaudeSessionRuntime {
         abortController,
         sessionId: resume === undefined ? ctx.nativeSessionId : undefined,
         resume,
+        model: modelLaunch.model,
+        env: modelLaunch.env,
         mcpServers: hostToolTurn.mcpServers,
         allowedTools: hostToolTurn.allowedTools,
         canUseTool: (toolName, toolInput, options) => ctx.approvalBridge.canUseTool(toolName, toolInput, options),
@@ -334,7 +342,10 @@ export class ClaudeSessionRuntime {
         this._closeTurn(reason)
       }
       if (error?.code?.startsWith?.('CLAUDE_') === true) throw error
-      throw claudeError('CLAUDE_EXECUTION_FAILED', `Claude turn failed: ${redactClaudeText(String(error?.message ?? error))}`, { cause: error })
+      const message = record?.redactText?.(String(error?.message ?? error)) ?? redactClaudeText(String(error?.message ?? error))
+      throw claudeError('CLAUDE_EXECUTION_FAILED', `Claude turn failed: ${message}`, {
+        cause: record?.sanitizeCause?.(error) ?? sanitizeClaudeCause(error),
+      })
     } finally {
       clearTimeout(timer)
       await this._disposeHostToolTurn()
@@ -418,7 +429,10 @@ export class ClaudeSessionRuntime {
         native: {
           runtime: 'claude-code',
           type: 'driver.interrupt-failed',
-          raw: { message: redactClaudeText(String(stop.interruptError?.message ?? stop.interruptError)) },
+          raw: {
+            message: this.queryRecord?.redactText?.(String(stop.interruptError?.message ?? stop.interruptError))
+              ?? redactClaudeText(String(stop.interruptError?.message ?? stop.interruptError)),
+          },
         },
       })
     }
@@ -456,7 +470,10 @@ export class ClaudeSessionRuntime {
           native: {
             runtime: 'claude-code',
             type: 'driver.interrupt-failed',
-            raw: { message: redactClaudeText(String(stop.interruptError?.message ?? stop.interruptError)) },
+            raw: {
+            message: this.queryRecord?.redactText?.(String(stop.interruptError?.message ?? stop.interruptError))
+              ?? redactClaudeText(String(stop.interruptError?.message ?? stop.interruptError)),
+          },
           },
         })
       }
@@ -500,6 +517,7 @@ export class ClaudeSessionRuntime {
       hostTools: this.hostToolTurn?.snapshot() ?? this.lastHostToolSnapshot ?? null,
       observedVersion: this.ctx.observedVersion,
       observedModel: this.ctx.observedModel,
+      modelBinding: summarizeClaudeModelBinding(this.ctx.modelBinding) ?? null,
     }
   }
 }

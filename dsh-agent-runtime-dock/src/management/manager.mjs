@@ -513,6 +513,16 @@ export class AgentRuntimeManager {
     return this.bindingService.switchModel(input)
   }
 
+  /** Persist the pending binding once the live DSH Agent/Session exists. */
+  flushModelBinding(agent) {
+    return typeof this.bindingStore?.flush === 'function' ? this.bindingStore.flush(agent) : false
+  }
+
+  /** Drop an unflushed pending binding after a failed Session create. */
+  discardModelBinding(sessionId) {
+    return typeof this.bindingStore?.discard === 'function' ? this.bindingStore.discard(sessionId) : false
+  }
+
   /* ---------------------------------------------------------------- */
   /* Cleanup                                                          */
   /* ---------------------------------------------------------------- */
