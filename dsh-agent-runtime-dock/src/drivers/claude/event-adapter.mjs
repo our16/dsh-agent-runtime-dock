@@ -1,0 +1,611 @@
+/**
+ * Three-layer event mapping: Claude Agent SDK message → Canonical Event → DSH Projection.
+ *
+ * Layer 1 (`mapClaudeSdkMessage`) is pure and preserves original native payloads.
+ * Layer 2 uses `normalizeCanonicalEvent` for contract-compliant envelopes.
+ * Layer 3 (`ClaudeDshEventProjection`) writes only DSH 0.3 known event types
+ * and `plugin:` records; unknown SDK messages become `driver.raw` and never
+ * forge a DSH type.
+ */
+
+import { createAssistantMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.mjs'
+
+export const CLAUDE_RAW_RECORD_TYPE = 'plugin:agent-driver/claude-raw'
+export const CLAUDE_TOOL_RECORD_TYPE = 'plugin:agent-driver/claude-tool'
+export const CLAUDE_LIFECYCLE_RECORD_TYPE = 'plugin:agent-driver/claude-lifecycle'
+export const CLAUDE_CONTROL_RECORD_TYPE = 'plugin:agent-driver/control'
+
+function cloneJson(value, maxDepth = 6) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'object' || maxDepth <= 0) return undefined
+  if (Array.isArray(value)) return value.slice(0, 64).map((item) => cloneJson(item, maxDepth - 1)).filter((item) => item !== undefined)
+  const out = {}
+  for (const [key, item] of Object.entries(value).slice(0, 64)) {
+    const cloned = cloneJson(item, maxDepth - 1)
+    if (cloned !== undefined) out[key] = cloned
+  }
+  return out
+}
+
+function redactText(value, secrets = []) {
+  let text = String(value ?? '')
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length >= 4) text = text.split(secret).join('[REDACTED]')
+  }
+  return text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})\b/g, '[REDACTED]')
+}
+
+function redact(value, secrets = []) {
+  let text = JSON.stringify(value ?? null)
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret.length >= 4) text = text.split(secret).join('[REDACTED]')
+  }
+  text = text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})\b/g, '[REDACTED]')
+  return text.slice(0, 16000)
+}
+
+function sanitizeSecrets(value, secrets = [], depth = 0) {
+  if (value === null || value === undefined || typeof value === 'boolean' || typeof value === 'number') return value
+  if (typeof value === 'string') return redactText(value, secrets)
+  if (depth > 10) return undefined
+  if (Array.isArray(value)) return value.slice(0, 256).map((item) => sanitizeSecrets(item, secrets, depth + 1))
+  if (typeof value !== 'object') return String(value)
+  const out = {}
+  for (const [key, item] of Object.entries(value).slice(0, 128)) {
+    const sanitized = sanitizeSecrets(item, secrets, depth + 1)
+    if (sanitized !== undefined) out[key] = sanitized
+  }
+  return out
+}
+
+function stringifyToolResult(content) {
+  if (typeof content === 'string') return redactText(content)
+  if (Array.isArray(content)) {
+    return redactText(content.map((block) => {
+      if (block?.type === 'text') return String(block.text ?? '')
+      return block?.type === undefined ? '' : `[${String(block.type)}]`
+    }).join(''))
+  }
+  return content === undefined ? '' : redactText(redact(content))
+}
+
+function messageNativeType(message) {
+  if (message?.type === 'system') return message.subtype ? `system.${message.subtype}` : 'system'
+  if (message?.type === 'stream_event') return 'stream_event'
+  if (message?.type === 'result') return message.subtype ? `result.${message.subtype}` : 'result'
+  return typeof message?.type === 'string' && message.type.length > 0 ? message.type : 'unknown'
+}
+
+export function claudeNativeRef(message) {
+  const id = typeof message?.uuid === 'string' && message.uuid.length > 0 ? message.uuid : undefined
+  return {
+    runtime: 'claude',
+    type: messageNativeType(message),
+    ...(id === undefined ? {} : { id }),
+    raw: cloneJson(message) ?? {},
+  }
+}
+
+/**
+ * Layer 1: map one Claude SDK message to zero or more canonical inputs.
+ * Pure: no host state is mutated here. `state` supplies read-only context:
+ *   turn, step, interrupted, cancelReason, toolCallIds(Map), toolNames(Map),
+ *   streamToolBlocks(Map<number, {nativeId, callId, name}>, currentMessageId, currentToolCallId)
+ */
+export function mapClaudeSdkMessage(message, state = {}) {
+  if (message === null || typeof message !== 'object' || typeof message.type !== 'string') return []
+  const turn = state.turn ?? 1
+  const step = state.step ?? 1
+  const native = claudeNativeRef(message)
+  const wrap = (type, payload) => ({ type, payload, native })
+
+  if (message.type === 'stream_event') {
+    const event = message.event ?? {}
+    const index = event.index
+    switch (event.type) {
+      case 'message_start':
+        return []
+      case 'content_block_start':
+        return []
+      case 'content_block_stop':
+        return []
+      case 'message_delta':
+      case 'message_stop':
+      case 'ping':
+        return []
+      case 'content_block_delta': {
+        const delta = event.delta ?? {}
+        const block = state.streamToolBlocks?.get?.(index)
+        if (delta.type === 'text_delta') {
+          return [wrap('agent.message.delta', {
+            itemId: state.currentMessageId ?? message.uuid ?? null,
+            delta: String(delta.text ?? ''),
+            turn,
+            step,
+          })]
+        }
+        if (delta.type === 'thinking_delta') {
+          return [wrap('agent.reasoning.delta', {
+            itemId: state.currentMessageId ?? message.uuid ?? null,
+            delta: String(delta.thinking ?? ''),
+            turn,
+            step,
+          })]
+        }
+        if (delta.type === 'input_json_delta') {
+          const tool = block ?? {
+            callId: state.currentToolCallId ?? null,
+            nativeId: state.currentToolNativeId ?? null,
+          }
+          return [wrap('tool.arguments.delta', {
+            callId: tool.callId ?? null,
+            nativeCallId: tool.nativeId ?? null,
+            delta: String(delta.partial_json ?? ''),
+            turn,
+            step,
+          })]
+        }
+        return [wrap('driver.raw', { nativeType: `stream_event.delta.${String(delta.type ?? 'unknown')}`, native })]
+      }
+      default:
+        return [wrap('driver.raw', { nativeType: `stream_event.${String(event.type ?? 'unknown')}`, native })]
+    }
+  }
+
+  if (message.type === 'assistant') {
+    const content = Array.isArray(message.message?.content) ? message.message.content : []
+    const out = []
+    content.forEach((block, index) => {
+      if (block?.type === 'text') {
+        if (typeof block.text === 'string' && block.text.length > 0) {
+          out.push(wrap('agent.message.completed', {
+            itemId: message.uuid ?? null,
+            text: block.text,
+            turn,
+            step,
+          }))
+        }
+        return
+      }
+      if (block?.type === 'thinking') {
+        if (typeof block.thinking === 'string' && block.thinking.length > 0) {
+          out.push(wrap('agent.reasoning.completed', {
+            itemId: message.uuid ?? null,
+            text: block.thinking,
+            turn,
+            step,
+          }))
+        }
+        return
+      }
+      if (block?.type === 'tool_use') {
+        const nativeId = typeof block.id === 'string' && block.id.length > 0 ? block.id : String(message.uuid ?? 'tool') + '_' + index
+        const callId = 'claude_' + nativeId
+        out.push(wrap('tool.started', {
+          origin: 'native',
+          callId,
+          nativeCallId: block.id ?? null,
+          toolName: typeof block.name === 'string' && block.name.length > 0 ? block.name : 'unknown',
+          input: cloneJson(block.input) ?? {},
+          turn,
+          step,
+        }))
+        return
+      }
+      out.push(wrap('driver.raw', { nativeType: `assistant.block.${String(block?.type ?? 'unknown')}`, native }))
+    })
+    return out
+  }
+
+  if (message.type === 'user') {
+    const content = Array.isArray(message.message?.content) ? message.message.content : []
+    const out = []
+    for (const block of content) {
+      if (block?.type !== 'tool_result') continue
+      const nativeId = typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined
+      const callId = (nativeId === undefined ? undefined : state.toolCallIds?.get?.(nativeId)) ?? (nativeId === undefined ? undefined : 'claude_' + nativeId)
+      const toolName = (nativeId === undefined ? undefined : state.toolNames?.get?.(nativeId)) ?? 'unknown'
+      if (block.is_error === true) {
+        out.push(wrap('tool.failed', {
+          origin: 'native',
+          callId: callId ?? null,
+          nativeCallId: nativeId ?? null,
+          toolName,
+          error: { message: stringifyToolResult(block.content) },
+          turn,
+          step,
+        }))
+      } else {
+        out.push(wrap('tool.completed', {
+          origin: 'native',
+          callId: callId ?? null,
+          nativeCallId: nativeId ?? null,
+          toolName,
+          result: cloneJson(block.content) ?? null,
+          turn,
+          step,
+        }))
+      }
+    }
+    // Non-tool-result user messages are SDK echoes / synthetic context, not new
+    // DSH user messages. They are intentionally ignored.
+    return out
+  }
+
+  if (message.type === 'system') {
+    if (message.subtype === 'permission_denied') {
+      const nativeId = typeof message.tool_use_id === 'string' ? message.tool_use_id : undefined
+      const callId = (nativeId === undefined ? undefined : state.toolCallIds?.get?.(nativeId)) ?? (nativeId === undefined ? undefined : 'claude_' + nativeId)
+      return [wrap('tool.failed', {
+        origin: 'native',
+        callId: callId ?? null,
+        nativeCallId: nativeId ?? null,
+        toolName: typeof message.tool_name === 'string' ? message.tool_name : 'unknown',
+        error: { message: redactText(String(message.message ?? 'Claude permission denied')) },
+        turn,
+        step,
+      })]
+    }
+    return [wrap('driver.raw', { nativeType: messageNativeType(message), native })]
+  }
+
+  if (message.type === 'result') {
+    if (state.interrupted === true) {
+      return [
+        wrap('execution.interrupted', {
+          reason: state.cancelReason?.kind ?? 'user',
+          requestedBy: 'driver',
+        }),
+        wrap('turn.completed', {
+          turn,
+          reason: { kind: 'aborted', reason: state.cancelReason ?? { kind: 'user' } },
+        }),
+      ]
+    }
+    const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype !== 'success')
+    if (isError) {
+      const errors = Array.isArray(message.errors) ? message.errors.filter((item) => typeof item === 'string' && item.length > 0) : []
+      const errorMessage = redactText(errors.join('; ')) || `Claude result error (${String(message.subtype ?? 'unknown')})`
+      return [
+        wrap('agent.error', {
+          turn,
+          step,
+          error: {
+            message: errorMessage,
+            code: 'CLAUDE_EXECUTION_FAILED',
+            ...(typeof message.subtype === 'string' ? { subtype: message.subtype } : {}),
+          },
+        }),
+        wrap('turn.completed', {
+          turn,
+          reason: {
+            kind: 'error',
+            error: { message: errorMessage, code: 'CLAUDE_EXECUTION_FAILED' },
+          },
+        }),
+      ]
+    }
+    return [wrap('turn.completed', { turn, reason: { kind: 'completed' } })]
+  }
+
+  return [wrap('driver.raw', { nativeType: messageNativeType(message), native })]
+}
+
+/**
+ * Layer 3: project canonical events into the live DSH Session log and
+ * agent-scoped notifications. Only known DSH event types are appended.
+ */
+export class ClaudeDshEventProjection {
+  constructor(options) {
+    this.session = options.session
+    this.dispatch = options.dispatch
+    this.provider = options.provider ?? 'anthropic'
+    this.model = options.model ?? 'claude'
+    this.appendRecord = options.appendRecord ?? ((type, data) => appendPluginRecord(this.session, type, data))
+    this.secrets = options.secrets ?? []
+    this.turn = 0
+    this.step = 0
+    this.openTurn = null
+    this.openStep = null
+    this.attemptCounter = 0
+    this.revision = 0
+    this.stream = undefined
+    this.pendingTexts = []
+    this.recorded = []
+  }
+
+  _record(type, data) {
+    const safe = sanitizeSecrets(data, this.secrets)
+    this.appendRecord(type, safe)
+    this.recorded.push({ type, data: safe })
+  }
+
+  /** Open a DSH turn and append the user's message before handing off to the SDK. */
+  beginTurn(turn, userMessage) {
+    this.turn = turn
+    this.step = 1
+    this.openTurn = turn
+    this.openStep = 1
+    this.session.append('turn/start', { turn })
+    this.session.append('user/message', userMessage, { surfaceOp: 'append' })
+    this.session.append('step/start', { turn, step: 1 })
+  }
+
+  /** Close the currently open DSH turn/step with a durable reason. */
+  endTurn(reason = { kind: 'completed' }) {
+    if (this.openStep !== null) {
+      this.session.append('step/end', { turn: this.turn, step: this.openStep })
+      this.openStep = null
+    }
+    if (this.openTurn !== null) {
+      this.session.append('turn/end', { turn: this.openTurn, reason })
+      this.openTurn = null
+    }
+  }
+
+  _startStream(turn, step) {
+    if (this.stream !== undefined) return this.stream
+    const attemptId = `${this.session.id}:${++this.attemptCounter}`
+    const stream = {
+      attemptId,
+      index: 0,
+      accumulator: new AssistantStreamAccumulator(),
+      assembler: new BlockAssembler(),
+      emit: (frame) => this.dispatch?.emit('agent/assistant-stream', { frame }),
+    }
+    this.stream = stream
+    stream.emit({ type: 'start', attemptId, revision: ++this.revision, turn, step })
+    return stream
+  }
+
+  _pushDelta(delta, turn, step) {
+    if (typeof delta !== 'string' || delta.length === 0) return
+    const stream = this._startStream(turn, step)
+    const chunk = { type: 'text-delta', index: 0, text: delta }
+    const timed = stream.accumulator.push({ time: Date.now(), chunk })
+    stream.assembler.push(timed.chunk)
+    stream.emit({
+      type: 'chunk', attemptId: stream.attemptId, revision: ++this.revision,
+      index: stream.index++, time: timed.time, chunk: timed.chunk,
+    })
+  }
+
+  /** Commit one DSH assistant/message at the end of the turn. */
+  _commitStream(turn, step) {
+    if (this.pendingTexts.length === 0 && this.stream === undefined) return
+    const stream = this._startStream(turn, step)
+    if (this.pendingTexts.length > 0 && stream.index === 0) this._pushDelta(this.pendingTexts.join(''), turn, step)
+    const message = createAssistantMessage({
+      content: [{ type: 'text', text: stream.assembler.blocks().map((block) => block.text ?? '').join('') }],
+      source: { provider: this.provider, model: this.model },
+    })
+    const event = this.session.append('assistant/message', {
+      turn,
+      step,
+      message,
+      stream: stream.accumulator.snapshot(),
+    }, { surfaceOp: 'append' })
+    stream.emit({
+      type: 'end', attemptId: stream.attemptId, revision: ++this.revision,
+      index: stream.index, outcome: { kind: 'committed', eventType: 'assistant/message', seq: event.seq },
+    })
+    this.stream = undefined
+    this.pendingTexts = []
+  }
+
+  apply(canonical) {
+    const payload = canonical.payload ?? {}
+    const native = canonical.native
+    switch (canonical.type) {
+      case 'agent.status.changed':
+        this.dispatch?.emit('agent/status', { status: payload.status })
+        return
+      case 'turn.started':
+        this.turn = payload.turn ?? ++this.turn
+        this.step = 0
+        this.openStep = null
+        this.openTurn = this.turn
+        this.session.append('turn/start', { turn: this.turn })
+        this._record(CLAUDE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.started', turn: this.turn, native })
+        return
+      case 'step.started':
+        this.step = payload.step ?? ++this.step
+        this.openStep = this.step
+        this.session.append('step/start', { turn: this.turn, step: this.step })
+        return
+      case 'agent.message.delta':
+        this._pushDelta(payload.delta, this.turn, this.step)
+        return
+      case 'agent.message.completed':
+        if (typeof payload.text === 'string' && payload.text.length > 0) this.pendingTexts.push(payload.text)
+        return
+      case 'agent.reasoning.delta':
+      case 'agent.reasoning.completed':
+        // Reasoning stays canonical-only in L1; it is not merged into assistant text.
+        return
+      case 'tool.arguments.delta':
+      case 'tool.started':
+      case 'tool.completed':
+      case 'tool.failed':
+        this._record(CLAUDE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        return
+      case 'tool.approval.required':
+      case 'tool.approval.resolved':
+      case 'user.question.required':
+      case 'input.steered':
+      case 'execution.interrupted':
+        this._record(CLAUDE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: JSON.parse(redact(cloneJson(payload) ?? {}, this.secrets)) })
+        return
+      case 'agent.error':
+        this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
+        return
+      case 'turn.completed':
+        this._commitStream(this.turn, this.step)
+        if (this.openStep !== null) {
+          this.session.append('step/end', { turn: this.turn, step: this.openStep })
+          this.openStep = null
+        }
+        if (this.openTurn !== null) {
+          this.session.append('turn/end', { turn: this.openTurn, reason: payload.reason ?? { kind: 'completed' } })
+          this.openTurn = null
+        }
+        this._record(CLAUDE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
+        // Lifecycle/reason records are stored redacted so step/turn reasons never leak credentials.
+        return
+      case 'driver.raw':
+      default: {
+        const record = { type: native?.type ?? 'unknown', data: redact(native?.raw ?? payload, this.secrets) }
+        if (native?.id !== undefined) record.id = native.id
+        this._record(CLAUDE_RAW_RECORD_TYPE, record)
+        return
+      }
+    }
+  }
+}
+
+/**
+ * Layer 2+3 orchestrator: consumes SDK messages, emits canonical envelopes,
+ * and projects them into a DSH Session.
+ */
+export class ClaudeEventAdapter {
+  constructor(options) {
+    this.sessionId = options.sessionId
+    this.driverId = options.driverId
+    this.nativeSessionId = options.nativeSessionId ?? null
+    this.projection = options.projection
+    this.onCanonical = options.onCanonical
+    this.autoBoundaries = options.autoBoundaries === true
+    this.seq = 0
+    this.state = {
+      turn: 0,
+      step: 1,
+      interrupted: false,
+      cancelReason: undefined,
+      toolCallIds: new Map(),
+      toolNames: new Map(),
+      streamToolBlocks: new Map(),
+      currentMessageId: null,
+      currentToolCallId: null,
+      currentToolNativeId: null,
+    }
+    this.canonicalEvents = []
+    this.lastTurnCompleted = false
+    this.resolvedApprovals = new Set()
+  }
+
+  beginTurn(turn) {
+    this.state.turn = turn
+    this.state.step = 1
+    this.state.interrupted = false
+    this.state.cancelReason = undefined
+    this.state.streamToolBlocks.clear()
+    this.state.currentMessageId = null
+    this.state.currentToolCallId = null
+    this.state.currentToolNativeId = null
+    this.lastTurnCompleted = false
+  }
+
+  markInterrupted(cancelReason = { kind: 'user' }) {
+    this.state.interrupted = true
+    this.state.cancelReason = cancelReason
+  }
+
+  /** Emit a contract-canonical event not caused by an SDK frame. */
+  emitCanonical(type, payload, native = { runtime: 'claude', type: 'driver.control' }) {
+    if (type === 'turn.completed' && this.lastTurnCompleted) return undefined
+    if (type === 'tool.approval.resolved') {
+      const key = payload?.nativeRequestId ?? payload?.requestId
+      if (typeof key === 'string') {
+        if (this.resolvedApprovals.has(key)) return undefined
+        this.resolvedApprovals.add(key)
+      }
+    }
+    const envelope = normalizeCanonicalEvent({ type, payload, native }, {
+      sessionId: this.sessionId,
+      driverId: this.driverId,
+      nativeSessionId: this.nativeSessionId,
+      seq: this.seq++,
+      runtimeKind: 'claude',
+    })
+    if (!validateCanonicalEvent(envelope).ok) return undefined
+    this.canonicalEvents.push(envelope)
+    if (type === 'turn.completed') this.lastTurnCompleted = true
+    try { this.projection?.apply(envelope) } catch { /* contained */ }
+    try { this.onCanonical?.(envelope) } catch { /* contained */ }
+    return envelope
+  }
+
+  _trackMessage(message) {
+    if (message?.type === 'stream_event') {
+      const event = message.event ?? {}
+      if (event.type === 'message_start') {
+        this.state.currentMessageId = event.message?.id ?? message.uuid ?? null
+      }
+      if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
+        const nativeId = typeof event.content_block.id === 'string' ? event.content_block.id : undefined
+        const callId = nativeId === undefined ? undefined : 'claude_' + nativeId
+        const entry = { nativeId, callId, name: event.content_block.name }
+        this.state.streamToolBlocks.set(event.index, entry)
+        if (nativeId !== undefined) {
+          this.state.toolCallIds.set(nativeId, callId)
+          this.state.toolNames.set(nativeId, entry.name)
+        }
+        this.state.currentToolCallId = callId
+        this.state.currentToolNativeId = nativeId
+      }
+      if (event.type === 'content_block_stop') {
+        this.state.streamToolBlocks.delete(event.index)
+      }
+      return
+    }
+    if (message?.type === 'assistant') {
+      for (const block of message.message?.content ?? []) {
+        if (block?.type === 'tool_use' && typeof block.id === 'string') {
+          const callId = 'claude_' + block.id
+          this.state.toolCallIds.set(block.id, callId)
+          this.state.toolNames.set(block.id, block.name ?? 'unknown')
+        }
+      }
+      return
+    }
+    if (message?.type === 'result') {
+      this.state.streamToolBlocks.clear()
+      this.state.currentToolCallId = null
+      this.state.currentToolNativeId = null
+    }
+  }
+
+  ingest(message) {
+    this._trackMessage(message)
+    const inputs = mapClaudeSdkMessage(message, this.state)
+    const results = []
+    for (const input of inputs) {
+      if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue
+      if (input.type === 'turn.completed') {
+        if (this.lastTurnCompleted) continue
+        this.lastTurnCompleted = true
+      }
+      let envelope
+      try {
+        envelope = normalizeCanonicalEvent(input, {
+          sessionId: this.sessionId,
+          driverId: this.driverId,
+          nativeSessionId: this.nativeSessionId,
+          seq: this.seq++,
+          runtimeKind: 'claude',
+        })
+      } catch {
+        continue
+      }
+      if (!validateCanonicalEvent(envelope).ok) continue
+      this.canonicalEvents.push(envelope)
+      try { this.projection?.apply(envelope) } catch { /* projection failures never break the query pump */ }
+      try { this.onCanonical?.(envelope) } catch { /* contained */ }
+      results.push(envelope)
+    }
+    return results
+  }
+}
