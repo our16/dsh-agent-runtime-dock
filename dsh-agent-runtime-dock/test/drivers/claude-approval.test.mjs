@@ -131,6 +131,55 @@ test('C07 approval bridge fails closed when turn is not open or ApprovalService 
   assert.equal(JSON.stringify(bridge.snapshot()).includes('always'), false)
 })
 
+test('C08 full-access preset: Claude canUseTool allows without asking the never-policy ApprovalService', async () => {
+  const fullAccessSession = { snapshotEvents: () => [
+    { type: 'permission/preset', data: { preset: 'danger-full-access' } },
+    { type: 'sandbox/mode', data: { mode: 'danger-full-access' } },
+    { type: 'approval/policy', data: { policy: 'never' } },
+  ] }
+  let asked = 0
+  const bridge = new ClaudeApprovalBridge({
+    adapter: { projection: { openTurn: 1, turn: 1 } },
+    facade: { session: fullAccessSession },
+    approval: { request: async () => { asked += 1; return 'rejected' } },
+    timeoutMs: 50,
+  })
+  const allowed = await bridge.canUseTool('Bash', { command: 'gh --version' }, { toolUseID: 'toolu_full_access' })
+  assert.equal(allowed.behavior, 'allow')
+  assert.deepEqual(allowed.updatedInput, { command: 'gh --version' })
+  assert.equal(asked, 0, 'full-access must not call an approval service that auto-rejects under policy=never')
+
+  // workspace-write + ask still goes through ApprovalService.
+  let askedAsk = 0
+  const askBridge = new ClaudeApprovalBridge({
+    adapter: { projection: { openTurn: 1, turn: 1 } },
+    facade: { session: { snapshotEvents: () => [
+      { type: 'sandbox/mode', data: { mode: 'workspace-write' } },
+      { type: 'approval/policy', data: { policy: 'ask' } },
+    ] } },
+    approval: { request: async () => { askedAsk += 1; return 'allowed-once' } },
+    timeoutMs: 50,
+  })
+  const askResult = await askBridge.canUseTool('Bash', { command: 'echo hi' }, { toolUseID: 'toolu_ask' })
+  assert.equal(askResult.behavior, 'allow')
+  assert.equal(askedAsk, 1)
+
+  // danger-full-access with ask policy must still consult approval.
+  let asked2 = 0
+  const askBridge2 = new ClaudeApprovalBridge({
+    adapter: { projection: { openTurn: 1, turn: 1 } },
+    facade: { session: { snapshotEvents: () => [
+      { type: 'sandbox/mode', data: { mode: 'danger-full-access' } },
+      { type: 'approval/policy', data: { policy: 'ask' } },
+    ] } },
+    approval: { request: async () => { asked2 += 1; return 'allowed-once' } },
+    timeoutMs: 50,
+  })
+  const r2 = await askBridge2.canUseTool('Bash', { command: 'echo hi' }, { toolUseID: 'toolu_ask2' })
+  assert.equal(r2.behavior, 'allow')
+  assert.equal(asked2, 1)
+})
+
 /* ------------------------------------------------------------------ */
 /* C07 approved / rejected                                            */
 /* ------------------------------------------------------------------ */
