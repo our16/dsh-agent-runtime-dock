@@ -1,17 +1,17 @@
-# dsh-agent-runtime-dock (M1 + M2 + M3-B1)
+# dsh-agent-runtime-dock (M1 + M2 + M3 + M4-L1; M4-L2.1 P1)
 
 [中文](./README.md) | English | [Root README](../README.md)
 
 > **Version**: `0.2.0-alpha.0` · **License**: MIT · **Target host**: DeepSeek Harness Desktop **0.3.0-rc.5**
 >
-> **Status**: M1 & M2 complete; M3-A OpenCode CLI verification (59/59); M3-B0 Runtime API selection (38/38); **M3-B1 generic `ExternalAgentFacade` + OpenCode Driver (L1) implemented and registered** (79/79 automated tests, 12/12 real DSH CLI Profile end-to-end). See [`../docs/m3/README.md`](../docs/m3/README.md).
+> **Status**: M1 & M2 complete; **M3 minimal reliable acceptance — PASS (2026-12-25: 149/149 automated, 19/19 real DSH CLI Profile checks; OpenCode Driver + Host Tool Bridge)**, `compatLevel` L1 — see [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md); **M4 Claude Driver L1 — PASS (2026-12-25: 24/24 Claude tests, 173/173 full suite, real official SDK smoke PASS)** — see [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md); **M4-L2.1 Host Tool Bridge — architecture approved, P1 implemented** (`zod@4.6.7` direct dependency + immutable DSH tool snapshot + text-only result projection; 12 new tests, full suite **185/185**; host bridge wiring is P2+ pending, `tools.hostBridge` remains `'none'`) — see [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md). Document index: [`../docs/m3/README.md`](../docs/m3/README.md) and [`../docs/m4/README.md`](../docs/m4/README.md).
 
 ## Reference projects (two)
 
 This package was designed and migrated against two existing plugins, both kept untouched as reference sources:
 
 1. **[`dsh-loop-dock`](https://github.com/our16/dsh-loop-dock)** (v0.1.0) — original multi-loop / driver Dock; reference for the single `ctx.agents.setFactory()` architecture, Factory Capture, Session Link, and module migration. Its DSH 0.1-era vendored loop is **not** reused.
-2. **[`relay-dsh-plugin-claude`](https://github.com/our16/relay-dsh-plugin-claude)** (v0.2.5-rc.1) — mature Claude Code integration for DSH (L0 `LlmAdapter` + official loop); reference for native session lifecycle, event normalization, approval/question bridging, and the future Claude Driver (M4). Its double-loop `llm/stream` interception is deliberately **not** carried over.
+2. **[`relay-dsh-plugin-claude`](https://github.com/our16/relay-dsh-plugin-claude)** (v0.2.5-rc.1) — mature Claude Code integration for DSH (L0 `LlmAdapter` + official loop); reference for native session lifecycle, event normalization, approval/question bridging, and the Claude Driver (M4) design. Its double-loop `llm/stream` interception is deliberately **not** carried over.
 
 See [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) and [`../docs/02-migration-and-roadmap.md`](../docs/02-migration-and-roadmap.md).
 
@@ -19,7 +19,7 @@ See [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) and [
 
 ![Architecture](../docs/architecture.svg)
 
-See the [root README](../README.md) and [`../docs/m2/architecture.md`](../docs/m2/architecture.md) for the full architecture.
+See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/architecture.md), [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md), and [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md) for the full architecture and current driver boundaries.
 
 ## Implemented capabilities
 
@@ -44,21 +44,28 @@ See the [root README](../README.md) and [`../docs/m2/architecture.md`](../docs/m
 - **M3-B1**: `src/runtime/external-agent-facade.mjs` (generic DSH `Agent` contract implementation) + `src/drivers/opencode/*` (one private `opencode serve` per DSH Session, three-layer event mapping, canonical/DSH projection, M2 model binding launch chain, honest L1 capability declaration). `src/dsh-packages.mjs` bridges DSH internal packages in real profiles.
 
 - **M3-B1.1 stability verification COMPLETE**: 20 real DeepSeek turns, concurrency/isolation, F01–F10 real-process fault injection, resource/security checks and full regression all green; see [`../docs/m3/m3-b1.1-stability-report.md`](../docs/m3/m3-b1.1-stability-report.md).
+- **M3-B2 / M3-B2.3**: control/input bridge (`send`/`steer`/`inject`/`interrupt`/`cancel`), approval bridge (`ApprovalService` sole authority) and OpenCode Host Tool Bridge (loopback MCP with per-session bearer, facade snapshots, `dsh_` prefix, safe-boundary reconnect, `ctx.tools.execute` pipeline, single DSH approval, text-only result boundary, safe/unsafe scheduler, dual-channel cancel/timeout/quiescence and dispose). M3 minimal reliable acceptance **PASS**: 149/149 automated, 19/19 real DSH CLI Profile checks; `compatLevel` L1. See [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md) and [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md).
+
+### M4 (Claude Driver)
+- **M4-L1 PASS**: official `@anthropic-ai/claude-agent-sdk@0.3.358` locked (`runtimeMode: 'sdk'`, embedded Claude Code 2.1.358); `src/drivers/claude/*` implements registration/routing, create/dispose + same-process reattach, one `query()` per DSH turn, streamed text + canonical/DSH projection, error mapping, interrupt/cancel/timeout, `canUseTool` → DSH `ApprovalService` single approval, multi-session isolation and real official SDK smoke. Claude tests 24/24; full suite 173/173 at L1; `compatLevel` L1. See [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md).
+- **M4-L2.1 Host Tool Bridge (P1 implemented)**: design approved (SDK in-process MCP + `zod@4.6.7` direct dependency; per-turn immutable DSH tool snapshot; execution only via `ctx.tools.execute`; `ApprovalService` sole approval authority). P1 added `src/drivers/claude/host-tool-snapshot.mjs` and `host-tool-result.mjs` plus 12 unit tests (full suite 185/185). MCP server wiring/lifecycle/integration tests are P2+ pending; `tools.hostBridge` remains `'none'`, `compatLevel` remains L1.
 
 ## Not implemented yet
 
+- **M4-L2.1 P2+**: in-process MCP server construction, host tool handler/scheduler, session/approval/cancellation wiring, H01–H21 integration tests, approved single real `host_ping` smoke; `tools.hostBridge` remains `'none'` until then.
+- **M4-L2.2**: Claude manager model binding / DSH model selection (`models.selection`, `effort`), preserving SDK auth boundaries; **M4-L2.3**: cross-process native Claude session restore (same-process reattach only today; `resume` / `createFromData(restore)` cross-process fail with `DRIVER_RESUME_FAILED`).
+- Claude L1 deferred items: `steer`/`inject`, Question Bridge (`AskUserQuestion`), Image/File content, native hooks/MCP/plugins, full transcript/UI activity projection.
+- OpenCode full capabilities tracked in [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md) (for example callId correlation, Image/File, full transcript).
 - DSH native `Agent Runtime` settings page (`settings.section` client slot); only the standalone console exists.
 - Real authentication probe (defaults to `authentication_unknown`; `testConnection` is a launch probe only).
-- M3-B2/B3: steer / interrupt / approval / question bridges and Host Tool Bridge; `capabilities.tools.hostBridge='none'`.
-- M3-C: cross-process native session restore (`resume` / `createFromData(restore)` fail with `DRIVER_RESUME_FAILED`).
-- Claude Driver (M4), Pi Driver (M5), DSH native settings page / per-session Runtime selection UI.
+- Pi Driver (M5), DSH native settings page / per-session Runtime selection UI.
 
 ## Running tests
 
 ```powershell
 $node = (Get-Command node).Source   # or use the DSH bundled node.exe
 Set-Location dsh-agent-runtime-dock
-& $node --test                              # 79 pass / 0 fail
+& $node --test                              # 185 pass / 0 fail (M3 + M4-L1 + M4-L2.1 P1)
 & $node experiments/m1-a/run.mjs            # Factory Capture: 7 scenarios / 140 assertions
 & $node experiments/m1-d/run.mjs            # M1 isolated Profile: 26/26
 & $node experiments/m2/run.mjs              # M2 real env + Claude CLI launch: 14/14
@@ -74,7 +81,12 @@ All experiments use isolated temporary `DSH_HOME` profiles and local mock LLM en
 
 - [`../docs/m2/README.md`](../docs/m2/README.md) — M2 delivery index
 - [`../docs/m3/README.md`](../docs/m3/README.md) — M3 progress index
-- [`../docs/m3/m3-b1-external-agent-facade-opencode-driver.md`](../docs/m3/m3-b1-external-agent-facade-opencode-driver.md) — current implementation report
+- [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md) — M3 minimal reliable acceptance report
+- [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md) — deferred M3 capabilities and technical debt
+- [`../docs/m4/README.md`](../docs/m4/README.md) — M4 Claude Driver index (L1 report, L2.1 design/P1 status, capabilities)
+- [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md) — M4 Claude Driver L1 implementation and acceptance report
+- [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md) — M4-L2.1 Host Tool Bridge architecture review and interface contract
+- [`../docs/m4/m4-claude-driver-implementation-plan.md`](../docs/m4/m4-claude-driver-implementation-plan.md) — M4 implementation plan
 - [`../docs/01-agent-driver-contract.md`](../docs/01-agent-driver-contract.md) — unified Driver contract
 
 ## Boundary
