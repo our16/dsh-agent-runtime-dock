@@ -47,7 +47,11 @@ dshTest('ExternalAgentFacade: real DSH publication, capabilities, status, teardo
     assert.ok(calls.texts.includes('inject:y'))
     assert.ok(calls.texts.includes('x'), 'steer on idle degenerates to followup')
     assert.throws(() => facade.runMaintenance(async () => {}), DriverCapabilityUnsupportedError)
+    // P1 regression: a driver that does not opt into a model controller keeps
+    // the exact legacy model behavior (current from agentOptions, select refused).
+    assert.deepEqual(facade.model.current(), { provider: 'm1-ping', model: 'ping' })
     assert.throws(() => facade.model.select({ provider: 'm1-ping', model: 'ping' }), DriverCapabilityUnsupportedError)
+    assert.deepEqual(facade.model.current(), { provider: 'm1-ping', model: 'ping' })
     calls.texts.length = 0
     facade.followup(host.userMessage('hello external'))
     await facade.whenIdle()

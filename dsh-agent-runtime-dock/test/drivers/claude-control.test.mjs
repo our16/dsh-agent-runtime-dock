@@ -6,7 +6,7 @@ import path from 'node:path'
 import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 if (hasDshPackages()) registerDshResolver()
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk, extractPromptText } = await import('../../test-support/claude.mjs')
+const { createFakeClaudeSdk, extractPromptText, installClaudeTestModelServices } = await import('../../test-support/claude.mjs')
 const {
   CLAUDE_CONTROL_RECORD_TYPE,
   CLAUDE_RAW_RECORD_TYPE,
@@ -30,6 +30,7 @@ async function waitFor(predicate, timeoutMs = 5000) {
 
 async function setupHost(fakeOptions = {}, pluginOptions = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const sdk = createFakeClaudeSdk(fakeOptions)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4claude-ctl-'))
   const mounted = await host.mountPlugin({

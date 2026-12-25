@@ -15,6 +15,70 @@
 import { randomUUID } from 'node:crypto'
 import { createSdkMcpServer as officialCreateSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 
+export const CLAUDE_TEST_MODEL_SELECTION = Object.freeze({ provider: 'm1-ping', model: 'ping' })
+export const CLAUDE_TEST_MODEL_SECRET_REF = 'M4_CLAUDE_TEST_KEY'
+export const CLAUDE_TEST_MODEL_SECRET = 'plain-claude-model-secret-9f2c'
+export const CLAUDE_TEST_MODEL_ENDPOINT = 'https://api.deepseek.com/anthropic'
+
+/**
+ * Install minimal real-DSH services so Claude Model Binding resolves the
+ * existing m1-ping test route without touching real credentials. Returns a
+ * mutable state object so tests can change selection/endpoint/credential
+ * behavior between sessions.
+ */
+export async function installClaudeTestModelServices(host, options = {}) {
+  const state = {
+    selection: { ...(options.selection ?? CLAUDE_TEST_MODEL_SELECTION) },
+    endpoint: options.endpoint ?? CLAUDE_TEST_MODEL_ENDPOINT,
+    secretRef: options.secretRef ?? CLAUDE_TEST_MODEL_SECRET_REF,
+    secret: options.secret ?? CLAUDE_TEST_MODEL_SECRET,
+    configured: options.configured !== false,
+    resolve: options.resolveSecret ?? true,
+    maxTokens: options.maxTokens ?? 8192,
+    contextWindow: options.contextWindow ?? 200000,
+    settingsRevision: 2,
+  }
+  host.adapter.resolveModel = async (provider, model) => ({
+    provider,
+    id: model,
+    name: 'M4 Claude Test Model',
+    context: { contextWindow: state.contextWindow },
+    defaultMaxTokens: state.maxTokens,
+  })
+  host.ctx.llm.registerConfigurableProviders([{
+    provider: 'm1-ping',
+    displayName: 'M4 Claude Test Provider',
+    settingsNs: 'llm-m1-test',
+    settingsPath: [],
+    defaultBaseURL: state.endpoint,
+  }])
+  host.ctx.provide('agentDefaultModel', {
+    currentSelection: () => ({ ...state.selection }),
+  })
+  host.ctx.provide('settings', {
+    describe: () => [{
+      ns: 'llm-m1-test',
+      revision: state.settingsRevision,
+      value: { apiKeyEnv: state.secretRef, baseURL: state.endpoint },
+    }],
+  })
+  host.ctx.provide('credentials', {
+    describe: async (ref) => ({
+      configured: ref === state.secretRef && state.configured === true,
+      source: 'file',
+      writable: true,
+      masked: '****',
+    }),
+    resolve: async (ref) => {
+      if (ref !== state.secretRef) return undefined
+      if (state.resolve === false) return undefined
+      if (typeof state.resolve === 'function') return state.resolve(state)
+      return { value: state.secret, source: 'file' }
+    },
+  })
+  return state
+}
+
 export function extractPromptText(message) {
   const content = message?.message?.content
   if (typeof content === 'string') return content

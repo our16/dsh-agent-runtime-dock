@@ -10,7 +10,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 if (hasDshPackages()) registerDshResolver()
 
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk } = await import('../../test-support/claude.mjs')
+const { createFakeClaudeSdk, installClaudeTestModelServices } = await import('../../test-support/claude.mjs')
 const dshTools = await import('@deepseek-ai/dsh-tools')
 const dshScope = await import('@deepseek-ai/dsh-scope')
 
@@ -20,6 +20,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function setupHost(fakeOptions = {}, pluginOptions = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const sdk = createFakeClaudeSdk(fakeOptions)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4-l21-p34-'))
   const mounted = await host.mountPlugin({

@@ -10,7 +10,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 if (hasDshPackages()) registerDshResolver()
 
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk } = await import('../../test-support/claude.mjs')
+const { createFakeClaudeSdk, installClaudeTestModelServices } = await import('../../test-support/claude.mjs')
 const dshTools = await import('@deepseek-ai/dsh-tools')
 const { ClaudeApprovalBridge } = await import('../../src/drivers/claude/approval-bridge.mjs')
 
@@ -110,6 +110,7 @@ function defineHostTool(name, options = {}) {
 
 async function setupHost(fakeOptions = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const sdk = createFakeClaudeSdk(fakeOptions)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4-l21-p33-'))
   const mounted = await host.mountPlugin({
