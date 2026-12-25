@@ -46,6 +46,7 @@ class ClaudeRuntimeContext {
     this.projection = undefined
     this.adapter = undefined
     this.approvalBridge = undefined
+    this.hostToolTurn = undefined
     this.runtime = undefined
     this.link = undefined
     this.observedVersion = undefined
@@ -141,6 +142,8 @@ export function createClaudeDriver(options = {}) {
   const active = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS
   const approvalTimeoutMs = options.approvalTimeoutMs
+  const hostToolDrainTimeoutMs = options.hostToolDrainTimeoutMs
+  const hostToolMaxParallelToolCalls = options.hostToolMaxParallelToolCalls
   const injectedSdk = options.sdk
   const defaults = {
     cwd: undefined,
@@ -184,7 +187,11 @@ export function createClaudeDriver(options = {}) {
         context: loopCtx,
         onDisposed: () => active.delete(dshSessionId),
       })
-      const runtime = new ClaudeSessionRuntime(context, { executionTimeoutMs })
+      const runtime = new ClaudeSessionRuntime(context, {
+        executionTimeoutMs,
+        ...(hostToolDrainTimeoutMs === undefined ? {} : { hostToolDrainTimeoutMs }),
+        ...(hostToolMaxParallelToolCalls === undefined ? {} : { hostToolMaxParallelToolCalls }),
+      })
       context.runtime = runtime
       const link = buildLink(context)
       context.link = link
