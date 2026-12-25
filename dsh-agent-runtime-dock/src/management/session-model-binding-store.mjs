@@ -74,11 +74,14 @@ export class SessionModelBindingStore {
     return record
   }
 
-  /** Persist a pending binding once its live Agent/Session exists. */
+  /** Persist a pending binding once its live Agent/Session exists (idempotent). */
   flush(agent) {
     if (agent?.session === undefined) return false
-    const record = this.pending.get(agent.id ?? agent.session.id)
-    if (record === undefined) return false
+    const sessionId = agent.id ?? agent.session.id
+    const record = this.pending.get(sessionId)
+    const existing = sessionModelBindingFromEvents(agent.session.snapshotEvents?.() ?? [])
+    if (record === undefined) return existing !== undefined
+    if (existing !== undefined && JSON.stringify(existing) === JSON.stringify(record)) return true
     appendPluginRecord(agent.session, MODEL_BINDING_RECORD_TYPE, record)
     return true
   }
