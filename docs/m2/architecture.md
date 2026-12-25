@@ -30,7 +30,7 @@ Driver Registry / Dock 唯一 AgentFactory（M1 已有）
         │
         ├─ Native Driver（M1，不依赖管理模块，官方 loop）
         ├─ OpenCode Driver（M3-B1–B2.3.4 已实现：opencode serve + SSE + loopback MCP Host Tool Bridge）
-        ├─ Claude Driver（M4-L1 已实现：官方 Claude Agent SDK 0.3.358；M4-L2.1 Host Tool Bridge P1 已完成，P2+ 待接线）
+        ├─ Claude Driver（M4-L1 + M4-L2.1 已实现并 PASS：官方 Claude Agent SDK 0.3.358；Host Tool Bridge `hostBridge: 'full'`、`parallelCalls: false`，`compatLevel` L1）
         └─ (后续) Pi Driver
 ```
 

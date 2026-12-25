@@ -1,6 +1,6 @@
 # M4-L2.1 · Claude Host Tool Bridge 架构审查与设计
 
-> **状态：架构方案已批准；P1 已实现（2026-12-25：`zod@4.6.7` 直接依赖 + `host-tool-snapshot.mjs` / `host-tool-result.mjs` + 12 项测试，全量 185/185）；P2+ 待实施。** 本文件保留为架构审查、接口契约与分阶段实施依据；审查阶段未修改生产代码。
+> **状态：已完成并验收 PASS（P1–P4 实施 + P5 最终验收，2026-12-25，H01–H21 全部通过；全量 234/234；真实 `host_ping` smoke 单次调用功能 PASS）。** 能力声明已按授权更新为 `tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`，`compatLevel: 'L1'`。本文件保留为架构审查、接口契约与分阶段实施依据；最终验收见 [`m4-l2-host-tool-acceptance-report.md`](./m4-l2-host-tool-acceptance-report.md)、真实 smoke 见 [`m4-l2-host-tool-smoke-report.md`](./m4-l2-host-tool-smoke-report.md)。
 > 日期：2026-12-25。审查基线：`main` @ `a1fc063`（M4-L1 已验收 PASS，4 个 L1 commit 已通过 `release/m4-l1-claude-driver` 独立推送）；P1 提交：`ce31d1e`。
 > 运行基线：DSH **0.3.0-rc.5**；`@anthropic-ai/claude-agent-sdk@0.3.358`（内嵌 Claude Code `2.1.358`）；其依赖 `@modelcontextprotocol/sdk@1.32.3`、`zod@4.6.7`（已安装）。
 > 范围：**只设计 L2.1（C08 Host Tool Bridge）**；L2.2 Model Binding、L2.3 Cross-process Native Session Resume、Question Bridge、Image/File、原生 hooks/MCP/plugins、steer/inject 均不在本轮范围。

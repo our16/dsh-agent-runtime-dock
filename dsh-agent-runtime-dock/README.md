@@ -1,17 +1,17 @@
-# dsh-agent-runtime-dock（M1 + M2 + M3 + M4-L1；M4-L2.1 P1）
+# dsh-agent-runtime-dock（M1 + M2 + M3 + M4-L1 + M4-L2.1）
 
 [中文](./README.md) | [English](./README.en.md) | [仓库根 README](../README.zh-CN.md)
 
 > **版本**：`0.2.0-alpha.0`
 > **目标宿主**：DeepSeek Harness Desktop **0.3.0-rc.5**
-> **当前状态**：M1/M2 已完成；**M3 最小可靠验收 PASS（2026-12-25：自动化 149/149、真实 DSH CLI Profile 19/19；包含 OpenCode Driver 与 Host Tool Bridge）**，`compatLevel` L1 — 见 [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md)；**M4 Claude Driver L1 PASS（2026-12-25：Claude 24/24、全量 173/173、真实官方 SDK smoke PASS）** — 见 [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md)；**M4-L2.1 Host Tool Bridge 方案已批准、P1 已完成**（`zod@4.6.7` 直接依赖 + 不可变 DSH 工具快照 + text-only 结果投影；新增 12 测试、全量 **185/185**；MCP 接线与集成测试为 P2+ 待办，`tools.hostBridge` 仍为 `'none'`，`compatLevel` 仍为 L1）— 见 [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md)。
+> **当前状态**：M1/M2 已完成；**M3 最小可靠验收 PASS（2026-12-25：自动化 149/149、真实 DSH CLI Profile 19/19；包含 OpenCode Driver 与 Host Tool Bridge）**，`compatLevel` L1 — 见 [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md)；**M4 Claude Driver L1 PASS（2026-12-25：Claude 24/24、真实官方 SDK smoke PASS）** — 见 [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md)；**M4-L2.1 Host Tool Bridge PASS（2026-12-25：H01–H21 全部通过；L2.1 专项 61/61、全量 234/234；真实 `host_ping` smoke 单次调用功能 PASS；`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`，`compatLevel` L1）** — 见 [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) 与 [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md)。
 > 方案 C 依赖 DSH/Cordis 内部机制，DSH 升级必须重跑兼容金丝雀 + 测试；详见 `../docs/04`、`../docs/07`。
 
 ## 架构总览
 
 ![架构图](../docs/architecture.svg)
 
-详见[仓库根 README](../README.zh-CN.md)、[`../docs/m2/architecture.md`](../docs/m2/architecture.md)、[`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md) 与 [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md)。
+详见[仓库根 README](../README.zh-CN.md)、[`../docs/m2/architecture.md`](../docs/m2/architecture.md)、[`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md)、[`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md)、[`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) 与 [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md)。
 
 ## 已实现能力
 
@@ -48,12 +48,12 @@
 
 ### M4（Claude Driver）
 - **M4-L1 PASS**：官方 `@anthropic-ai/claude-agent-sdk@0.3.358` 精确锁定（`runtimeMode: 'sdk'`，内嵌 Claude Code 2.1.358）；`src/drivers/claude/*` 已实现注册/路由、create/dispose + 同进程 reattach、每 DSH turn 一次 `query()`、流式文本 + canonical/DSH 投影、错误、interrupt/cancel/超时、`canUseTool` → DSH `ApprovalService` 单审批、多 Session 隔离与真实官方 SDK smoke。Claude 24/24；L1 时全量 173/173；`compatLevel` L1。见 [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md)。
-- **M4-L2.1 Host Tool Bridge（P1 已完成）**：方案已批准（SDK in-process MCP + `zod@4.6.7` 直接依赖；每 turn 不可变 DSH 工具快照；执行只经 `ctx.tools.execute`；`ApprovalService` 唯一审批权威）。P1 新增 `src/drivers/claude/host-tool-snapshot.mjs`、`host-tool-result.mjs` 与 12 项单元测试（全量 185/185）；MCP server 接线/生命周期/集成测试为 P2+ 待办，`tools.hostBridge` 仍为 `'none'`。
+- **M4-L2.1 Host Tool Bridge — PASS**：每 turn 不可变 DSH 工具快照（`ctx.tools.getAll(facade)`）→ 官方 `createSdkMcpServer` in-process MCP（`mcp__dsh__<raw>`，精确锁定 `zod@4.6.7 fromJSONSchema`）→ 快照绑定 handler/scheduler → 只经 `ctx.tools.execute` 执行（无 `log/toolStep`，内部 `maxParallelToolCalls=1`）→ text-only 结果投影；精确快照 host wire name 审批 guard 防双审批，DSH `ApprovalService` 仍为唯一审批权威；abort → waitForQuiescence → close MCP server → turn/end 生命周期。H01–H21 全部通过；L2.1 专项 61/61；全量 234/234；真实官方 SDK `host_ping` smoke（模型 `deepseek-v4-flash`、Claude Code 2.1.358）单次调用功能 PASS。能力声明：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`、`compatLevel: 'L1'`。见 [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md)。
 
 ## 尚未实现（不得误读为已完成）
 
-- **M4-L2.1 P2+**：SDK in-process MCP server 构造、host tool handler/scheduler、session/审批/取消接线、H01–H21 集成测试、已批准的单次真实 `host_ping` smoke；在此之前 `tools.hostBridge` 仍为 `'none'`。
 - **M4-L2.2**：Claude manager 模型绑定 / DSH 模型选择（`models.selection`、`effort`），保留 SDK 认证边界；**M4-L2.3**：Claude 原生 Session 跨进程恢复（目前仅同进程 live reattach；跨进程 `resume` / `createFromData(restore)` 显式 `DRIVER_RESUME_FAILED`）。
+- Host Tool `additionalContexts`/concluded 注入、Host Tool Claude↔DSH callId 关联与并行工具能力（`parallelCalls: false`）仍未支持/不宣称。
 - Claude L1 延后项：`steer`/`inject`、Question Bridge（`AskUserQuestion`）、Image/File、原生 hooks/MCP/plugins、完整 Transcript/UI activity 投影。
 - **OpenCode 完整能力技术债**见 [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md)（例如 callId 关联、Image/File、完整 Transcript）。
 - **DSH 原生设置页 `Agent Runtime`（client `settings.section` slot）未实现**；当前只有独立控制台。
@@ -68,7 +68,7 @@
 $node = "C:\Users\<USER>\AppData\Local\Programs\DeepSeek Harness\resources\runtime\primary-runtime\dependencies\node\bin\node.exe"
 Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 
-& $node --test                              # 185 pass / 0 fail（M3 + M4-L1 + M4-L2.1 P1）
+& $node --test                              # 234 pass / 0 fail（M3 + M4-L1 + M4-L2.1）
 & $node experiments/m1-a/run.mjs            # Factory Capture：7 场景 / 140 断言
 & $node experiments/m1-b/run.mjs            # 插件 + Native Driver 冒烟：20/20
 & $node experiments/m1-compat/check.mjs     # 兼容金丝雀（0.3 支持；0.2.0-rc.1 不兼容）
@@ -103,7 +103,7 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 | `src/dsh-packages.mjs` | 真实 DSH Profile 下的 `@deepseek-ai/*` 包解析桥接 |
 | `src/runtime/external-agent-facade.mjs` | M3-B1 通用 External Agent Facade（DSH Agent 契约） |
 | `src/drivers/opencode/` | M3 OpenCode Driver（driver / api-client / event-stream / event-adapter / host-tool-* / capabilities / errors） |
-| `src/drivers/claude/` | M4 Claude Driver（L1：driver / session / sdk-client / event-adapter / approval-bridge / capabilities / errors；L2.1 P1：host-tool-snapshot / host-tool-result） |
+| `src/drivers/claude/` | M4 Claude Driver（L1 + L2.1：driver / session / sdk-client / event-adapter / approval-bridge / capabilities / errors / host-tool-snapshot / host-tool-result / host-tool-bridge） |
 | `ui/console.html` | 暗色管理控制台（真实 API 连接） |
 | `experiments/m2/`、`experiments/m2-profile/` | M2 真实环境与独立 Profile 实验（含测试夹具） |
 
@@ -119,6 +119,8 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 - **M4 Claude Driver 入口**：[`../docs/m4/README.md`](../docs/m4/README.md)
 - **M4-L1 实现与验收报告**：[`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md)
 - **M4-L2.1 Host Tool Bridge 架构审查与设计**：[`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md)
+- **M4-L2.1 P4 真实 Smoke 报告**：[`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md)
+- **M4-L2.1 最终验收报告（H01–H21）**：[`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md)
 - **M4 实施计划**：[`../docs/m4/m4-claude-driver-implementation-plan.md`](../docs/m4/m4-claude-driver-implementation-plan.md)
 - M1 交付：[`../docs/03`](../docs/03-m1-implementation-report.md)、[`../docs/04`](../docs/04-factory-capture-mechanism.md)、[`../docs/05`](../docs/05-m1-profile-verification.md)、[`../docs/06`](../docs/06-m0-m1-interface-changes.md)、[`../docs/07`](../docs/07-plan-c-conclusion-and-m2-plan.md)
 
