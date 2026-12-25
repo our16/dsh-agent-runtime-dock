@@ -282,9 +282,17 @@ export function createClaudeDriver(options = {}) {
       })
       context.attachFacade(handle.agent)
       try {
-        await manager?.flushModelBinding?.(handle.agent)
+        const flushed = await manager?.flushModelBinding?.(handle.agent)
+        if (flushed !== true) {
+          throw claudeError(
+            'CLAUDE_MODEL_BINDING_FAILED',
+            'Claude Model Binding was not persisted to the DSH Session',
+            { details: { causeCode: 'MODEL_BINDING_PERSIST_FAILED' } },
+          )
+        }
         bindingFlushed = true
       } catch (error) {
+        if (error?.code === 'CLAUDE_MODEL_BINDING_FAILED') throw error
         throw claudeError(
           'CLAUDE_MODEL_BINDING_FAILED',
           redactClaudeText('Claude Model Binding could not be persisted to the DSH Session: ' + (error?.message ?? error)),
@@ -300,14 +308,28 @@ export function createClaudeDriver(options = {}) {
       active.set(dshSessionId, context)
       return { ...handle, link, originalHandle: handle }
     } catch (error) {
+      let cleanupFailure
       if (handle !== undefined) {
-        try { await handle.dispose() } catch { /* ignore */ }
+        try { await handle.dispose() } catch (failure) { cleanupFailure = failure }
       } else {
-        await context?.dispose().catch(() => {})
-        if (inputData !== undefined) await Promise.resolve(inputData.close?.()).catch(() => {})
+        try { await context?.dispose() } catch (failure) { cleanupFailure = failure }
+        if (inputData !== undefined) {
+          try { await Promise.resolve(inputData.close?.()) } catch (failure) { cleanupFailure ??= failure }
+        }
       }
       if (!bindingFlushed) {
         try { manager?.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
+      }
+      if (cleanupFailure !== undefined && error !== null && typeof error === 'object') {
+        const safeCleanup = sanitizeClaudeCause(cleanupFailure)
+        try {
+          error.cleanupError = safeCleanup
+          error.details = {
+            ...(error.details ?? {}),
+            cleanupFailed: true,
+            ...(safeCleanup?.code === undefined ? {} : { cleanupCauseCode: safeCleanup.code }),
+          }
+        } catch { /* diagnostics are best effort */ }
       }
       throw error
     }

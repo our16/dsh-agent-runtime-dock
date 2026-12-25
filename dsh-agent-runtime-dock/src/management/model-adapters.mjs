@@ -105,14 +105,20 @@ function checkBase(adapter, config, options = {}) {
   }
 
   const unsupported = []
+  const invalid = []
   for (const key of PARAM_KEYS) {
     const value = config?.parameters?.[key]
     if (value === undefined) continue
     const support = adapter.parameters?.[key]?.support ?? 'unsupported'
     if (support === 'unsupported') unsupported.push(key)
+    if (key === 'maxTokens' && (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)) {
+      invalid.push(key)
+    }
   }
   if (unsupported.length > 0) {
     add('parameters', false, `unsupported model parameters: ${unsupported.join(', ')}`)
+  } else if (invalid.length > 0) {
+    add('parameters', false, `invalid model parameters: ${invalid.join(', ')} (maxTokens must be a positive safe integer)`)
   } else {
     add('parameters', true)
   }

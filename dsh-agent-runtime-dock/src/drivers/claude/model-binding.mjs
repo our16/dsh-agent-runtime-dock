@@ -41,7 +41,8 @@ function bindingError(causeCode, message, details = {}, cause) {
 
 export function isReservedClaudeModelEnvKey(key) {
   if (typeof key !== 'string' || key.length === 0) return false
-  return RESERVED_MODEL_ENV_KEYS.includes(key) || key.startsWith('ANTHROPIC_')
+  const upper = key.toUpperCase()
+  return RESERVED_MODEL_ENV_KEYS.includes(upper) || upper.startsWith('ANTHROPIC_')
 }
 
 /**
