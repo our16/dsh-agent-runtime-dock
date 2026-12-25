@@ -35,6 +35,10 @@ function redact(value, secrets = []) {
     if (typeof secret === 'string' && secret.length >= 4) text = text.split(secret).join('[REDACTED]')
   }
   text = text.replace(/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{12,})\b/g, '[REDACTED]')
+  // Native inbox events may echo staged file attachments as inline data: URLs.
+  text = text.replace(/data:[A-Za-z0-9.+-]+\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g, 'data:[REDACTED_BASE64]')
+  text = text.replace(/"(data|base64|b64)":\s*"[A-Za-z0-9+/=]{40,}"/g, '"$1":"[REDACTED_BASE64]"')
+  text = text.replace(/\\"(data|base64|b64)\\":\\"[A-Za-z0-9+/=]{40,}\\"/g, '\\"$1\\":\\"[REDACTED_BASE64]\\"')
   return text.slice(0, 16000)
 }
 
@@ -52,6 +56,114 @@ export function nativeRef(event) {
  * Layer 1: map one OpenCode native SSE event to zero or more canonical inputs.
  * Pure: no host state is mutated here.
  */
+function canonicalTurnId(turn) {
+  return String(turn ?? 1)
+}
+
+/** Convert OpenCode Tool.Content[] into canonical ContentBlock[] (text blocks; file results become explicit text placeholders). */
+export function toCanonicalContentBlocks(content) {
+  if (typeof content === 'string') return content.length === 0 ? [] : [{ type: 'text', text: content }]
+  if (!Array.isArray(content)) return []
+  const blocks = []
+  for (const item of content) {
+    if (item === null || typeof item !== 'object') continue
+    if (item.type === 'text' && typeof item.text === 'string') {
+      blocks.push({ type: 'text', text: item.text })
+    } else if (item.type === 'file') {
+      blocks.push({ type: 'text', text: '[opencode file result: ' + String(item.name ?? item.uri ?? 'unnamed') + ' (' + String(item.mime ?? 'unknown') + ')]' })
+    } else {
+      blocks.push({ type: 'text', text: JSON.stringify(item) })
+    }
+  }
+  return blocks
+}
+
+/** session.text.ended → canonical agent.message.completed (content block array, never text). */
+export function normalizeMessageCompleted(event, state = {}) {
+  const data = event?.data ?? {}
+  const text = typeof data.text === 'string' ? data.text : ''
+  const itemId = typeof data.assistantMessageID === 'string' && data.assistantMessageID.length > 0
+    ? data.assistantMessageID
+    : 'opencode_msg_' + canonicalTurnId(state.turn ?? 1) + '_' + String(state.step ?? 1)
+  return {
+    type: 'agent.message.completed',
+    payload: {
+      itemId,
+      content: [{ type: 'text', text }],
+      turn: state.turn ?? 1,
+      step: state.step ?? 1,
+    },
+  }
+}
+
+/** session.tool.called/success/failed → canonical tool.started/completed/failed (arguments/content/isError). */
+export function normalizeToolEvent(event, state = {}) {
+  const data = event?.data ?? {}
+  const turn = state.turn ?? 1
+  const step = state.step ?? 1
+  const callId = typeof data.id === 'string' && data.id.length > 0 ? data.id : undefined
+  const cachedName = state.toolNames?.get?.(data.id)
+  const toolName = typeof data.name === 'string' && data.name.length > 0
+    ? data.name
+    : (typeof cachedName === 'string' && cachedName.length > 0 ? cachedName : 'unknown')
+  if (event.type === 'session.tool.called') {
+    return { type: 'tool.started', payload: { origin: 'native', callId, toolName, arguments: data.input, turn, step } }
+  }
+  if (event.type === 'session.tool.success') {
+    return {
+      type: 'tool.completed',
+      payload: { origin: 'native', callId, toolName, isError: false, content: toCanonicalContentBlocks(data.content), turn, step },
+    }
+  }
+  if (event.type === 'session.tool.failed') {
+    const raw = data.error
+    const error = typeof raw === 'string'
+      ? { message: raw }
+      : (raw !== null && typeof raw === 'object' && typeof raw.message === 'string'
+        ? raw
+        : { message: 'OpenCode tool failed' })
+    return {
+      type: 'tool.failed',
+      payload: {
+        origin: 'native', callId, toolName, error, turn, step,
+        ...(Array.isArray(data.content) ? { content: toCanonicalContentBlocks(data.content) } : {}),
+      },
+    }
+  }
+  return undefined
+}
+
+/** form.created → canonical user.question.required (AskUserQuestionItem[], not raw OpenCode Form.Fields). */
+export function normalizeQuestionEvent(event, state = {}) {
+  const form = event?.data?.form ?? {}
+  const fields = Array.isArray(form.fields) ? form.fields : []
+  const questions = fields.map((field, index) => {
+    const id = String(field?.key ?? field?.id ?? ('q_' + index))
+    const question = String(field?.title ?? field?.question ?? field?.key ?? '')
+    const options = Array.isArray(field?.options) && field.options.length > 0
+      ? field.options.map((option) => ({
+        label: String(option?.label ?? option?.value ?? ''),
+        ...(typeof option?.description === 'string' ? { description: option.description } : {}),
+      }))
+      : undefined
+    return {
+      id,
+      question,
+      ...(typeof field?.description === 'string' && field.description.length > 0 ? { detail: field.description } : {}),
+      ...(options !== undefined ? { options } : {}),
+      ...(field?.type === 'multiselect' ? { multiSelect: true } : {}),
+    }
+  })
+  return {
+    type: 'user.question.required',
+    payload: {
+      requestId: typeof form.id === 'string' ? form.id : undefined,
+      questions,
+      turn: state.turn ?? 1,
+    },
+  }
+}
+
 export function mapOpenCodeEvent(event, state = {}) {
   if (event === null || typeof event !== 'object' || typeof event.type !== 'string') return []
   const data = event.data ?? {}
@@ -66,16 +178,16 @@ export function mapOpenCodeEvent(event, state = {}) {
       return [wrap('step.started', { turn, step })]
     case 'session.text.delta':
       return [wrap('agent.message.delta', { itemId: data.assistantMessageID, delta: data.delta ?? '', turn, step })]
-    case 'session.text.ended':
-      return [wrap('agent.message.completed', { itemId: data.assistantMessageID, text: data.text ?? '', turn, step })]
+    case 'session.text.ended': {
+      const completed = normalizeMessageCompleted(event, state)
+      return [wrap(completed.type, completed.payload)]
+    }
     case 'session.tool.called':
-      // OpenCode's session.tool.called payload has no name (B2.3.1 Q1).
-      // Use the name observed on session.tool.input.started for the same id.
-      return [wrap('tool.started', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', input: data.input, turn, step })]
     case 'session.tool.success':
-      return [wrap('tool.completed', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', result: data.content, turn, step })]
-    case 'session.tool.failed':
-      return [wrap('tool.failed', { origin: 'native', callId: data.id, toolName: data.name ?? state.toolNames?.get?.(data.id) ?? 'unknown', error: data.error, turn, step })]
+    case 'session.tool.failed': {
+      const toolEvent = normalizeToolEvent(event, state)
+      return toolEvent === undefined ? [wrap('driver.raw', { nativeType: event.type, native })] : [wrap(toolEvent.type, toolEvent.payload)]
+    }
     case 'session.execution.succeeded':
       return [wrap('turn.completed', { turn, reason: { kind: 'completed' } })]
     case 'session.execution.failed':
@@ -85,20 +197,32 @@ export function mapOpenCodeEvent(event, state = {}) {
       ]
     case 'session.execution.interrupted':
       return [
-        wrap('execution.interrupted', { reason: data.reason ?? 'user', requestedBy: 'runtime' }),
+        wrap('execution.interrupted', { turnId: canonicalTurnId(turn), reason: String(data.reason ?? 'user'), requestedBy: 'runtime' }),
         wrap('turn.completed', { turn, reason: abortedReasonFromOpenCode(data.reason) }),
       ]
     case 'session.inbox.delivered': {
       const steer = state.trackedSteers?.get(data.inboxID)
       if (steer === undefined) return [wrap('driver.raw', { nativeType: event.type, native })]
-      return [wrap('input.steered', { inboxId: data.inboxID, text: steer.text, delivery: steer.delivery, ordinal: steer.ordinal, turn })]
+      return [wrap('input.steered', {
+        turnId: canonicalTurnId(turn),
+        steerSeq: steer.ordinal,
+        mode: steer.delivery === 'steer' ? 'steer' : 'inject',
+        status: 'acknowledged',
+        inboxId: data.inboxID,
+        text: steer.text,
+        delivery: steer.delivery,
+        ordinal: steer.ordinal,
+        turn,
+      })]
     }
     case 'permission.asked':
       return [wrap('tool.approval.required', { requestId: data.id, toolName: data.action, origin: 'native', input: data.resources })]
     case 'permission.replied':
       return [wrap('tool.approval.resolved', { requestId: data.requestID, nativeReply: data.reply, origin: 'native' })]
-    case 'form.created':
-      return [wrap('user.question.required', { requestId: data.form?.id, questions: data.form?.fields })]
+    case 'form.created': {
+      const questionEvent = normalizeQuestionEvent(event, state)
+      return [wrap(questionEvent.type, questionEvent.payload)]
+    }
     default:
       return [wrap('driver.raw', { nativeType: event.type, native })]
   }
@@ -233,9 +357,13 @@ export class DshEventProjection {
       case 'agent.message.delta':
         this._pushDelta(payload.delta, this.turn, this.step)
         return
-      case 'agent.message.completed':
-        if (typeof payload.text === 'string' && payload.text.length > 0) this.pendingTexts.push(payload.text)
+      case 'agent.message.completed': {
+        const text = Array.isArray(payload.content)
+          ? payload.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('')
+          : ''
+        if (text.length > 0) this.pendingTexts.push(text)
         return
+      }
       case 'tool.started':
       case 'tool.completed':
       case 'tool.failed':
@@ -244,6 +372,7 @@ export class DshEventProjection {
         this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
         return
       case 'tool.approval.resolved':
+      case 'user.question.answered':
       case 'input.steered':
       case 'execution.interrupted':
         this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
@@ -296,6 +425,7 @@ export class OpenCodeEventAdapter {
     this.toolNames = new Map()
     this.lastTurnCompleted = false
     this.resolvedApprovals = new Set()
+    this.invalidCanonicalEvents = []
   }
 
   trackSteer(inboxId, meta) { this.trackedSteers.set(inboxId, meta) }
@@ -322,7 +452,11 @@ export class OpenCodeEventAdapter {
       seq: this.seq++,
       runtimeKind: 'opencode',
     })
-    if (!validateCanonicalEvent(envelope).ok) return undefined
+    const validation = validateCanonicalEvent(envelope)
+    if (!validation.ok) {
+      this.invalidCanonicalEvents.push({ code: validation.code ?? 'CANONICAL_EVENT_INVALID', eventType: envelope.type, validationErrors: validation.validationErrors ?? validation.issues })
+      return undefined
+    }
     this.canonicalEvents.push(envelope)
     if (type === 'turn.completed') this.lastTurnCompleted = true
     try { this.projection?.apply(envelope) } catch { /* contained */ }
@@ -359,7 +493,10 @@ export class OpenCodeEventAdapter {
         runtimeKind: 'opencode',
       })
       const validation = validateCanonicalEvent(envelope)
-      if (!validation.ok) continue
+      if (!validation.ok) {
+        this.invalidCanonicalEvents.push({ code: validation.code ?? 'CANONICAL_EVENT_INVALID', eventType: envelope.type, validationErrors: validation.validationErrors ?? validation.issues })
+        continue
+      }
       this.canonicalEvents.push(envelope)
       try { this.projection?.apply(envelope) } catch { /* projection failures never break the SSE pump */ }
       try { this.onCanonical?.(envelope) } catch { /* contained */ }

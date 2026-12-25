@@ -25,6 +25,14 @@ function extractText(message) {
   return undefined
 }
 
+function normalizeInput(message) {
+  const text = extractText(message)
+  const blocks = Array.isArray(message?.content) ? message.content
+    : typeof message === 'string' ? [{ type: 'text', text: message }]
+    : undefined
+  return { text, message, blocks }
+}
+
 export class ExternalAgentFacade {
   /**
    * @param {{
@@ -97,29 +105,29 @@ export class ExternalAgentFacade {
 
   send(message, target, wakeup) {
     this._assertLive()
-    if (target !== 'next-turn' || wakeup === false) {
-      throw new DriverCapabilityUnsupportedError('Only waking next-turn text input is supported by this external runtime', {
-        details: { driverId: this.driverId, target, wakeup },
-      })
-    }
-    this.followup(message)
+    if (target === 'next-turn' && wakeup !== false) return this.followup(message)
+    if (target === 'next-step' && wakeup !== false) return this.steer(message)
+    if ((target === 'next-step' || target === 'next-turn') && wakeup === false) return this.inject(message)
+    throw new DriverCapabilityUnsupportedError('Unsupported external runtime input target', {
+      details: { driverId: this.driverId, target, wakeup },
+    })
   }
 
   followup(message) {
     this._assertLive()
-    const text = extractText(message)
-    if (typeof text !== 'string' || text.length === 0) {
-      throw new DriverCapabilityUnsupportedError('External runtime only accepts text UserMessage input', { details: { driverId: this.driverId } })
+    const input = normalizeInput(message)
+    if (input.blocks === undefined || input.blocks.length === 0) {
+      throw new DriverCapabilityUnsupportedError('External runtime requires a UserMessage with content blocks', { details: { driverId: this.driverId } })
     }
-    this._activityDone = this._activityDone.then(() => this._driveTurn(text, message)).catch(() => {})
+    this._activityDone = this._activityDone.then(() => this._driveTurn(input)).catch(() => {})
     return this._activityDone.catch(() => {})
   }
 
-  async _driveTurn(text, message) {
+  async _driveTurn(input) {
     if (this._disposed) return
     this.emitStatus('running')
     try {
-      await this.driverRuntime.send({ text, message })
+      await this.driverRuntime.send(input)
     } catch (error) {
       this.dispatch.emit('agent/error', { turn: 0, step: 1, error })
       throw error
@@ -130,25 +138,31 @@ export class ExternalAgentFacade {
 
   steer(message) {
     this._assertLive()
-    const text = extractText(message)
-    if (typeof text !== 'string' || text.length === 0) {
-      throw new DriverCapabilityUnsupportedError('External runtime only accepts text UserMessage input', { details: { driverId: this.driverId } })
+    const input = normalizeInput(message)
+    if (input.blocks === undefined || input.blocks.length === 0) {
+      throw new DriverCapabilityUnsupportedError('External runtime requires a UserMessage with content blocks', { details: { driverId: this.driverId } })
     }
     // DSH steer() on an idle agent starts a turn; on a running agent it must be
     // delivered during the active turn, not chained after whenIdle().
     if (this.status === 'idle') return this.followup(message)
-    void Promise.resolve(this.driverRuntime.steer?.({ text, message })).catch((error) => {
+    if (typeof this.driverRuntime.steer !== 'function') {
+      throw new DriverCapabilityUnsupportedError('External runtime does not support steer', { details: { driverId: this.driverId } })
+    }
+    void Promise.resolve(this.driverRuntime.steer(input)).catch((error) => {
       this.dispatch.emit('agent/error', { turn: 0, step: 1, error })
     })
   }
 
   inject(message) {
     this._assertLive()
-    const text = extractText(message)
-    if (typeof text !== 'string' || text.length === 0) {
-      throw new DriverCapabilityUnsupportedError('External runtime only accepts text UserMessage input', { details: { driverId: this.driverId } })
+    const input = normalizeInput(message)
+    if (input.blocks === undefined || input.blocks.length === 0) {
+      throw new DriverCapabilityUnsupportedError('External runtime requires a UserMessage with content blocks', { details: { driverId: this.driverId } })
     }
-    void Promise.resolve(this.driverRuntime.inject?.({ text, message })).catch((error) => {
+    if (typeof this.driverRuntime.inject !== 'function') {
+      throw new DriverCapabilityUnsupportedError('External runtime does not support inject', { details: { driverId: this.driverId } })
+    }
+    void Promise.resolve(this.driverRuntime.inject(input)).catch((error) => {
       this.dispatch.emit('agent/error', { turn: 0, step: 1, error })
     })
   }

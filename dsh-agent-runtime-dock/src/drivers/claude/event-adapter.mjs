@@ -16,6 +16,7 @@ export const CLAUDE_RAW_RECORD_TYPE = 'plugin:agent-driver/claude-raw'
 export const CLAUDE_TOOL_RECORD_TYPE = 'plugin:agent-driver/claude-tool'
 export const CLAUDE_LIFECYCLE_RECORD_TYPE = 'plugin:agent-driver/claude-lifecycle'
 export const CLAUDE_CONTROL_RECORD_TYPE = 'plugin:agent-driver/control'
+export const CLAUDE_QUESTION_RECORD_TYPE = 'plugin:agent-driver/question'
 
 function cloneJson(value, maxDepth = 6) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
@@ -28,6 +29,36 @@ function cloneJson(value, maxDepth = 6) {
     if (cloned !== undefined) out[key] = cloned
   }
   return out
+}
+
+/** Strip inline base64 payloads before any SDK raw frame becomes a durable record. */
+function sanitizeNativeRaw(value, depth = 0) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (depth > 10 || typeof value !== 'object') return undefined
+  if (Array.isArray(value)) return value.slice(0, 256).map((item) => sanitizeNativeRaw(item, depth + 1)).filter((item) => item !== undefined)
+  const out = {}
+  for (const [key, item] of Object.entries(value).slice(0, 128)) {
+    if (key === 'data' && typeof item === 'string' && item.length > 128 && /^[A-Za-z0-9+/=\r\n]+$/.test(item)) {
+      out[key] = '[REDACTED_BASE64]'
+      continue
+    }
+    const sanitized = sanitizeNativeRaw(item, depth + 1)
+    if (sanitized !== undefined) out[key] = sanitized
+  }
+  return out
+}
+
+function mediaBlockSummary(block) {
+  if (block === null || typeof block !== 'object') return undefined
+  if (block.type !== 'image' && block.type !== 'document') return undefined
+  const source = block.source ?? {}
+  return {
+    blockType: block.type,
+    sourceType: source.type ?? null,
+    ...(source.media_type === undefined ? {} : { mediaType: source.media_type }),
+    ...(typeof source.data === 'string' ? { bytes: Buffer.from(source.data, 'base64').byteLength } : {}),
+  }
 }
 
 function redactText(value, secrets = []) {
@@ -79,13 +110,28 @@ function messageNativeType(message) {
   return typeof message?.type === 'string' && message.type.length > 0 ? message.type : 'unknown'
 }
 
+/** Convert an SDK tool_result content value into canonical ContentBlock[]. */
+export function toCanonicalClaudeContent(value) {
+  if (typeof value === 'string') return value.length === 0 ? [] : [{ type: 'text', text: value }]
+  if (!Array.isArray(value)) return []
+  const blocks = []
+  for (const item of value) {
+    if (item !== null && typeof item === 'object' && typeof item.type === 'string') {
+      blocks.push(item)
+    } else {
+      blocks.push({ type: 'text', text: JSON.stringify(item) })
+    }
+  }
+  return blocks
+}
+
 export function claudeNativeRef(message) {
   const id = typeof message?.uuid === 'string' && message.uuid.length > 0 ? message.uuid : undefined
   return {
     runtime: 'claude',
     type: messageNativeType(message),
     ...(id === undefined ? {} : { id }),
-    raw: cloneJson(message) ?? {},
+    raw: sanitizeNativeRaw(message) ?? {},
   }
 }
 
@@ -162,8 +208,8 @@ export function mapClaudeSdkMessage(message, state = {}) {
       if (block?.type === 'text') {
         if (typeof block.text === 'string' && block.text.length > 0) {
           out.push(wrap('agent.message.completed', {
-            itemId: message.uuid ?? null,
-            text: block.text,
+            itemId: message.uuid ?? ('claude_msg_' + turn + '_' + step),
+            content: [{ type: 'text', text: block.text }],
             turn,
             step,
           }))
@@ -173,8 +219,8 @@ export function mapClaudeSdkMessage(message, state = {}) {
       if (block?.type === 'thinking') {
         if (typeof block.thinking === 'string' && block.thinking.length > 0) {
           out.push(wrap('agent.reasoning.completed', {
-            itemId: message.uuid ?? null,
-            text: block.thinking,
+            itemId: message.uuid ?? ('claude_reasoning_' + turn + '_' + step),
+            content: [{ type: 'text', text: block.thinking }],
             turn,
             step,
           }))
@@ -189,13 +235,18 @@ export function mapClaudeSdkMessage(message, state = {}) {
           callId,
           nativeCallId: block.id ?? null,
           toolName: typeof block.name === 'string' && block.name.length > 0 ? block.name : 'unknown',
-          input: cloneJson(block.input) ?? {},
+          arguments: cloneJson(block.input) ?? {},
           turn,
           step,
         }))
         return
       }
-      out.push(wrap('driver.raw', { nativeType: `assistant.block.${String(block?.type ?? 'unknown')}`, native }))
+      const media = mediaBlockSummary(block)
+      if (media !== undefined) {
+        out.push(wrap('driver.raw', { nativeType: `assistant.block.${media.blockType}`, media, native }))
+      } else {
+        out.push(wrap('driver.raw', { nativeType: `assistant.block.${String(block?.type ?? 'unknown')}`, native }))
+      }
     })
     return out
   }
@@ -204,6 +255,10 @@ export function mapClaudeSdkMessage(message, state = {}) {
     const content = Array.isArray(message.message?.content) ? message.message.content : []
     const out = []
     for (const block of content) {
+      const media = mediaBlockSummary(block)
+      if (media !== undefined) {
+        out.push(wrap('driver.raw', { nativeType: `user.block.${media.blockType}`, media, native }))
+      }
       if (block?.type !== 'tool_result') continue
       const nativeId = typeof block.tool_use_id === 'string' ? block.tool_use_id : undefined
       const callId = (nativeId === undefined ? undefined : state.toolCallIds?.get?.(nativeId)) ?? (nativeId === undefined ? undefined : 'claude_' + nativeId)
@@ -211,7 +266,7 @@ export function mapClaudeSdkMessage(message, state = {}) {
       if (block.is_error === true) {
         out.push(wrap('tool.failed', {
           origin: 'native',
-          callId: callId ?? null,
+          callId: callId ?? ('claude_tool_' + turn + '_' + step + '_' + index),
           nativeCallId: nativeId ?? null,
           toolName,
           error: { message: stringifyToolResult(block.content) },
@@ -221,10 +276,11 @@ export function mapClaudeSdkMessage(message, state = {}) {
       } else {
         out.push(wrap('tool.completed', {
           origin: 'native',
-          callId: callId ?? null,
+          callId: callId ?? ('claude_tool_' + turn + '_' + step + '_' + index),
           nativeCallId: nativeId ?? null,
           toolName,
-          result: cloneJson(block.content) ?? null,
+          isError: false,
+          content: toCanonicalClaudeContent(block.content),
           turn,
           step,
         }))
@@ -256,6 +312,7 @@ export function mapClaudeSdkMessage(message, state = {}) {
     if (state.interrupted === true) {
       return [
         wrap('execution.interrupted', {
+          turnId: String(turn),
           reason: state.cancelReason?.kind ?? 'user',
           requestedBy: 'driver',
         }),
@@ -419,9 +476,13 @@ export class ClaudeDshEventProjection {
       case 'agent.message.delta':
         this._pushDelta(payload.delta, this.turn, this.step)
         return
-      case 'agent.message.completed':
-        if (typeof payload.text === 'string' && payload.text.length > 0) this.pendingTexts.push(payload.text)
+      case 'agent.message.completed': {
+        const text = Array.isArray(payload.content)
+          ? payload.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('')
+          : ''
+        if (text.length > 0) this.pendingTexts.push(text)
         return
+      }
       case 'agent.reasoning.delta':
       case 'agent.reasoning.completed':
         // Reasoning stays canonical-only in L1; it is not merged into assistant text.
@@ -431,13 +492,26 @@ export class ClaudeDshEventProjection {
       case 'tool.completed':
       case 'tool.failed':
         this._record(CLAUDE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        this._record(CLAUDE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: JSON.parse(redact(cloneJson(payload) ?? {}, this.secrets)) })
         return
       case 'tool.approval.required':
       case 'tool.approval.resolved':
-      case 'user.question.required':
       case 'input.steered':
       case 'execution.interrupted':
         this._record(CLAUDE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: JSON.parse(redact(cloneJson(payload) ?? {}, this.secrets)) })
+        return
+      case 'user.question.required': {
+        const safe = JSON.parse(redact(cloneJson(payload) ?? {}, this.secrets))
+        this._record(CLAUDE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
+        this._record(CLAUDE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        return
+      }
+      case 'user.question.answered':
+        {
+          const safe = JSON.parse(redact(cloneJson(payload) ?? {}, this.secrets))
+          this._record(CLAUDE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
+          this._record(CLAUDE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        }
         return
       case 'agent.error':
         this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
@@ -494,6 +568,7 @@ export class ClaudeEventAdapter {
     this.canonicalEvents = []
     this.lastTurnCompleted = false
     this.resolvedApprovals = new Set()
+    this.invalidCanonicalEvents = []
   }
 
   beginTurn(turn) {
@@ -530,7 +605,11 @@ export class ClaudeEventAdapter {
       seq: this.seq++,
       runtimeKind: 'claude',
     })
-    if (!validateCanonicalEvent(envelope).ok) return undefined
+    const validation = validateCanonicalEvent(envelope)
+    if (!validation.ok) {
+      this.invalidCanonicalEvents.push({ code: validation.code ?? 'CANONICAL_EVENT_INVALID', eventType: envelope.type, validationErrors: validation.validationErrors ?? validation.issues })
+      return undefined
+    }
     this.canonicalEvents.push(envelope)
     if (type === 'turn.completed') this.lastTurnCompleted = true
     try { this.projection?.apply(envelope) } catch { /* contained */ }
@@ -600,7 +679,11 @@ export class ClaudeEventAdapter {
       } catch {
         continue
       }
-      if (!validateCanonicalEvent(envelope).ok) continue
+      const validation = validateCanonicalEvent(envelope)
+      if (!validation.ok) {
+        this.invalidCanonicalEvents.push({ code: validation.code ?? 'CANONICAL_EVENT_INVALID', eventType: envelope.type, validationErrors: validation.validationErrors ?? validation.issues })
+        continue
+      }
       this.canonicalEvents.push(envelope)
       try { this.projection?.apply(envelope) } catch { /* projection failures never break the query pump */ }
       try { this.onCanonical?.(envelope) } catch { /* contained */ }

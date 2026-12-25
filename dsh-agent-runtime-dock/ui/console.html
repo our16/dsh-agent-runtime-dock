@@ -96,11 +96,55 @@
   .inline { display: inline-flex; align-items: center; gap: 6px; }
   .progress { width: 100%; height: 4px; background: var(--panel-2); border-radius: 99px; overflow: hidden; }
   .progress > div { height: 100%; background: var(--accent); width: 0%; transition: width .25s ease; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab { border: 1px solid var(--border); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 7px 15px; cursor: pointer; font-size: 13px; }
+  .tab:hover { color: var(--text); border-color: #3b4660; }
+  .tab.active { color: #0a0f1f; background: var(--accent); border-color: var(--accent); font-weight: 700; }
+  .session-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .session-bar input { background: #0e1118; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 280px; outline: none; }
+  .session-bar input:focus { border-color: var(--accent); }
+  .stack { display: grid; gap: 14px; }
+  .matrix-driver { border: 1px solid var(--border); background: var(--panel-2); border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border); color: var(--muted); }
+  .chip.supported { color: var(--ok); border-color: rgba(79, 209, 161, .3); }
+  .chip.partial { color: var(--warn); border-color: rgba(240, 179, 90, .3); }
+  .chip.unsupported { color: var(--bad); border-color: rgba(255, 122, 122, .3); }
+  .settings-node { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 9px; }
+  .settings-node.depth-1 { background: transparent; }
+  .settings-node.depth-2 { border-style: dashed; background: transparent; }
+  .settings-node h3 { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); }
+  .settings-fields { display: grid; gap: 7px; }
+  .settings-field { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; border-top: 1px dashed var(--border); padding-top: 7px; flex-wrap: wrap; }
+  .settings-field .label { font-size: 13px; }
+  .settings-field .value { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .status-reason { color: var(--warn); font-size: 11px; }
+  .status-reason.bad { color: var(--bad); }
+  .timeline { display: grid; gap: 8px; }
+  .timeline-item { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); display: grid; gap: 5px; }
+  .timeline-item.audit { border-color: rgba(240, 179, 90, .4); }
+  .timeline-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seq { color: var(--muted); font-size: 11px; font-family: "Cascadia Code", Consolas, monospace; }
+  .msg { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--panel-2); display: grid; gap: 7px; }
+  .msg.user { border-left: 3px solid var(--accent); }
+  .msg.assistant { border-left: 3px solid var(--ok); }
+  .block { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .block + .block { border-top: 1px dashed var(--border); padding-top: 7px; }
+  .block-meta { color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+  .question-card { border: 1px solid var(--border); border-radius: 12px; background: var(--panel-2); padding: 12px 14px; display: grid; gap: 9px; }
+  .question-card .prompt { font-weight: 600; white-space: pre-wrap; }
+  .q-part { border-top: 1px dashed var(--border); padding-top: 8px; display: grid; gap: 6px; }
+  .q-options { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .q-option { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+  .json { background: #090b10; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 0; font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; color: #b7c0d6; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+  details > summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+  .hint-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   @media (max-width: 860px) {
     .layout { grid-template-columns: 1fr; }
     .stats { grid-template-columns: 1fr; }
     .settings-form { grid-template-columns: 1fr; }
     .kv { grid-template-columns: 1fr; }
+    .session-bar input { min-width: 0; flex: 1 1 100%; }
   }
 </style>
 </head>
@@ -118,6 +162,20 @@
     </div>
   </div>
   <div class="banner" id="banner"></div>
+  <div class="session-bar">
+    <label for="harness-session" class="hint">DSH Session ID</label>
+    <input id="harness-session" type="text" placeholder="例如 session-…（用于重建 Transcript / Activity / Question）" aria-label="Session ID" />
+    <button class="btn" id="harness-load" type="button">加载 Session 数据</button>
+    <span class="hint" id="harness-status"></span>
+  </div>
+  <div class="tabs" role="tablist" aria-label="管理视图">
+    <button class="tab active" type="button" role="tab" data-tab="runtime">Runtime</button>
+    <button class="tab" type="button" role="tab" data-tab="settings">Settings</button>
+    <button class="tab" type="button" role="tab" data-tab="activity">Activity</button>
+    <button class="tab" type="button" role="tab" data-tab="transcript">Transcript</button>
+    <button class="tab" type="button" role="tab" data-tab="question">Question</button>
+  </div>
+  <div class="tab-page" id="tab-runtime">
   <div class="stats">
     <div class="stat"><div class="num" id="stat-runtimes">—</div><div class="label">Runtime</div></div>
     <div class="stat"><div class="num" id="stat-available">—</div><div class="label">可用 CLI</div></div>
@@ -137,11 +195,49 @@
       <div class="detail" id="detail" hidden></div>
     </section>
   </div>
+  </div>
+  <div class="tab-page" id="tab-settings" hidden>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Settings · 统一设置（只读投影）</h2>
+        <span class="hint-row"><span class="last-check" id="settings-source"></span><button class="btn" id="settings-refresh" type="button">刷新 Settings</button></span>
+      </div>
+      <div class="detail stack" id="settings-body"><div class="empty">正在读取 Settings 描述符与能力矩阵…</div></div>
+    </section>
+  </div>
+  <div class="tab-page" id="tab-activity" hidden>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Activity · 执行时间线（由持久化事件 + plugin 记录重建）</h2>
+        <button class="btn" id="activity-refresh" type="button">重建 Activity</button>
+      </div>
+      <div class="detail stack" id="activity-body"><div class="empty">输入 Session ID 后重建 Activity 时间线。</div></div>
+    </section>
+  </div>
+  <div class="tab-page" id="tab-transcript" hidden>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Transcript · 对话与工具调用（独立重建，UI 状态非历史来源）</h2>
+        <button class="btn" id="transcript-refresh" type="button">重建 Transcript</button>
+      </div>
+      <div class="detail stack" id="transcript-body"><div class="empty">输入 Session ID 后重建 Transcript。</div></div>
+    </section>
+  </div>
+  <div class="tab-page" id="tab-question" hidden>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Question · 提问生命周期（只读）</h2>
+        <button class="btn" id="question-refresh" type="button">刷新 Question</button>
+      </div>
+      <div class="detail stack" id="question-body"><div class="empty">输入 Session ID 后查看 Question 生命周期。</div></div>
+    </section>
+  </div>
 </div>
+
 <div class="toast" id="toast"></div>
 <script>
 (() => {
-  const state = { snapshot: null, model: null, selectedId: null, detail: null, busy: false, token: '' };
+  const state = { snapshot: null, model: null, selectedId: null, detail: null, busy: false, token: '', harness: { tab: 'runtime', sessionId: '', transcript: null, activity: null, questions: null, capabilities: null, settings: null } };
   const $ = (id) => document.getElementById(id);
   const e = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STATUS_LABEL = {
@@ -395,6 +491,257 @@
   }
   $('btn-refresh').addEventListener('click', () => loadRuntimes(true));
   $('btn-model').addEventListener('click', async () => { await loadModel(); renderDetail(); toast('模型配置已刷新'); });
+  const HARNESS_TRI_LABEL = { supported: '支持', partial: '部分支持', unsupported: '不支持' };
+  const HARNESS_TRI_KIND = { supported: 'ok', partial: 'warn', unsupported: 'bad' };
+  const triBadge = (status) => badge(HARNESS_TRI_LABEL[status] || status || '未知', HARNESS_TRI_KIND[status] || 'unknown');
+  const jsonText = (value) => { try { return JSON.stringify(value, null, 2) ?? 'null'; } catch { return String(value); } };
+  const jsonBlock = (value, label) => `<details><summary>${e(label || '查看数据')}</summary><pre class='json'>${e(jsonText(value))}</pre></details>`;
+  const setHarnessStatus = (message) => { const el = $('harness-status'); if (el) el.textContent = message || ''; };
+  const panelError = (box, error) => { if (box) box.innerHTML = `<div class='banner show'>${e(error?.message || String(error))}</div>`; };
+  const currentSessionId = () => ($('harness-session')?.value || '').trim();
+
+  function renderCapabilityMatrix(caps) {
+    const entries = Object.entries(caps?.matrix || {});
+    if (entries.length === 0) return `<div class='empty'>没有 Driver 声明能力矩阵</div>`;
+    return entries.map(([driverId, matrixState]) => {
+      const buckets = ['supported', 'partial', 'unsupported'].map((bucket) => {
+        const items = Array.isArray(matrixState[bucket]) ? matrixState[bucket] : [];
+        const chips = items.length ? items.map((item) => `<span class='chip ${bucket} mono'>${e(item)}</span>`).join('') : `<span class='hint'>—</span>`;
+        return `<div class='hint-row'><span class='badge ${HARNESS_TRI_KIND[bucket]}'>${HARNESS_TRI_LABEL[bucket]}</span><span class='chips'>${chips}</span></div>`;
+      }).join('');
+      return `<div class='matrix-driver' data-driver='${e(driverId)}'><div class='hint-row'><strong>${e(driverId)}</strong>${badge(matrixState.compatLevel || 'L0', 'unknown')}</div>${buckets}</div>`;
+    }).join('');
+  }
+
+  function renderSettingFields(fields) {
+    if (!Array.isArray(fields) || fields.length === 0) return '';
+    return `<div class='settings-fields'>${fields.map((field) => {
+      const status = field.status || 'unsupported';
+      const hasValue = field.value !== undefined && field.value !== null;
+      const valueText = hasValue ? (typeof field.value === 'object' ? jsonText(field.value) : String(field.value)) : '';
+      const reason = status === 'supported' ? '' : `<div class='status-reason ${status === 'unsupported' ? 'bad' : ''}'>${e(field.statusReason || '')}</div>`;
+      const left = `<div><div class='label'>${e(field.label || field.id)} <span class='mono hint'>${e(field.id)}</span></div>${reason}<div class='value'>${hasValue ? `<span class='mono'>${e(valueText)}</span>` : `<span class='hint'>由 DSH Settings 管理</span>`}</div></div>`;
+      if (status === 'unsupported') {
+        return `<div class='settings-field' data-setting='${e(field.id)}' data-status='unsupported'>${left}<div class='hint-row'>${triBadge('unsupported')}<span class='hint'>不提供无效选项</span></div></div>`;
+      }
+      return `<div class='settings-field' data-setting='${e(field.id)}' data-status='${e(status)}'>${left}<div class='hint-row'>${triBadge(status)}${status === 'partial' ? `<span class='hint'>部分 Driver 不支持</span>` : `<span class='hint'>遵循 DSH Settings</span>`}</div></div>`;
+    }).join('')}</div>`;
+  }
+
+  function renderSettingsNode(node, depth) {
+    const level = Math.min(depth || 0, 2);
+    const status = node.status || 'supported';
+    const children = Array.isArray(node.children) ? node.children.map((child) => renderSettingsNode(child, (depth || 0) + 1)).join('') : '';
+    const reason = node.statusReason && status !== 'supported' ? `<div class='status-reason ${status === 'unsupported' ? 'bad' : ''}'>${e(node.statusReason)}</div>` : '';
+    return `<div class='settings-node depth-${level}' data-setting-node='${e(node.id)}' data-status='${e(status)}'><h3>${e(node.label || node.id)} ${triBadge(status)}${status === 'unsupported' ? `<span class='hint'>仅显示能力状态，不提供无效选项</span>` : ''}</h3>${reason}${renderSettingFields(node.fields)}${children}</div>`;
+  }
+
+  function auditRecordText(audit) {
+    const d = audit?.data || {};
+    const parts = [];
+    if (d.dshCallId) parts.push('dshCallId=' + d.dshCallId);
+    if (d.callId) parts.push('callId=' + d.callId);
+    if (d.tool || d.name) parts.push('tool=' + (d.tool || d.name));
+    if (d.status) parts.push('status=' + d.status);
+    if (d.phase) parts.push('phase=' + d.phase);
+    return parts.join(' · ') || jsonText(d);
+  }
+
+  function renderHostToolAudits(audits) {
+    if (!Array.isArray(audits) || audits.length === 0) return `<div class='empty'>暂无 Host Tool 审计记录（plugin: 记录为权威来源）</div>`;
+    return `<div class='timeline'>${audits.map((audit) => `<div class='timeline-item audit' data-audit='1'><div class='timeline-head'><span class='seq'>#${e(audit.seq ?? '—')}</span>${badge('host-tool.audit', 'warn')}<span class='mono'>${e(audit.recordType || audit.type || '')}</span></div><div class='mono'>${e(auditRecordText(audit))}</div>${jsonBlock(audit.data, '审计原始数据（已脱敏）')}</div>`).join('')}</div>`;
+  }
+
+  function renderSettings(settings, caps) {
+    const body = $('settings-body'); if (!body) return;
+    const source = $('settings-source'); if (source) source.textContent = 'entry: ' + (settings.entryPoint || '—') + ' · 脱敏=' + (settings.redacted === true ? '是' : '—');
+    const values = settings.values && Object.keys(settings.values).length ? jsonBlock(settings.values, '当前安全投影值（已脱敏）') : '';
+    body.innerHTML = `<div class='section'><h3>Driver Capability Matrix（三态） · DV 能力状态</h3>${renderCapabilityMatrix(caps)}</div>`
+      + `<div class='section'><h3>Unified Settings Tree · 扩展现有 dsh-client-ui-settings-agent-loop 入口</h3><div class='hint'>入口：<span class='mono'>${e(settings.entryPoint || '')}</span> · 命名空间 <span class='mono'>${e(settings.namespace || '')}</span> · 数据来源：${e(settings.source || '')}</div><div class='hint'>只读投影。变更通过 DSH Settings 服务持久化；控制台不直接读取或修改 Runtime 私有配置文件。secret 仅显示存在性。</div>${values}</div>`
+      + `<div class='stack'>${(settings.tree || []).map((node) => renderSettingsNode(node, 0)).join('')}</div>`
+      + `<div class='section'><h3>Host Tool 审计记录（权威来源：plugin: 记录）</h3>${renderHostToolAudits(settings.hostToolAudits)}</div>`;
+  }
+
+  function activitySummary(item) {
+    const d = item.data || {};
+    const bits = [];
+    if (item.turn !== undefined) bits.push('turn=' + item.turn);
+    if (item.step !== undefined) bits.push('step=' + item.step);
+    if (item.reason !== undefined) bits.push('reason=' + item.reason);
+    if (d.callId) bits.push('callId=' + d.callId);
+    if (d.dshCallId) bits.push('dshCallId=' + d.dshCallId);
+    if (item.recordType) bits.push(item.recordType);
+    if (d.status) bits.push('status=' + d.status);
+    return bits.join(' · ');
+  }
+
+  function renderActivity(data) {
+    const box = $('activity-body'); if (!box) return;
+    const activities = Array.isArray(data.activities) ? data.activities : [];
+    const header = `<div class='hint-row'>${badge('rebuilt=' + (data.rebuilt === true), data.rebuilt ? 'ok' : 'warn')}${badge('events=' + (data.eventCount ?? 0), 'unknown')}${badge('session=' + data.sessionId, 'unknown')}${data.available === false ? badge('无事件源（空重建）', 'warn') : ''}</div>`;
+    const list = activities.length ? `<div class='timeline'>${activities.map((a) => `<div class='timeline-item ${a.type === 'host-tool.audit' ? 'audit' : ''}' data-activity-type='${e(a.type)}'><div class='timeline-head'><span class='seq'>#${e(a.seq ?? '—')}</span>${badge(a.type || 'event', a.type === 'host-tool.audit' ? 'warn' : 'unknown')}${a.type === 'host-tool.audit' && a.recordType ? `<span class='mono'>${e(a.recordType)}</span>` : ''}</div><div class='hint mono'>${e(activitySummary(a))}</div>${jsonBlock(a.data, '事件数据（已脱敏）')}</div>`).join('')}</div>` : `<div class='empty'>该 Session 没有可重建的 Activity 事件</div>`;
+    box.innerHTML = header + list;
+  }
+
+  function renderContentBlocks(content) {
+    if (typeof content === 'string') return `<div class='block'>${e(content)}</div>`;
+    if (Array.isArray(content)) {
+      if (content.length === 0) return `<div class='block hint'>（空内容）</div>`;
+      return content.map((block) => {
+        if (typeof block === 'string') return `<div class='block'>${e(block)}</div>`;
+        if (block && typeof block === 'object') {
+          if (typeof block.text === 'string') return `<div class='block'><div class='block-meta'>${e(block.type || 'text')}</div>${e(block.text)}</div>`;
+          const meta = (block.type || block.kind || 'block') + (block.mediaType ? ' · ' + block.mediaType : '') + (block.name ? ' · ' + block.name : '');
+          return `<div class='block'><div class='block-meta'>${e(meta)}</div><pre class='json'>${e(jsonText(block))}</pre></div>`;
+        }
+        return `<div class='block'>${e(String(block))}</div>`;
+      }).join('');
+    }
+    if (content === undefined || content === null) return `<div class='block hint'>（无内容）</div>`;
+    return `<div class='block'><pre class='json'>${e(jsonText(content))}</pre></div>`;
+  }
+
+  function renderMessage(m) {
+    const msg = m.message !== null && typeof m.message === 'object' ? m.message : { content: m.message };
+    const role = m.role || msg.role || 'event';
+    const content = msg.content !== undefined ? msg.content : (msg.message !== undefined ? msg.message : msg.text);
+    const id = m.id ?? msg.id;
+    return `<div class='msg ${role === 'user' ? 'user' : role === 'assistant' ? 'assistant' : ''}'><div class='hint-row'>${badge(role, role === 'user' ? 'unknown' : 'ok')}<span class='seq'>seq ${e(m.seq ?? '—')}</span>${id ? `<span class='seq'>${e(id)}</span>` : ''}</div>${renderContentBlocks(content)}</div>`;
+  }
+
+  function auditsForCall(tool, audits) {
+    const ids = new Set([tool.callId].filter((value) => typeof value === 'string' && value.length > 0));
+    return (Array.isArray(audits) ? audits : []).filter((audit) => {
+      const d = audit?.data || {};
+      return ids.has(d.dshCallId) || ids.has(d.callId);
+    });
+  }
+
+  function renderToolCalls(toolCalls, audits) {
+    if (!Array.isArray(toolCalls) || toolCalls.length === 0) return `<div class='empty'>暂无工具调用</div>`;
+    return `<div class='stack'>${toolCalls.map((tool) => {
+      const matched = auditsForCall(tool, audits);
+      const origin = matched.length ? 'Host Tool 审计关联（显式 ID）' : '未找到显式关联的 Host Tool 审计记录';
+      const args = tool.arguments !== undefined ? jsonBlock(tool.arguments, 'arguments') : '';
+      const result = tool.result !== undefined ? `<pre class='json'>${e(typeof tool.result === 'string' ? tool.result : jsonText(tool.result))}</pre>` : '';
+      const seqs = 'call ' + (tool.callSeq ?? tool.seq ?? '—') + (tool.resultSeq !== undefined ? ' / result ' + tool.resultSeq : '') + (tool.approvalAskedSeq !== undefined ? ' / approval asked ' + tool.approvalAskedSeq : '') + (tool.approvalDecidedSeq !== undefined ? ' / decided ' + tool.approvalDecidedSeq : '');
+      const auditLine = matched.length ? `<div class='hint'>Host Tool 审计：${matched.map((audit) => `<span class='chip partial mono'>${e(audit.recordType || audit.type)}</span>`).join(' ')}</div>` : '';
+      return `<div class='msg' data-call-id='${e(tool.callId ?? '')}'><div class='hint-row'>${badge('tool', 'unknown')}<span class='mono'>${e(tool.name || 'tool')}</span><span class='seq'>callId ${e(tool.callId ?? '—')}</span>${badge(origin, matched.length ? 'warn' : 'unknown')}${tool.isError ? badge('error', 'bad') : ''}</div>${args}${result}<div class='hint'>seq: ${e(seqs)}</div>${auditLine}</div>`;
+    }).join('')}</div>`;
+  }
+
+  function renderTranscript(data) {
+    const box = $('transcript-body'); if (!box) return;
+    const messages = Array.isArray(data.messages) ? data.messages : [];
+    const toolCalls = Array.isArray(data.toolCalls) ? data.toolCalls : [];
+    const audits = Array.isArray(data.hostToolAudits) ? data.hostToolAudits : [];
+    const header = `<div class='hint-row'>${badge('rebuilt=' + (data.rebuilt === true), data.rebuilt ? 'ok' : 'warn')}${badge('messages=' + messages.length, 'unknown')}${badge('toolCalls=' + toolCalls.length, 'unknown')}${badge('questions=' + (data.questions?.length ?? 0), 'unknown')}${badge('events=' + (data.eventCount ?? 0), 'unknown')}${data.available === false ? badge('无事件源（空重建）', 'warn') : ''}</div>`;
+    const messageList = messages.length ? `<div class='stack'>${messages.map(renderMessage).join('')}</div>` : `<div class='empty'>暂无消息</div>`;
+    box.innerHTML = header
+      + `<div class='section'><h3>对话 Transcript</h3>${messageList}</div>`
+      + `<div class='section'><h3>工具调用与结果（Host Tool 与原生工具分层）</h3>${renderToolCalls(toolCalls, audits)}</div>`
+      + `<div class='section'><h3>Host Tool 权威审计记录（plugin:，按显式 dshCallId 关联）</h3>${renderHostToolAudits(audits)}</div>`;
+  }
+
+  function renderQuestionCapability(capability) {
+    const map = capability?.['permissions.userQuestions'];
+    if (!map || typeof map !== 'object') return badge('无 Driver 能力声明', 'unknown');
+    const entries = Object.entries(map);
+    if (entries.length === 0) return badge('userQuestions: 无 Driver 声明（不支持）', 'bad');
+    return entries.map(([id, status]) => `<span class='inline'>${e(id)} ${triBadge(status)}</span>`).join(' ');
+  }
+
+  function renderQuestionParts(q) {
+    const fallback = { id: q.id, header: '', prompt: q.prompt || '（无题面）', options: Array.isArray(q.options) ? q.options : [], multiSelect: q.multiSelect === true, allowText: !Array.isArray(q.options) || q.options.length === 0 };
+    const parts = Array.isArray(q.parts) && q.parts.length ? q.parts : [fallback];
+    return parts.map((part) => {
+      const options = Array.isArray(part.options) ? part.options : [];
+      const heading = (part.header ? `<span class='hint'>${e(part.header)} · </span>` : '') + e(part.prompt || '（无题面）');
+      const kind = options.length ? (part.multiSelect ? '多选' : '单选') : '文本';
+      const optionList = options.length ? `<ul class='q-options'>${options.map((o) => `<li class='q-option'><span>${part.multiSelect ? '☐' : '○'}</span>${e(o.label ?? o)}${o.description ? ` <span class='hint'>${e(o.description)}</span>` : ''}</li>`).join('')}</ul>` : `<div class='hint'>文本作答</div>`;
+      return `<div class='q-part'><div class='prompt'>${heading}</div><div class='hint-row'>${badge(kind, 'unknown')}${part.allowText && options.length ? badge('允许自定义文本', 'unknown') : ''}</div>${optionList}</div>`;
+    }).join('');
+  }
+
+  function renderQuestions(data) {
+    const box = $('question-body'); if (!box) return;
+    const qs = Array.isArray(data.questions) ? data.questions : [];
+    const labels = { open: ['待回答', 'warn'], answered: ['已回答', 'ok'], cancelled: ['已取消', 'bad'], timeout: ['超时', 'bad'] };
+    const header = `<div class='hint-row'><span class='hint'>User question capability：</span>${renderQuestionCapability(data.capability)}${badge('rebuilt=' + (data.rebuilt === true), data.rebuilt ? 'ok' : 'warn')}${badge('durable + live', 'unknown')}</div><div class='hint'>只读展示。回答 / 取消由 DSH userQuestions 界面完成；本控制台不提交答案、不修改运行中状态。</div>`;
+    const cards = qs.length ? `<div class='stack'>${qs.map((q) => {
+      const label = labels[q.status] || [q.status || '未知', 'unknown'];
+      const origin = q.origin === 'live' ? '实时（可重连）' : '持久化事件重建';
+      const answers = q.answer !== undefined && q.answer !== null ? `<div class='hint'><strong>答案：</strong>${e(typeof q.answer === 'string' ? q.answer : jsonText(q.answer))}</div>` : '';
+      return `<div class='question-card' data-question-id='${e(q.id ?? '')}'><div class='hint-row'>${badge(label[0], label[1])}${badge(origin, q.origin === 'live' ? 'warn' : 'ok')}${q.type ? `<span class='mono hint'>${e(q.type)}</span>` : ''}${q.id ? `<span class='seq'>${e(q.id)}</span>` : ''}${q.seq !== undefined ? `<span class='seq'>seq ${e(q.seq)}</span>` : ''}${q.multiSelect ? badge('多选', 'unknown') : ''}</div>${renderQuestionParts(q)}${answers}${q.deadline !== undefined ? `<div class='hint'>deadline: <span class='mono'>${e(String(q.deadline))}</span></div>` : ''}${jsonBlock(q, 'Question 数据（已脱敏）')}</div>`;
+    }).join('')}</div>` : `<div class='empty'>该 Session 没有可重建的 Question 生命周期记录</div>`;
+    box.innerHTML = header + cards;
+  }
+
+  async function loadSettings() {
+    const box = $('settings-body'); if (!box) return;
+    const sessionId = currentSessionId();
+    box.innerHTML = `<div class='empty'>正在读取 Settings 描述符与能力矩阵…</div>`;
+    try {
+      const query = sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : '';
+      const [caps, settings] = await Promise.all([api('/api/management/capabilities'), api('/api/management/settings' + query)]);
+      state.harness.capabilities = caps; state.harness.settings = settings;
+      renderSettings(settings, caps);
+    } catch (error) { panelError(box, error); }
+  }
+
+  async function loadActivity() {
+    const box = $('activity-body'); if (!box) return;
+    const sessionId = currentSessionId();
+    if (!sessionId) { box.innerHTML = `<div class='empty'>请先输入 DSH Session ID 并点击“加载 Session 数据”。</div>`; return; }
+    box.innerHTML = `<div class='empty'>正在从持久化事件重建 Activity…</div>`;
+    try { const data = await api('/api/management/activity?sessionId=' + encodeURIComponent(sessionId)); state.harness.activity = data; renderActivity(data); }
+    catch (error) { panelError(box, error); }
+  }
+
+  async function loadTranscript() {
+    const box = $('transcript-body'); if (!box) return;
+    const sessionId = currentSessionId();
+    if (!sessionId) { box.innerHTML = `<div class='empty'>请先输入 DSH Session ID 并点击“加载 Session 数据”。</div>`; return; }
+    box.innerHTML = `<div class='empty'>正在从持久化事件重建 Transcript…</div>`;
+    try { const data = await api('/api/management/transcript?sessionId=' + encodeURIComponent(sessionId)); state.harness.transcript = data; renderTranscript(data); }
+    catch (error) { panelError(box, error); }
+  }
+
+  async function loadQuestions() {
+    const box = $('question-body'); if (!box) return;
+    const sessionId = currentSessionId();
+    if (!sessionId) { box.innerHTML = `<div class='empty'>请先输入 DSH Session ID 后查看 Question 生命周期。</div>`; return; }
+    box.innerHTML = `<div class='empty'>正在读取 Question 生命周期…</div>`;
+    try { const data = await api('/api/management/questions?sessionId=' + encodeURIComponent(sessionId)); state.harness.questions = data; renderQuestions(data); }
+    catch (error) { panelError(box, error); }
+  }
+
+  async function loadHarness() {
+    const sessionId = currentSessionId();
+    if (!sessionId) { setHarnessStatus('请输入 DSH Session ID'); toast('请输入 DSH Session ID'); return; }
+    state.harness.sessionId = sessionId;
+    setHarnessStatus('Session ' + sessionId + ' · 正在重建…');
+    await Promise.all([loadSettings(), loadActivity(), loadTranscript(), loadQuestions()]);
+    setHarnessStatus('Session ' + sessionId + ' · 已从持久化事件 + plugin 记录重建（非 UI 状态）');
+  }
+
+  function showTab(tab) {
+    state.harness.tab = tab;
+    for (const btn of document.querySelectorAll('.tab')) btn.classList.toggle('active', btn.dataset.tab === tab);
+    for (const page of document.querySelectorAll('.tab-page')) page.hidden = page.id !== 'tab-' + tab;
+    if (tab === 'settings') void loadSettings();
+    else if (tab === 'activity') void loadActivity();
+    else if (tab === 'transcript') void loadTranscript();
+    else if (tab === 'question') void loadQuestions();
+  }
+
+  for (const btn of document.querySelectorAll('.tab')) btn.addEventListener('click', () => showTab(btn.dataset.tab));
+  $('harness-load')?.addEventListener('click', () => { void loadHarness(); });
+  $('harness-session')?.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); void loadHarness(); } });
+  $('settings-refresh')?.addEventListener('click', () => { void loadSettings(); });
+  $('activity-refresh')?.addEventListener('click', () => { void loadActivity(); });
+  $('transcript-refresh')?.addEventListener('click', () => { void loadTranscript(); });
+  $('question-refresh')?.addEventListener('click', () => { void loadQuestions(); });
   loadRuntimes(true);
 })();
 </script>

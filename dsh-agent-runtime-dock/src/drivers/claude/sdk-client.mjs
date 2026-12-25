@@ -6,30 +6,136 @@
  */
 
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
+import { resolveClaudeExtensions } from './extensions.mjs'
 
 /** Lazy loader for the official SDK (keeps bare module import side-effect free). */
 export async function loadOfficialClaudeSdk() {
   return import('@anthropic-ai/claude-agent-sdk')
 }
 
+export const CLAUDE_PROMPT_PRIORITIES = Object.freeze(['now', 'next', 'later'])
+
 /**
- * One user message as a streaming-input AsyncIterable. Streaming input keeps
- * the SDK's control requests (interrupt/close/canUseTool) available for the
- * turn, so after yielding the message the generator stays open until the
- * query record aborts its input signal.
+ * Pushable AsyncIterable<SDKUserMessage> for one active SDK query.
+ * The first yield is the initial prompt; subsequent SDKUserMessages are pushed
+ * with priority ('now' for steer, 'later' for inject) and origin metadata.
+ * Closing the stream or aborting its signal settles every pending push so a
+ * turn can never leave a dangling mid-turn interaction.
  */
-export async function* singleUserPrompt(text, options = {}) {
-  yield {
-    type: 'user',
-    message: { role: 'user', content: [{ type: 'text', text: String(text ?? '') }] },
-    parent_tool_use_id: null,
+export class ClaudePromptStream {
+  constructor(initialContent, options = {}) {
+    const content = Array.isArray(initialContent)
+      ? initialContent
+      : [{ type: 'text', text: String(initialContent ?? '') }]
+    if (content.length === 0) throw new TypeError('ClaudePromptStream requires initial content')
+    this.initialMessage = {
+      type: 'user',
+      message: { role: 'user', content: [...content] },
+      parent_tool_use_id: null,
+    }
+    this.signal = options.signal
+    this.queue = []
+    this.deliveries = []
+    this.waiter = undefined
+    this.sentInitial = false
+    this.closed = false
+    this.closeReason = undefined
+    this.onAbort = () => this.close('aborted')
+    if (this.signal !== undefined) {
+      if (this.signal.aborted) this.close('aborted')
+      else this.signal.addEventListener('abort', this.onAbort, { once: true })
+    }
   }
-  const signal = options.signal
-  if (signal === undefined) return
-  if (signal.aborted) return
-  await new Promise((resolve) => {
-    signal.addEventListener('abort', () => resolve(), { once: true })
-  })
+
+  push(content, options = {}) {
+    const priority = options.priority ?? 'now'
+    if (!CLAUDE_PROMPT_PRIORITIES.includes(priority)) {
+      throw new TypeError('Claude prompt priority must be one of ' + CLAUDE_PROMPT_PRIORITIES.join(', '))
+    }
+    if (this.closed) {
+      return Promise.reject(new Error('Claude prompt stream is closed: ' + String(this.closeReason)))
+    }
+    const blocks = Array.isArray(content) ? content : [{ type: 'text', text: String(content ?? '') }]
+    if (blocks.length === 0) return Promise.reject(new Error('Claude prompt push requires content'))
+    const message = {
+      type: 'user',
+      message: { role: 'user', content: [...blocks] },
+      parent_tool_use_id: null,
+      priority,
+      ...(options.origin === undefined ? {} : { origin: options.origin }),
+    }
+    const ack = Promise.withResolvers()
+    const delivery = { message, priority, metadata: { ...(options.metadata ?? {}) }, ack }
+    this.queue.push(delivery)
+    this._flush()
+    return ack.promise.then(() => delivery)
+  }
+
+  _shift() {
+    const delivery = this.queue.shift()
+    this.deliveries.push(delivery.metadata)
+    delivery.ack.resolve(delivery)
+    return { value: delivery.message, done: false }
+  }
+
+  /** Remove a not-yet-pulled delivery (deadline/abort) so it can never reach the SDK late. */
+  cancelPending(predicate) {
+    const removed = []
+    for (let index = this.queue.length - 1; index >= 0; index -= 1) {
+      const delivery = this.queue[index]
+      if (predicate(this.queue[index].metadata, delivery.message) !== true) continue
+      this.queue.splice(index, 1)
+      delivery.ack.reject(new Error('Claude prompt delivery cancelled'))
+      removed.push(delivery.metadata)
+    }
+    return removed.length
+  }
+
+  _flush() {
+    if (this.waiter === undefined) return
+    if (this.queue.length > 0) {
+      const waiter = this.waiter
+      this.waiter = undefined
+      waiter.resolve(this._shift())
+      return
+    }
+    if (this.closed) {
+      const waiter = this.waiter
+      this.waiter = undefined
+      waiter.resolve({ value: undefined, done: true })
+    }
+  }
+
+  close(reason = 'closed') {
+    if (this.closed) return
+    this.closed = true
+    this.closeReason = reason
+    for (const delivery of this.queue.splice(0)) {
+      delivery.ack.reject(new Error('Claude prompt stream closed: ' + reason))
+    }
+    this._flush()
+    if (this.signal !== undefined) this.signal.removeEventListener('abort', this.onAbort)
+  }
+
+  [Symbol.asyncIterator]() { return this }
+  next() {
+    if (!this.sentInitial) {
+      this.sentInitial = true
+      return Promise.resolve({ value: this.initialMessage, done: false })
+    }
+    if (this.queue.length > 0) return Promise.resolve(this._shift())
+    if (this.closed) return Promise.resolve({ value: undefined, done: true })
+    return new Promise((resolve) => { this.waiter = { resolve }; this._flush() })
+  }
+  return() {
+    this.close('return')
+    return Promise.resolve({ value: undefined, done: true })
+  }
+}
+
+/** One user message as a streaming-input AsyncIterable (legacy text helper). */
+export function singleUserPrompt(text, options = {}) {
+  return new ClaudePromptStream([{ type: 'text', text: String(text ?? '') }], options)
 }
 
 function isPlainObject(value) {
@@ -56,6 +162,19 @@ export function sanitizeClaudeQueryOptionsForDiagnostics(options = {}) {
   if (isPlainObject(copy.env)) {
     copy.env = Object.fromEntries(Object.keys(copy.env).map((key) => [key, '[REDACTED]']))
   }
+  if (isPlainObject(copy.mcpServers)) {
+    copy.mcpServers = Object.fromEntries(Object.entries(copy.mcpServers).map(([name, server]) => [
+      name,
+      isPlainObject(server) ? {
+        ...server,
+        ...(isPlainObject(server.env) ? { env: Object.fromEntries(Object.keys(server.env).map((key) => [key, '[REDACTED]'])) } : {}),
+        ...(isPlainObject(server.headers) ? { headers: Object.fromEntries(Object.keys(server.headers).map((key) => [key, '[REDACTED]'])) } : {}),
+      } : server,
+    ]))
+  }
+  if (isPlainObject(copy.hooks)) {
+    copy.hooks = Object.fromEntries(Object.keys(copy.hooks).map((event) => [event, '[HOOKS_REDACTED]']))
+  }
   return copy
 }
 
@@ -64,14 +183,26 @@ export function sanitizeClaudeQueryOptionsForDiagnostics(options = {}) {
  * no credentials are read or written here.
  */
 export function buildClaudeQueryOptions(input = {}) {
+  const extensions = resolveClaudeExtensions({
+    ...input,
+    mcpServers: isPlainObject(input.mcpServers) ? input.mcpServers : undefined,
+    hooks: isPlainObject(input.hooks) ? input.hooks : undefined,
+    plugins: Array.isArray(input.plugins) ? input.plugins : undefined,
+  })
   const options = {
     cwd: input.cwd,
     permissionMode: input.permissionMode ?? 'default',
-    settingSources: Array.isArray(input.settingSources) ? [...input.settingSources] : [],
+    settingSources: extensions.settingSources,
     includePartialMessages: input.includePartialMessages !== false,
   }
-  if (isPlainObject(input.mcpServers) && Object.keys(input.mcpServers).length > 0) {
-    options.mcpServers = { ...input.mcpServers }
+  if (extensions.mcpServers !== undefined && Object.keys(extensions.mcpServers).length > 0) {
+    options.mcpServers = extensions.mcpServers
+  }
+  if (extensions.hooks !== undefined) {
+    options.hooks = extensions.hooks
+  }
+  if (extensions.plugins !== undefined) {
+    options.plugins = extensions.plugins
   }
   if (Array.isArray(input.allowedTools)) {
     const allowedTools = input.allowedTools.filter((name) => typeof name === 'string' && name.length > 0)
@@ -169,9 +300,12 @@ export class ClaudeSdkClient {
       this.stderrLog = redactClaudeText(this.stderrLog + text, secretValues).slice(-16_384)
       try { this.onStderr?.(text) } catch { /* diagnostics are contained */ }
     }
+    const promptStream = input.prompt && typeof input.prompt[Symbol.asyncIterator] === 'function'
+      ? input.prompt
+      : new ClaudePromptStream(input.content ?? input.text ?? '', { signal: inputAbort.signal })
     let query
     try {
-      query = this.sdk.query({ prompt: singleUserPrompt(input.text ?? '', { signal: inputAbort.signal }), options })
+      query = this.sdk.query({ prompt: promptStream, options })
     } catch (error) {
       inputAbort.abort()
       const message = redactClaudeText(error?.message ?? error, secretValues)
@@ -191,6 +325,7 @@ export class ClaudeSdkClient {
       options: sanitizeClaudeQueryOptionsForDiagnostics(options),
       abortController,
       inputAbort,
+      promptStream,
       closed: false,
       startedAt: Date.now(),
     }
@@ -210,6 +345,7 @@ export class ClaudeSdkClient {
     record.close = () => {
       if (record.closed) return
       record.closed = true
+      try { promptStream.close?.('query-closed') } catch { /* ignore */ }
       try { inputAbort.abort() } catch { /* ignore */ }
       try { query.close?.() } catch { /* ignore */ }
     }

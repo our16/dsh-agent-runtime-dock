@@ -152,6 +152,19 @@ export async function apply(ctx, config = {}) {
         host: managementConfig.console.host ?? '127.0.0.1',
         port: managementConfig.console.port ?? 0,
         token: managementConfig.console.token,
+        // Stage D: unified Harness views are rebuilt from durable session
+        // events and registered driver manifests, never from UI state.
+        eventSource: (sessionId) => {
+          try {
+            const agent = ctx.agents?.get?.(sessionId)
+            const session = agent?.session ?? ctx.sessions?.get?.(sessionId)
+            if (typeof session?.snapshotEvents === 'function') return session.snapshotEvents()
+            if (Array.isArray(session?.events)) return session.events
+          } catch { /* read-only projection must not break the console */ }
+          return []
+        },
+        drivers: () => dock.listDrivers(),
+        capabilityEvidence: managementConfig.capabilityEvidence,
       })
       if (typeof ctx.provide === 'function') {
         ctx.provide('agentRuntimeConsole', {

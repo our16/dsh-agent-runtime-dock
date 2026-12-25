@@ -18,6 +18,7 @@ export {
   loadOfficialClaudeSdk,
   buildClaudeQueryOptions,
   singleUserPrompt,
+  ClaudePromptStream,
 } from './sdk-client.mjs'
 export {
   ClaudeEventAdapter,
@@ -28,7 +29,20 @@ export {
   CLAUDE_TOOL_RECORD_TYPE,
   CLAUDE_LIFECYCLE_RECORD_TYPE,
   CLAUDE_CONTROL_RECORD_TYPE,
+  CLAUDE_QUESTION_RECORD_TYPE,
 } from './event-adapter.mjs'
 export { ClaudeApprovalBridge, CLAUDE_OUTCOME_TO_DECISION } from './approval-bridge.mjs'
+export { ClaudeQuestionBridge, mapClaudeQuestionAnswers, CLAUDE_ASK_USER_QUESTION_TOOL } from './question-bridge.mjs'
+export {
+  convertCanonicalInputToClaudeBlocks,
+  CLAUDE_IMAGE_MEDIA_TYPES,
+  CLAUDE_DOCUMENT_MEDIA_TYPES,
+  CLAUDE_MEDIA_TYPES,
+} from './input-adapter.mjs'
+export {
+  resolveClaudeExtensions,
+  createClaudePostToolRedactionHook,
+  CLAUDE_ALLOWED_HOOK_EVENTS,
+} from './extensions.mjs'
 export { ClaudeSessionRuntime } from './session.mjs'
 export { ClaudeDriverError, CLAUDE_ERROR_CODES, claudeError, redactClaudeText } from './errors.mjs'

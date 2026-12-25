@@ -119,6 +119,14 @@ export class OpenCodeApiClient {
       ...(message === undefined ? {} : { message }),
     })
   }
+  replyForm(sessionID, formID, answer, options = {}) {
+    return this.request('POST', '/api/session/' + encodeURIComponent(sessionID) + '/form/' + encodeURIComponent(formID) + '/reply', { answer }, options)
+  }
+  cancelForm(sessionID, formID, message, options = {}) {
+    const query = message === undefined ? '' : '?message=' + encodeURIComponent(String(message))
+    return this.request('DELETE', '/api/session/' + encodeURIComponent(sessionID) + '/form/' + encodeURIComponent(formID) + query, undefined, options)
+  }
+  listForms(sessionID, options = {}) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID) + '/form', undefined, options) }
   listMessages(sessionID) { return this.request('GET', '/api/session/' + encodeURIComponent(sessionID) + '/message') }
   activeSessions() { return this.request('GET', '/api/session/active') }
   close() { this.closed = true }

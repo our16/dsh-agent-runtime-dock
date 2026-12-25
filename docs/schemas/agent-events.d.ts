@@ -55,6 +55,8 @@ export type CanonicalEventType =
   | 'agent.message.completed'
   | 'agent.reasoning.delta'
   | 'agent.reasoning.completed'
+  | 'input.steered'
+  | 'execution.interrupted'
   | 'tool.started'
   | 'tool.arguments.delta'
   | 'tool.completed'
@@ -109,6 +111,16 @@ export interface CanonicalEventPayloadMap {
   'agent.reasoning.completed': {
     readonly itemId: string
     readonly content: readonly ContentBlock[]
+  }
+  'input.steered': {
+    readonly turnId: string
+    readonly steerSeq: number
+    readonly mode: 'steer' | 'inject'
+    readonly status: 'acknowledged' | 'rejected' | 'timed-out' | 'cancelled'
+  }
+  'execution.interrupted': {
+    readonly turnId: string
+    readonly reason: string
   }
 
   'tool.started': {
