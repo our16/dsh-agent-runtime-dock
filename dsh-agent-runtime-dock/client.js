@@ -133,11 +133,11 @@ window.__ModuleLoader__.load({
           title: 'Agent Loop is locked: this session is bound to ' + String(session.bindingDriver),
         }, h('span', { style: styles.chipLabel }, 'Agent Loop'), h('span', null, session.effectiveDriver || '—'), h('span', { style: styles.chipLabel }, '(locked)'))
       }
-      const value = session.selectedDriver || ''
+      const value = session.selectedDriver || session.bindingDriver || state.defaultDriver || ''
       return h('span', {
         style: styles.chip,
         'data-agent-runtime-session-driver': 'true',
-        title: error || 'Select the Agent Runtime driver for this blank session',
+        title: error || 'Select the Agent Runtime driver for this blank session (no turn started yet)',
       },
         h('span', { style: styles.chipLabel }, 'Agent Loop'),
         h('select', {
@@ -145,9 +145,8 @@ window.__ModuleLoader__.load({
           style: styles.chipSelect,
           value,
           disabled: busy,
-          onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value === '' ? null : event.target.value }) },
+          onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value }) },
         },
-          h('option', { value: '' }, 'default · ' + (state.defaultDriver || '未设置')),
           state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.id)),
         ),
         error ? h('span', { style: styles.error, role: 'alert' }, error) : null,

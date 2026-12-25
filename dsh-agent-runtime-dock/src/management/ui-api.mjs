@@ -45,7 +45,7 @@ export function driverEntries(dock) {
   })
 }
 
-export function buildUiState(dock, sessionId) {
+export function buildUiState(dock, sessionId, options = {}) {
   const drivers = driverEntries(dock)
   const defaultDriver = dock.getDefaultDriver?.() ?? null
   const sessionDrivers = {}
@@ -56,12 +56,14 @@ export function buildUiState(dock, sessionId) {
   if (typeof sessionId === 'string' && sessionId.length > 0) {
     const selected = dock.getSelectedDriver?.(sessionId) ?? null
     const binding = dock.getBinding?.(sessionId) ?? null
+    const blank = options.blank === true
     session = {
       id: sessionId,
       selectedDriver: selected,
       bindingDriver: binding,
       effectiveDriver: binding ?? selected ?? defaultDriver ?? null,
-      locked: binding !== null && binding !== undefined,
+      blank,
+      locked: binding !== null && binding !== undefined && !blank,
     }
   }
   return { drivers, defaultDriver, sessionDrivers, session }
@@ -112,7 +114,7 @@ export function setUiDefaultDriver(dock, configPath, driverId) {
   return buildUiState(dock)
 }
 
-export function setUiSessionDriver(dock, configPath, sessionId, driverId) {
+export async function setUiSessionDriver(dock, configPath, sessionId, driverId, hooks = {}) {
   if (typeof sessionId !== 'string' || sessionId.length === 0) {
     throw codedError('UI_API_INVALID', 'sessionId must be a non-empty string')
   }
@@ -120,11 +122,23 @@ export function setUiSessionDriver(dock, configPath, sessionId, driverId) {
     dock.clearDriverSelection(sessionId)
   } else {
     assertKnownDriver(dock, driverId)
-    const selected = dock.getSelectedDriver?.(sessionId)
-    if (selected !== undefined && selected !== null && selected !== driverId) dock.clearDriverSelection(sessionId)
-    dock.selectDriver(sessionId, driverId)
+    const binding = dock.getBinding?.(sessionId) ?? null
+    if (binding !== null && binding !== driverId) {
+      // Blank (no turn started) sessions may be rebound by disposing the live
+      // agent and recreating it with the new driver through the host hook.
+      const blank = typeof hooks.isBlank === 'function' ? await hooks.isBlank(sessionId) : false
+      if (!blank || typeof hooks.rebind !== 'function') {
+        throw codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to driver "${binding}" and cannot switch to "${driverId}"`)
+      }
+      await hooks.rebind(sessionId, driverId)
+    } else {
+      const selected = dock.getSelectedDriver?.(sessionId)
+      if (selected !== undefined && selected !== null && selected !== driverId) dock.clearDriverSelection(sessionId)
+      dock.selectDriver(sessionId, driverId)
+    }
   }
   persistUiConfig(dock, configPath)
+  if (typeof hooks.buildState === 'function') return await hooks.buildState(sessionId)
   return buildUiState(dock, sessionId)
 }
 
@@ -151,7 +165,15 @@ async function readJsonBody(req) {
 }
 
 /** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
-export function createAgentRuntimeDockUiApi({ dock, configPath }) {
+export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind }) {
+  const hooks = { isBlank, rebind }
+  const stateFor = async (sessionId) => {
+    let blank = false
+    if (typeof isBlank === 'function' && typeof sessionId === 'string' && sessionId.length > 0) {
+      try { blank = (await isBlank(sessionId)) === true } catch { blank = false }
+    }
+    return buildUiState(dock, sessionId, { blank })
+  }
   return async function handleUiRequest(req, res) {
     try {
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -159,7 +181,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath }) {
         ? url.pathname.slice(UI_API_PREFIX.length).replace(/^\/+/, '')
         : url.pathname.replace(/^\/+/, '')
       if (req.method === 'GET' && rest === 'state') {
-        sendJson(res, 200, buildUiState(dock, url.searchParams.get('sessionId') || undefined))
+        sendJson(res, 200, await stateFor(url.searchParams.get('sessionId') || undefined))
         return
       }
       if (req.method === 'POST' && rest === 'default-driver') {
@@ -169,7 +191,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath }) {
       }
       if (req.method === 'POST' && rest === 'session-driver') {
         const body = await readJsonBody(req)
-        sendJson(res, 200, setUiSessionDriver(dock, configPath, body.sessionId, body.driverId ?? null))
+        sendJson(res, 200, await setUiSessionDriver(dock, configPath, body.sessionId, body.driverId ?? null, { ...hooks, buildState: stateFor }))
         return
       }
       sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'unknown agent-runtime-dock UI endpoint' } })
