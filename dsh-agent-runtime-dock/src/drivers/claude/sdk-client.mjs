@@ -58,6 +58,12 @@ export function buildClaudeQueryOptions(input = {}) {
   if (typeof input.canUseTool === 'function') options.canUseTool = input.canUseTool
   if (typeof input.model === 'string' && input.model.length > 0) options.model = input.model
   if (typeof input.effort === 'string' && input.effort.length > 0) options.effort = input.effort
+  if (Array.isArray(input.tools)) {
+    options.tools = input.tools.filter((name) => typeof name === 'string')
+  } else if (isPlainObject(input.tools)
+    && input.tools.type === 'preset' && input.tools.preset === 'claude_code') {
+    options.tools = { type: 'preset', preset: 'claude_code' }
+  }
   if (input.systemPrompt !== undefined) options.systemPrompt = input.systemPrompt
   if (typeof input.resume === 'string' && input.resume.length > 0) options.resume = input.resume
   else if (typeof input.sessionId === 'string' && input.sessionId.length > 0) options.sessionId = input.sessionId
