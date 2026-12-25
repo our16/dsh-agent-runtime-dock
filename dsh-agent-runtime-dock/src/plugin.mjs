@@ -144,7 +144,7 @@ export async function apply(ctx, config = {}) {
     // management state file and are restored before the UI is served.
     const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
     if (uiConfigPath !== undefined) {
-      try { seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
+      try { await seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
     }
     const sessionIsBlank = async (sessionId) => {
       try {
@@ -182,6 +182,10 @@ export async function apply(ctx, config = {}) {
       dock.sessionDrivers.set(sessionId, driverId)
       try {
         await ctx.agents.createFromData(data, { mode: 'create', agentOptions: record.agentOptions })
+        // Persist the new link before reporting success: without this the
+        // in-memory events can be lost on a DSH restart while ui-config keeps
+        // the new selection, producing a resume conflict.
+        await data.flush?.()
       } catch (error) {
         if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
         else dock.sessionDrivers.set(sessionId, previousSelection)
