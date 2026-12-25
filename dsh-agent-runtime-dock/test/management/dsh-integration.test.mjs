@@ -102,7 +102,8 @@ dshTest('real DSH host: plugin exposes management API + console, resolves DSH mo
     assert.equal(detail.model.compatibility.adapterVerified, true)
     assert.equal(detail.status, 'authentication_unknown', 'auth is unknown without an explicit non-invasive confirmation')
     assert.equal(detail.ready, false)
-    assert.equal(detail.driver.registered, false)
+    // M4-L1 registers the Claude Driver for runtimeId `claude-code` by default.
+    assert.equal(detail.driver.registered, true)
     assert.equal(JSON.stringify(detail).includes(SECRET), false)
     assert.equal(fs.existsSync(stateFile), true)
 
