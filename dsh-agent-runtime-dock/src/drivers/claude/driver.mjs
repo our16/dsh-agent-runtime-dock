@@ -11,6 +11,8 @@
 import { randomUUID } from 'node:crypto'
 import { createExternalAgentHandle } from '../../runtime/external-agent-facade.mjs'
 import { DriverResumeFailedError } from '../../errors.mjs'
+import { SESSION_LINK_VERSION, sessionLinkFromEvents } from '../../link.mjs'
+import { MODEL_BINDING_VERSION } from '../../management/model-binding.mjs'
 import {
   claudeManifest,
   CLAUDE_DRIVER_ID,
@@ -45,7 +47,7 @@ class ClaudeRuntimeContext {
     this.driverId = input.driverId
     this.runtimeId = input.runtimeId
     this.nativeSessionId = input.nativeSessionId
-    this.sessionEstablished = false
+    this.sessionEstablished = input.sessionEstablished === true
     this.cwd = input.cwd
     this.modelBinding = input.modelBinding
     this.modelConfig = input.modelConfig
@@ -188,6 +190,36 @@ function defaultCwd(meta) {
   return typeof meta?.cwd === 'string' && meta.cwd.length > 0 ? meta.cwd : process.cwd()
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function attachCleanupFailure(error, cleanupFailure) {
+  if (cleanupFailure === undefined || error === null || typeof error !== 'object') return
+  const safeCleanup = sanitizeClaudeCause(cleanupFailure)
+  try {
+    error.cleanupError = safeCleanup
+    error.details = {
+      ...(error.details ?? {}),
+      cleanupFailed: true,
+      ...(safeCleanup?.code === undefined ? {} : { cleanupCauseCode: safeCleanup.code }),
+    }
+  } catch { /* diagnostics are best effort */ }
+}
+
+function resumeFailed(sessionId, message, cause) {
+  return new DriverResumeFailedError(
+    'DRIVER_RESUME_FAILED: ' + redactClaudeText(message),
+    {
+      ...(cause === undefined ? {} : { cause: sanitizeClaudeCause(cause) }),
+      details: {
+        sessionId,
+        ...(typeof cause?.code === 'string' && cause.code.length > 0 ? { causeCode: cause.code } : {}),
+      },
+    },
+  )
+}
+
 /**
  * Create one Claude Driver bound to the DSH host loop context.
  *
@@ -313,6 +345,7 @@ export function createClaudeDriver(options = {}) {
         signal: sessionOptions.signal,
         data: inputData,
         prepareMode: 'create',
+        setup: sessionOptions.setup,
         modelController: (facade) => new ClaudeModelSelectionController({
           facade,
           initialSelection: initialClaudeModelSelection(preflight.binding),
@@ -358,34 +391,189 @@ export function createClaudeDriver(options = {}) {
       if (!bindingFlushed) {
         try { manager?.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
       }
-      if (cleanupFailure !== undefined && error !== null && typeof error === 'object') {
-        const safeCleanup = sanitizeClaudeCause(cleanupFailure)
-        try {
-          error.cleanupError = safeCleanup
-          error.details = {
-            ...(error.details ?? {}),
-            cleanupFailed: true,
-            ...(safeCleanup?.code === undefined ? {} : { cleanupCauseCode: safeCleanup.code }),
-          }
-        } catch { /* diagnostics are best effort */ }
-      }
+      if (cleanupFailure !== undefined) attachCleanupFailure(error, cleanupFailure)
       throw error
     }
   }
 
-  function reattach(sessionId, context) {
+  function liveReattach(sessionId) {
     const live = active.get(sessionId)
-    if (live === undefined || live.facade === undefined) {
-      throw new DriverResumeFailedError(
-        'DRIVER_RESUME_FAILED: Claude cross-process native session restore is deferred to a later milestone',
-        { details: { sessionId, linkDriverId: context?.link?.driverId } },
-      )
-    }
+    if (live === undefined || live.facade === undefined) return undefined
     return {
       agent: live.facade,
       runtime: live.runtime,
       link: buildLink(live),
       dispose: () => live.dispose(),
+    }
+  }
+
+  function validateResumeLink(link, sessionId) {
+    if (!isPlainObject(link) || link.version !== SESSION_LINK_VERSION) {
+      throw resumeFailed(sessionId, 'Claude resume requires a persisted versioned Session link')
+    }
+    if (link.dshSessionId !== sessionId) {
+      throw resumeFailed(sessionId, `Claude resume link belongs to session "${String(link.dshSessionId)}"`)
+    }
+    if (link.runtimeKind !== CLAUDE_RUNTIME_KIND) {
+      throw resumeFailed(sessionId, `Claude resume link runtime "${String(link.runtimeKind)}" does not match "${CLAUDE_RUNTIME_KIND}"`)
+    }
+    if (typeof link.nativeSessionId !== 'string' || link.nativeSessionId.length === 0) {
+      throw resumeFailed(sessionId, 'Claude resume link is missing nativeSessionId')
+    }
+    return link
+  }
+
+  async function restoreFromData(ownerCtx, inputData, sessionOptions, resumeLink) {
+    const sessionId = inputData?.header?.id ?? resumeLink?.dshSessionId
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      await Promise.resolve(inputData?.close?.()).catch(() => {})
+      throw resumeFailed(String(sessionId), 'Claude resume requires a session id')
+    }
+    let data = inputData
+    let dataPassed = false
+    let context
+    let handle
+    let bindingFlushed = false
+    let bindingPending = false
+    const closeInput = async () => {
+      if (data !== undefined) {
+        try { await Promise.resolve(data.close?.()) } catch { /* caller owns cleanup diagnostics */ }
+      }
+    }
+    try {
+      const resumedLink = validateResumeLink(resumeLink, sessionId)
+      if (manager === null || typeof manager !== 'object' || typeof manager.getModelBinding !== 'function') {
+        throw new Error('DSH Model Binding store is unavailable for Claude resume')
+      }
+      let existingBinding
+      try {
+        existingBinding = await manager.getModelBinding(sessionId)
+      } catch (error) {
+        throw new Error('persisted Claude model binding is invalid: ' + (error?.message ?? error))
+      }
+      if (existingBinding === undefined) {
+        throw new Error('no persisted Claude model binding exists for this Session')
+      }
+      if (existingBinding.version !== MODEL_BINDING_VERSION) {
+        throw new Error(`unsupported persisted Claude model binding version ${String(existingBinding.version)}`)
+      }
+      let resolved
+      try {
+        resolved = await manager.resolveModelForSession({
+          sessionId,
+          runtimeId,
+          driverId,
+          mode: 'resume',
+        })
+      } catch (error) {
+        throw new Error('DSH model binding is not compatible with the Claude runtime: ' + (error?.message ?? error))
+      }
+      const binding = resolved?.binding
+      if (!isPlainObject(binding) || !isPlainObject(binding.model) || binding.version !== MODEL_BINDING_VERSION) {
+        throw new Error('DSH model binding resume returned no supported versioned binding snapshot')
+      }
+      bindingPending = true
+      const summary = summarizeClaudeModelBinding(binding)
+      if (summary === undefined) throw new Error('persisted Claude model binding has no valid model summary')
+      const modelConfig = {
+        ...binding.model,
+        credentials: { ...(binding.model.credentials ?? {}), configured: true },
+      }
+      // Validate credentials/SDK mapping before publishing a resumed Agent.
+      await buildClaudeTurnLaunch({
+        manager,
+        runtimeId,
+        config: modelConfig,
+        baseEnv: process.env,
+        extraEnv,
+      })
+
+      const cwd = defaultCwd({ cwd: data?.header?.cwd ?? resumedLink.nativeCwd })
+      const sdkClient = new ClaudeSdkClient({
+        sdk: injectedSdk,
+        defaults: { ...defaults, cwd },
+        onStderr: (chunk) => {
+          try { sessionOptions?.onStderr?.(chunk) } catch { /* contained */ }
+        },
+      })
+      await sdkClient.start()
+      context = new ClaudeRuntimeContext({
+        dshSessionId: sessionId,
+        driverId,
+        runtimeId,
+        nativeSessionId: resumedLink.nativeSessionId,
+        sessionEstablished: true,
+        cwd,
+        modelBinding: binding,
+        modelConfig,
+        manager,
+        extraEnv,
+        sdkClient,
+        approvalService: loopCtx.approval,
+        approvalTimeoutMs,
+        context: loopCtx,
+        onDisposed: () => active.delete(sessionId),
+      })
+      const runtime = new ClaudeSessionRuntime(context, {
+        executionTimeoutMs,
+        ...(hostToolDrainTimeoutMs === undefined ? {} : { hostToolDrainTimeoutMs }),
+        ...(hostToolMaxParallelToolCalls === undefined ? {} : { hostToolMaxParallelToolCalls }),
+      })
+      context.runtime = runtime
+      const link = buildLink(context)
+      context.link = link
+      dataPassed = true
+      handle = await createExternalAgentHandle({
+        loopCtx,
+        ownerCtx,
+        sessionId,
+        meta: { cwd },
+        agentOptions: sessionOptions?.agentOptions,
+        source: 'resume',
+        driverRuntime: runtime,
+        driverId,
+        link,
+        signal: sessionOptions?.signal,
+        data,
+        prepareMode: 'restore',
+        setup: sessionOptions?.setup,
+        modelController: (facade) => new ClaudeModelSelectionController({
+          facade,
+          initialSelection: initialClaudeModelSelection(binding),
+        }),
+      })
+      data = undefined // handle owns the restored SessionData now
+      context.attachFacade(handle.agent)
+      const flushed = await manager?.flushModelBinding?.(handle.agent)
+      if (flushed !== true) {
+        throw claudeError(
+          'CLAUDE_MODEL_BINDING_FAILED',
+          'Claude Model Binding was not persisted to the resumed DSH Session',
+          { details: { causeCode: 'MODEL_BINDING_PERSIST_FAILED' } },
+        )
+      }
+      bindingFlushed = true
+      context.disposeAgent = () => handle.dispose()
+      active.set(sessionId, context)
+      return { ...handle, link, originalHandle: handle }
+    } catch (error) {
+      let cleanupFailure
+      if (handle !== undefined) {
+        try { await handle.dispose() } catch (failure) { cleanupFailure = failure }
+      } else {
+        if (!dataPassed) {
+          try { await closeInput() } catch (failure) { cleanupFailure = failure }
+        }
+        try { await context?.dispose() } catch (failure) { cleanupFailure ??= failure }
+      }
+      if (bindingPending && !bindingFlushed) {
+        try { manager?.discardModelBinding?.(sessionId) } catch { /* best effort */ }
+      }
+      const wrapped = error?.code === 'DRIVER_RESUME_FAILED'
+        ? error
+        : resumeFailed(sessionId, 'Claude native session could not be resumed: ' + (error?.message ?? error), error)
+      attachCleanupFailure(wrapped, cleanupFailure)
+      throw wrapped
     }
   }
 
@@ -398,27 +586,46 @@ export function createClaudeDriver(options = {}) {
 
     async resume(ownerCtx, sessionOptions, context) {
       const sessionId = sessionOptions.resumeSessionId
-      return reattach(sessionId, context)
+      const live = liveReattach(sessionId)
+      if (live !== undefined) return live
+      const link = validateResumeLink(context?.link, sessionId)
+      let data
+      try {
+        if (typeof loopCtx.sessionData?.open !== 'function') {
+          throw new Error('DSH sessionData.open is unavailable')
+        }
+        data = await loopCtx.sessionData.open(sessionId, { mode: 'write', signal: sessionOptions.signal })
+      } catch (error) {
+        throw resumeFailed(
+          sessionId,
+          'Claude resumed SessionData could not be opened: ' + (error?.message ?? error),
+          error,
+        )
+      }
+      return restoreFromData(ownerCtx, data, sessionOptions, link)
     },
 
     async createFromData(ownerCtx, data, sessionOptions, context) {
       if (sessionOptions?.mode === 'restore') {
-        const sessionId = data?.header?.id
-        try {
-          const live = reattach(sessionId, context)
+        const sessionId = data?.header?.id ?? data?.id
+        const live = liveReattach(sessionId)
+        if (live !== undefined) {
           // The live facade keeps its own SessionData; this fresh restore
           // handle is redundant and must not leak.
           await Promise.resolve(data.close?.()).catch(() => {})
           return live
-        } catch (error) {
-          await data.close?.().catch(() => {})
-          throw error
         }
+        let link = context?.link
+        if (link === undefined && typeof data?.snapshotEvents === 'function') {
+          try { link = sessionLinkFromEvents(data.snapshotEvents()) } catch { link = undefined }
+        }
+        return restoreFromData(ownerCtx, data, sessionOptions, link)
       }
       return createForSession(ownerCtx, {
         sessionId: data.header?.id,
         meta: { cwd: data.header?.cwd },
         agentOptions: sessionOptions?.agentOptions,
+        setup: sessionOptions?.setup,
       }, data)
     },
 
