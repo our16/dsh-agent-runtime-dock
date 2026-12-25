@@ -75,10 +75,14 @@ window.__ModuleLoader__.load({
       error: { color: '#d94848', whiteSpace: 'pre-wrap' },
       driverRow: { display: 'flex', gap: '6px', alignItems: 'baseline' },
       button: { alignSelf: 'flex-start', padding: '4px 10px', cursor: 'pointer' },
-      chip: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.2 },
-      chipLabel: { opacity: 0.65, whiteSpace: 'nowrap', flexShrink: 0 },
-      chipSelect: { fontSize: '12px', maxWidth: '130px', height: '22px', padding: '0 2px', borderRadius: '4px', flexShrink: 0 },
-      chipError: { maxWidth: '260px', overflowWrap: 'anywhere', whiteSpace: 'normal', lineHeight: 1.3 },
+      chip: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.2, color: 'inherit' },
+      chipLabel: { opacity: 0.6, whiteSpace: 'nowrap', flexShrink: 0 },
+      chipSelectWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
+      chipSelect: { appearance: 'none', WebkitAppearance: 'none', border: 'none', outline: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '20px', height: '20px', padding: '0 14px 0 0', margin: 0, maxWidth: '96px', cursor: 'pointer', flexShrink: 0 },
+      chipChevron: { position: 'absolute', right: '2px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: 0.55, fontSize: '10px', lineHeight: 1 },
+      chipLock: { display: 'inline-flex', alignItems: 'center', gap: '3px', opacity: 0.6, whiteSpace: 'nowrap' },
+      chipValue: { opacity: 0.9 },
+      chipIssue: { color: '#d94848', fontSize: '11px', cursor: 'help', whiteSpace: 'nowrap' },
     }
 
     function SettingsSection() {
@@ -123,34 +127,56 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function LockIcon() {
+      return h('svg', {
+        width: 11, height: 11, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2,
+        'aria-hidden': true, style: { display: 'block' },
+      }, h('rect', { x: 4, y: 11, width: 16, height: 10, rx: 2 }), h('path', { d: 'M8 11V7a4 4 0 0 1 8 0v4' }))
+    }
+
     function SessionDriverChip({ sessionId }) {
-      const { state, error, busy, mutate } = useUiState(sessionId)
+      const { state, error, busy, load, mutate } = useUiState(sessionId)
+      // DSH does not notify us when a turn starts; poll lightly so the chip
+      // turns into its locked marker right after the first message is sent.
+      useEffect(() => {
+        const timer = setInterval(() => { void load() }, 2000)
+        return () => clearInterval(timer)
+      }, [load])
       if (state === null || state.session === null || state.session === undefined) return null
       const session = state.session
       if (session.locked === true) {
+        const driver = session.effectiveDriver || '—'
         return h('span', {
           style: styles.chip,
           'data-agent-runtime-session-driver': 'true',
-          title: 'Agent Loop is locked: this session is bound to ' + String(session.bindingDriver),
-        }, h('span', { style: styles.chipLabel }, 'Agent Loop'), h('span', null, session.effectiveDriver || '—'), h('span', { style: styles.chipLabel }, '(locked)'))
+          'data-locked': 'true',
+          title: error || ('此会话已锁定到 Agent Loop ' + driver + '，不能再切换'),
+        },
+          h('span', { style: styles.chipLabel }, 'Agent Loop'),
+          h('span', { style: styles.chipValue }, driver),
+          h('span', { style: styles.chipLock }, LockIcon(), '已锁定'),
+        )
       }
       const value = session.selectedDriver || session.bindingDriver || state.defaultDriver || ''
       return h('span', {
         style: styles.chip,
         'data-agent-runtime-session-driver': 'true',
-        title: error || 'Select the Agent Runtime driver for this blank session (no turn started yet)',
+        title: error || '选择 Agent Loop 驱动（会话开始前的 blank 会话可切换）',
       },
         h('span', { style: styles.chipLabel }, 'Agent Loop'),
-        h('select', {
-          'aria-label': 'Agent Loop driver',
-          style: styles.chipSelect,
-          value,
-          disabled: busy,
-          onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value }) },
-        },
-          state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.id)),
+        h('span', { style: styles.chipSelectWrap },
+          h('select', {
+            'aria-label': 'Agent Loop driver',
+            style: styles.chipSelect,
+            value,
+            disabled: busy,
+            onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value }) },
+          },
+            state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.id)),
+          ),
+          h('span', { style: styles.chipChevron, 'aria-hidden': true }, '▾'),
         ),
-        error ? h('span', { style: styles.chipError, role: 'alert' }, error) : null,
+        error ? h('span', { style: styles.chipIssue, role: 'alert', title: error }, '⚠ 切换失败') : null,
       )
     }
 
