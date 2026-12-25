@@ -128,7 +128,9 @@ export async function setUiSessionDriver(dock, configPath, sessionId, driverId, 
       // agent and recreating it with the new driver through the host hook.
       const blank = typeof hooks.isBlank === 'function' ? await hooks.isBlank(sessionId) : false
       if (!blank || typeof hooks.rebind !== 'function') {
-        throw codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to driver "${binding}" and cannot switch to "${driverId}"`)
+        const error = codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to driver "${binding}" and cannot switch to "${driverId}" (blank=${String(blank)}, rebind=${typeof hooks.rebind === 'function'})`)
+        error.details = { sessionId, binding, driverId, blank, rebindHook: typeof hooks.rebind === 'function' }
+        throw error
       }
       await hooks.rebind(sessionId, driverId)
     } else {
@@ -198,7 +200,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind 
     } catch (error) {
       const code = typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR'
       const status = code === 'DRIVER_SWITCH_FORBIDDEN' ? 409 : code === 'DRIVER_UNKNOWN' || code === 'UI_API_INVALID' ? 400 : 500
-      sendJson(res, status, { error: { code, message: String(error?.message ?? error) } })
+      sendJson(res, status, { error: { code, message: String(error?.message ?? error), ...(error?.details === undefined ? {} : { details: error.details }) } })
     }
   }
 }
