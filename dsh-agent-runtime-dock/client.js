@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const { useCallback, useEffect, useState } = React
     const h = React.createElement
+    let ReactDOM = null
+    try { ReactDOM = require('react-dom') } catch { ReactDOM = null }
 
     function apiUrl(sub) {
       return new URL('agent-runtime-dock/api/' + sub, document.baseURI).toString()
@@ -229,7 +231,7 @@ window.__ModuleLoader__.load({
         if (driverId === value) return
         void mutate('session-driver', { sessionId, driverId })
       }
-      const menu = open ? h('div', {
+      const inlineMenu = open ? h('div', {
         ref: menuRef,
         role: 'listbox',
         'aria-label': 'Agent Loop drivers',
@@ -245,6 +247,9 @@ window.__ModuleLoader__.load({
           style: current ? styles.menuItemCurrent : (locked ? styles.menuItemDisabled : styles.menuItem),
         }, h('span', null, driverLabel(driver.id)), current ? h('span', { 'aria-hidden': true }, '✓') : null)
       })) : null
+      const menu = inlineMenu === null ? null : (ReactDOM !== null && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined'
+        ? ReactDOM.createPortal(inlineMenu, document.body)
+        : inlineMenu)
       return h('span', {
         style: styles.chip,
         'data-agent-runtime-session-driver': 'true',
