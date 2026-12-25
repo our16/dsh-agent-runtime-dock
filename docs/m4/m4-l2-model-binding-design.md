@@ -1,7 +1,7 @@
 # M4-L2.2 · Claude Model Binding 架构审查与设计
 
-> **状态：设计提案，待人工确认后进入 P1 实现（本文件尚未修改 `src/`、`test/` 或能力声明）。**
-> 日期：2026-12-25。审查基线：`main` @ `3d88790`（M4-L2.1 已正式验收 PASS，P5 已推送；L1 发布分支保持 `release/m4-l1-claude-driver` @ `a1fc063` 不变）。
+> **状态：设计及 §7.2 五项决策已获人工确认；**P1（Session create 模型绑定、SDK 映射、Secret 注入与脱敏）已实施，待 P1 验收；P2–P5 未开始。** P1 实施/测试证据见 [`m4-l2-model-binding-p1-report.md`](./m4-l2-model-binding-p1-report.md)；`models.selection` / `models.effort` 在 P1 后仍保持 `false`。
+> 日期：2026-12-25。审查基线：`main` @ `3d88790`（M4-L2.1 已正式验收 PASS，P5 已推送；L1 发布分支保持 `release/m4-l1-claude-driver` @ `a1fc063` 不变）；P1 生产/测试提交：`ea501db` / `9d5d17c`。
 > 运行基线：DSH **0.3.0-rc.5**；`@anthropic-ai/claude-agent-sdk@0.3.358`（内嵌 Claude Code `2.1.358`）。
 > 范围：**只设计 M4-L2.2（C09 Model Binding）**。M4-L2.3 Cross-process Native Session Resume、Question Bridge、Image/File、原生 hooks/MCP/plugins、steer/inject 均不在本轮范围；不修改 M3/OpenCode/Native Driver 的行为。
 

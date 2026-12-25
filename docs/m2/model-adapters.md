@@ -37,17 +37,17 @@
 
 ## 2. Claude Code Adapter（`claude` / `claude-code`）
 
-- 状态：**已实现映射层，`verified:true`（CLI 映射）**；不是 Claude Code Driver。
+- 状态：**已实现映射层，`verified:true`（CLI 映射）**；M4-L2.2 P1 增加显式 SDK 映射 `buildSdkConfig()`（`options.model` + 子进程 env），供官方 Claude Agent SDK Driver 使用。
 - Provider：`anthropic`、`deepseek-official`，并允许自定义 provider，但必须通过 Anthropic Messages 端点规则。
 - 端点规则：`api.anthropic.com`，或 URL pathname 以 `/anthropic`、`/v1/messages` 结尾/包含 `/anthropic/`；OpenAI `/v1` 端点明确不兼容（避免“三家都能用 OpenAI Compatible”的误判）。
-- 凭证注入：子进程环境变量 `ANTHROPIC_AUTH_TOKEN` 与 `ANTHROPIC_API_KEY`（同一 DSH secret；由 Launcher 只注入子进程环境，不出现在 argv/文件/日志）。
-- 启动参数：`['--model', modelId]`。
+- 凭证注入：子进程环境变量 `ANTHROPIC_AUTH_TOKEN` 与 `ANTHROPIC_API_KEY`（同一 DSH secret；由 Launcher/SDK child env 只注入子进程环境，不出现在 argv/文件/日志）。
+- 启动参数（CLI 映射）：`['--model', modelId]`；SDK 映射（M4-L2.2 P1）：`options.model = modelId`，不重复传 `--model`。
 - 参数映射：
   - `maxTokens` → env `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
   - `contextWindow` → `metadata`（不发送）
-  - `temperature` / `topP` / `reasoningEffort` → `unsupported`（若 DSH 配置提供则报告并阻止）
+  - `temperature` / `topP` / `reasoningEffort` → `unsupported`（若 DSH 配置提供则报告并阻止；`models.effort` 尚未开放）
 - 临时配置：不使用（`requiresTempDir:false`）。
-- 实测：本机真实 `claude.cmd`（2.1.346）被检测、版本解析、`testConnection` 以 DSH 模型环境成功执行 `--version`；**未发模型 API 请求**。
+- 实测：本机真实 `claude.cmd`（2.1.346）被检测、版本解析、`testConnection` 以 DSH 模型环境成功执行 `--version`；**未发模型 API 请求**。M4-L2.2 P1 的 SDK 映射经 fake SDK + 真实 DSH Host 测试验证（未执行真实付费调用）。
 
 ## 3. OpenCode Adapter（`opencode` / `opencode`）
 
