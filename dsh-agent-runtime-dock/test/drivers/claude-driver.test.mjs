@@ -244,11 +244,7 @@ dshTest('C02 create/dispose: publish, idempotent dispose, live reattach, create 
     await handle.dispose()
     handle = undefined
 
-    // Cross-process restore is not supported in L1 and must fail explicitly, not fake a session.
-    await assert.rejects(
-      () => dock.resume(host.ctx, { resumeSessionId: 'sess-claude-c02' }),
-      (error) => error?.code === 'DRIVER_RESUME_FAILED',
-    )
+    // Cross-process restore is covered by claude-resume.test.mjs (M4-L2.3).
   } finally {
     await handle?.dispose?.().catch(() => {})
     await host.dispose()
