@@ -104,6 +104,7 @@ export interface DriverCapabilities {
   readonly lifecycle: {
     readonly interrupt: boolean
     readonly steer: boolean
+    readonly inject?: boolean
     readonly followupQueue: boolean
     readonly maintenance: boolean
     readonly cancelOnDispose: boolean
@@ -115,6 +116,21 @@ export interface DriverCapabilities {
     readonly mcpServers: boolean
     readonly redaction: boolean
     readonly uiActivityProjection: boolean
+  }
+  /** Optional tri-state contract groups (v0.2 additive; defaults to unsupported). */
+  readonly interaction?: {
+    readonly steerModes?: 'none' | 'current-turn' | 'cross-turn'
+    readonly questionModes?: 'none' | 'blocking' | 'timed'
+  }
+  readonly transcript?: {
+    readonly alignment?: 'partial' | 'aligned'
+    readonly independentRebuild?: boolean
+  }
+  readonly extension?: {
+    readonly hostToolBridge?: 'none' | 'declared' | 'full'
+    readonly hooks?: 'none' | 'partial' | 'full'
+    readonly mcpServers?: 'none' | 'partial' | 'full'
+    readonly plugins?: 'none' | 'partial' | 'full'
   }
 }
 

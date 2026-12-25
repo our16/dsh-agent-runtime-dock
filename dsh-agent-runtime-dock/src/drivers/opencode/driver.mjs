@@ -23,6 +23,8 @@ import { OpenCodeEventStream } from './event-stream.mjs'
 import { DshEventProjection, OpenCodeEventAdapter } from './event-adapter.mjs'
 import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 import { HostToolBridge } from './host-tool-bridge.mjs'
+import { OpenCodeQuestionBridge } from './question-bridge.mjs'
+import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-adapter.mjs'
 
 const STARTUP_TIMEOUT_MS = 20_000
 const EXECUTION_TIMEOUT_MS = 120_000
@@ -83,7 +85,14 @@ class OpenCodeRuntimeContext {
     this.maxParallelToolCalls = input.maxParallelToolCalls ?? 1
     this.context = input.context
     this.approvalBridge = undefined
+    this.questionBridge = undefined
     this.hostToolBridge = undefined
+    this.inputStaging = new OpenCodeInputStaging()
+    this.detaching = false
+    this.dshHandle = undefined
+    this.creationMeta = undefined
+    this.creationAgentOptions = undefined
+    this.projectDirectory = input.projectDirectory
     this.stream.onEvent = async (event) => {
       if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
         try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
@@ -124,6 +133,16 @@ class OpenCodeRuntimeContext {
       timeoutMs: this.approvalTimeoutMs,
       isHostToolPermission: (toolName) => this.hostToolBridge?.isModelToolName(toolName) === true,
     })
+    this.questionBridge = new OpenCodeQuestionBridge({
+      client: this.client,
+      stream: this.stream,
+      adapter: this.adapter,
+      ctx: facade.ctx ?? this.context,
+      facade,
+      dshSessionId: this.dshSessionId,
+      nativeSessionId: this.nativeSessionId,
+      timeoutMs: this.approvalTimeoutMs,
+    })
     this.hostToolBridge = new HostToolBridge({
       context: this.context,
       facade,
@@ -158,6 +177,8 @@ class OpenCodeRuntimeContext {
     }
     try { this.runtime?.abortHttp?.() } catch { /* ignore */ }
     try { await this.approvalBridge?.dispose() } catch { /* ignore */ }
+    try { await this.questionBridge?.dispose() } catch { /* ignore */ }
+    try { this.inputStaging?.cleanup?.() } catch { /* ignore */ }
     try { await this.hostToolBridge?.dispose() } catch { /* ignore */ }
     try { await this.stream.stop() } catch { /* ignore */ }
     try { this.client.close() } catch { /* ignore */ }
@@ -202,6 +223,10 @@ class OpenCodeSessionRuntime {
   }
 
   _onCanonical(canonical) {
+    if (canonical.type === 'user.question.required') {
+      void this.ctx.questionBridge?.handleQuestionRequired?.(canonical)?.catch?.(() => {})
+      return
+    }
     if (canonical.type === 'tool.approval.required') {
       void this.ctx.approvalBridge?.handleApprovalRequired(canonical).catch(() => {})
       return
@@ -271,6 +296,7 @@ class OpenCodeSessionRuntime {
   /** Settle all in-flight approvals and Host Tools before closing the turn (B2.2/B2.3 hard requirement). */
   async _closeTurnAsync(reason) {
     await this.ctx.approvalBridge?.settleAll('cancelled', { turnClosed: true })
+    await this.ctx.questionBridge?.settleAll?.('cancelled', { turnClosed: true })
     const bridge = this.ctx.hostToolBridge
     if (bridge !== undefined) {
       if (reason?.kind !== 'completed') bridge.abortInFlight('turn closing: ' + String(reason?.kind ?? 'unknown'))
@@ -332,6 +358,10 @@ class OpenCodeSessionRuntime {
     } finally {
       this.turnStarting = false
     }
+    const converted = await convertCanonicalInputToOpenCode(input, ctx.facade?.ctx ?? ctx.context, {
+      signal: this.disposeController.signal,
+      staging: ctx.inputStaging,
+    })
     const turn = ++this.turnCounter
     this.activeTurnId = turn
     this.turnClosed = false
@@ -347,7 +377,12 @@ class OpenCodeSessionRuntime {
     const id = 'msg_dsh_' + ctx.dshSessionId + '_' + turn
     let timer
     try {
-      await ctx.client.prompt(ctx.nativeSessionId, { id, text: input.text, delivery: 'steer' }, { signal: this.disposeController.signal })
+      await ctx.client.prompt(ctx.nativeSessionId, {
+        id,
+        text: converted.text,
+        delivery: 'steer',
+        ...(converted.files.length > 0 ? { files: converted.files } : {}),
+      }, { signal: this.disposeController.signal })
       timer = setTimeout(() => {
         void this._closeTurnAsync({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
         void this.interrupt().catch(() => {})
@@ -379,6 +414,7 @@ class OpenCodeSessionRuntime {
       if (ctx.hostToolBridge !== undefined) {
         try { await ctx.hostToolBridge.onTurnEnded() } catch { /* discovery failure is recorded on the bridge */ }
       }
+      try { ctx.inputStaging?.cleanup?.() } catch { /* best effort */ }
     }
   }
 
@@ -388,6 +424,10 @@ class OpenCodeSessionRuntime {
     if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
     if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
     if (this.activeTurnId === null) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Input delivery requires an active turn')
+    const converted = await convertCanonicalInputToOpenCode(input, ctx.facade?.ctx ?? ctx.context, {
+      signal: this.disposeController.signal,
+      staging: ctx.inputStaging,
+    })
     // OpenCode v2.6.7 validates prompt.id with /^msg_/; keep a stable DSH key.
     const id = 'msg_dsh_' + (delivery === 'steer' ? 'steer_' : 'inject_') + ctx.dshSessionId + '_' + this.activeTurnId + '_' + (++this.steerSeq)
     const receipt = Promise.withResolvers()
@@ -401,7 +441,11 @@ class OpenCodeSessionRuntime {
     timer.unref?.()
     try {
       const res = await ctx.client.prompt(ctx.nativeSessionId, {
-        id, text: input.text, delivery, ...(resume === undefined ? {} : { resume }),
+        id,
+        text: converted.text,
+        delivery,
+        ...(resume === undefined ? {} : { resume }),
+        ...(converted.files.length > 0 ? { files: converted.files } : {}),
       }, { signal: this.disposeController.signal })
       const inboxId = res.json?.data?.id ?? id
       item.inboxId = inboxId
@@ -477,7 +521,7 @@ class OpenCodeSessionRuntime {
       throw openCodeError('OPENCODE_EXECUTION_FAILED', 'Interrupt did not settle in-flight Host Tool calls', { details: { elapsedMs: Date.now() - started } })
     }
     if (!ctx.stream.events.slice(since).some((e) => e.type === 'session.execution.interrupted')) {
-      ctx.adapter?.emitCanonical('execution.interrupted', { reason: 'user', requestedBy: 'driver' }, { runtime: 'opencode', type: 'driver.interrupt' })
+      ctx.adapter?.emitCanonical('execution.interrupted', { turnId: String(this.activeTurnId ?? 0), reason: 'user', requestedBy: 'driver' }, { runtime: 'opencode', type: 'driver.interrupt' })
     }
     return { interrupted: true, elapsedMs: Date.now() - started }
   }
@@ -534,6 +578,9 @@ class OpenCodeSessionRuntime {
   }
 
   dispose() {
+    // detach keeps the OpenCode server, stream and native session alive; only
+    // the DSH facade registration is torn down by the external handle.
+    if (this.ctx.detaching === true) return Promise.resolve()
     return this.ctx.dispose()
   }
 
@@ -565,6 +612,7 @@ export function createOpenCodeDriver(options = {}) {
   const driverId = options.driverId ?? OPENCODE_DRIVER_ID
   const runtimeId = options.runtimeId ?? OPENCODE_RUNTIME_ID
   const active = new Map()
+  const detached = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
   const maxParallelToolCalls = options.maxParallelToolCalls ?? 1
   const approvalTimeoutMs = options.approvalTimeoutMs
@@ -677,6 +725,7 @@ export function createOpenCodeDriver(options = {}) {
       }
       const context = new OpenCodeRuntimeContext({
         dshSessionId, driverId, runtimeId, spec, child, port, baseUrl, password, client, stream, nativeSessionId,
+        projectDirectory: cwd,
         modelBinding: modelConfig,
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
@@ -694,6 +743,8 @@ export function createOpenCodeDriver(options = {}) {
       context.stream.onStatus = (status, reason) => {
         if (status === 'disconnected' && !context.disposing && !context.disposed) {
           void Promise.resolve(context.approvalBridge?.settleAll('cancelled', { disconnected: true }))
+            .catch(() => {})
+            .then(() => context.questionBridge?.settleAll?.('cancelled', { disconnected: true }))
             .catch(() => {})
             .then(() => context.runtime?._closeTurn?.({ kind: 'aborted', reason: { kind: 'user' } }))
           context.runtime?._settlePending?.({
@@ -729,6 +780,12 @@ export function createOpenCodeDriver(options = {}) {
         serverPid: context.serverPid,
         port: context.port,
         tempDir: context.spec.tempDir,
+        // Connection contract (stage: in-process detach/reattach). All three
+        // values are derived from the real launch, never fabricated. Cross-
+        // process restore still requires password + data-dir persistence work.
+        runtimeDataDir: context.spec?.env?.XDG_DATA_HOME ?? (context.spec?.tempDir === undefined ? undefined : path.join(context.spec.tempDir, 'data')),
+        projectDirectory: context.projectDirectory ?? context.spec?.cwd,
+        serverEndpoint: 'http://127.0.0.1:' + String(context.port),
         modelBinding: {
           providerId: context.modelBinding.providerId,
           modelId: context.modelBinding.modelId,
@@ -760,6 +817,9 @@ export function createOpenCodeDriver(options = {}) {
         data: inputData,
         prepareMode: inputData === undefined ? 'create' : 'create',
       })
+      context.dshHandle = handle
+      context.creationMeta = meta
+      context.creationAgentOptions = options.agentOptions
       context.attachFacade(handle.agent)
       // B2.3.2: start Host Tool discovery before publishing the session runtime.
       // Failure disposes the whole external context in the catch below.
@@ -769,6 +829,71 @@ export function createOpenCodeDriver(options = {}) {
     } catch (error) {
       await context.dispose()
       throw error
+    }
+  }
+
+  /** Re-publish a live DSH facade over a detached in-process OpenCode runtime. */
+  async function reattachDetached(ownerCtx, parked, inputData, options) {
+    const sessionId = parked.dshSessionId
+    let handle
+    try {
+      handle = await createExternalAgentHandle({
+        loopCtx,
+        ownerCtx,
+        sessionId,
+        meta: parked.creationMeta ?? { cwd: parked.projectDirectory ?? parked.spec?.cwd },
+        agentOptions: parked.creationAgentOptions,
+        source: 'resume',
+        driverRuntime: parked.runtime,
+        driverId,
+        link: buildLink(parked),
+        signal: options?.signal,
+        data: inputData,
+        prepareMode: 'restore',
+      })
+      parked.dshHandle = handle
+      parked.attachFacade(handle.agent)
+      await parked.hostToolBridge.start()
+    } catch (error) {
+      await Promise.resolve(inputData?.close?.()).catch(() => {})
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode reattach failed: ' + String(error?.message ?? error), {
+        details: { sessionId, cause: error?.code },
+      })
+    }
+    detached.delete(sessionId)
+    active.set(sessionId, parked)
+    return { agent: parked.facade, runtime: parked.runtime, link: buildLink(parked), dispose: () => parked.dispose() }
+  }
+
+  /**
+   * In-process detach: tear down the DSH facade but keep the OpenCode server,
+   * SSE stream and native session alive for a later resume() in this process.
+   * Cross-process restore remains unsupported (password and data dir are not
+   * preserved across process lifetimes).
+   */
+  async function detachSession(sessionId) {
+    const live = active.get(sessionId)
+    if (live === undefined || live.facade === undefined) {
+      throw openCodeError('OPENCODE_NOT_ATTACHED', 'OpenCode session is not attached in this process', { details: { sessionId } })
+    }
+    if (live.runtime?.activeTurnId !== null && live.runtime?.activeTurnId !== undefined) {
+      throw openCodeError('OPENCODE_SESSION_BUSY', 'OpenCode session has an active turn and cannot detach', { details: { sessionId } })
+    }
+    live.detaching = true
+    try {
+      if (live.dshHandle !== undefined) await live.dshHandle.dispose()
+      try { await live.approvalBridge?.dispose() } catch { /* ignore */ }
+      try { await live.questionBridge?.dispose() } catch { /* ignore */ }
+      try { await live.hostToolBridge?.dispose() } catch { /* ignore */ }
+      live.facade = undefined
+      active.delete(sessionId)
+      detached.set(sessionId, live)
+      return { detached: true, sessionId, nativeSessionId: live.nativeSessionId, serverPid: live.serverPid }
+    } catch (error) {
+      live.detaching = false
+      throw error
+    } finally {
+      live.detaching = false
     }
   }
 
@@ -782,13 +907,43 @@ export function createOpenCodeDriver(options = {}) {
     async resume(ownerCtx, options, context) {
       const sessionId = options.resumeSessionId
       const live = active.get(sessionId)
-      if (live === undefined || live.facade === undefined) {
+      if (live !== undefined && live.facade !== undefined) {
+        return { agent: live.facade, runtime: live.runtime, link: buildLink(live), dispose: () => live.dispose() }
+      }
+      const parked = detached.get(sessionId)
+      if (parked === undefined) {
         throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode cross-process native session restore is deferred to M3-C', {
           details: { sessionId, linkDriverId: context?.link?.driverId },
         })
       }
-      return { agent: live.facade, runtime: live.runtime, link: buildLink(live), dispose: () => live.dispose() }
+      // Verify the native session actually exists through the API, never by PID.
+      let native
+      try {
+        native = await parked.client.getSession(parked.nativeSessionId)
+      } catch (error) {
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode native session could not be verified: ' + String(error?.message ?? error), {
+          details: { sessionId, nativeSessionId: parked.nativeSessionId },
+        })
+      }
+      const info = native?.json?.data
+      if (info === undefined || info.id !== parked.nativeSessionId) {
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode native session identity mismatch', {
+          details: { sessionId, nativeSessionId: parked.nativeSessionId, observed: info?.id },
+        })
+      }
+      let data
+      try {
+        data = await loopCtx.sessionData.open(sessionId, { mode: 'write', signal: options.signal })
+      } catch (error) {
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resumed SessionData could not be opened: ' + String(error?.message ?? error), {
+          details: { sessionId },
+        })
+      }
+      return reattachDetached(ownerCtx, parked, data, options)
     },
+
+    /** Explicit in-process detach (see detachSession above). Not part of the v0.1 contract. */
+    detachSession,
 
     async createFromData(ownerCtx, data, options, context) {
       if (options?.mode === 'restore') {
@@ -804,14 +959,20 @@ export function createOpenCodeDriver(options = {}) {
     },
 
     async dispose() {
-      const contexts = [...active.values()]
+      const contexts = [...active.values(), ...detached.values()]
       active.clear()
+      detached.clear()
       await Promise.allSettled(contexts.map((item) => item.dispose()))
     },
 
     /** Diagnostics used by tests; not part of the Driver contract. */
     inspect() {
-      return { activeSessions: active.size, driverId, runtimeId, sessions: [...active.values()].map((item) => item.runtime.snapshot()) }
+      return {
+        activeSessions: active.size,
+        detachedSessions: detached.size,
+        driverId, runtimeId,
+        sessions: [...active.values()].map((item) => item.runtime.snapshot()),
+      }
     },
   }
 }

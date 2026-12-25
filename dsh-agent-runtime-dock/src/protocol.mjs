@@ -213,6 +213,7 @@ const CAPABILITY_SCHEMA = Object.freeze({
   lifecycle: {
     interrupt: 'boolean',
     steer: 'boolean',
+    inject: 'boolean',
     followupQueue: 'boolean',
     maintenance: 'boolean',
     cancelOnDispose: 'boolean',
@@ -225,9 +226,30 @@ const CAPABILITY_SCHEMA = Object.freeze({
     redaction: 'boolean',
     uiActivityProjection: 'boolean',
   },
+  interaction: {
+    steerModes: ['none', 'current-turn', 'cross-turn'],
+    questionModes: ['none', 'blocking', 'timed'],
+  },
+  transcript: {
+    alignment: ['partial', 'aligned'],
+    independentRebuild: 'boolean',
+  },
+  extension: {
+    hostToolBridge: ['none', 'declared', 'full'],
+    hooks: ['none', 'partial', 'full'],
+    mcpServers: ['none', 'partial', 'full'],
+    plugins: ['none', 'partial', 'full'],
+  },
 })
 
-const OPTIONAL_CAPABILITY_FIELDS = new Set(['models.effort', 'input.mediaTypes'])
+const OPTIONAL_CAPABILITY_GROUPS = new Set(['interaction', 'transcript', 'extension'])
+const OPTIONAL_CAPABILITY_FIELDS = new Set([
+  'models.effort', 'input.mediaTypes', 'lifecycle.inject',
+  'interaction.steerModes', 'interaction.questionModes',
+  'transcript.alignment', 'transcript.independentRebuild',
+  'extension.hostToolBridge', 'extension.hooks',
+  'extension.mcpServers', 'extension.plugins',
+])
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -263,6 +285,7 @@ export function validateCapabilities(capabilities) {
   for (const [group, fields] of Object.entries(CAPABILITY_SCHEMA)) {
     const value = capabilities[group]
     if (!isPlainObject(value)) {
+      if (value === undefined && OPTIONAL_CAPABILITY_GROUPS.has(group)) continue
       pushIssue(issues, `capabilities.${group}`, 'must be an object')
       continue
     }
@@ -284,7 +307,7 @@ export function validateCapabilities(capabilities) {
     }
   }
   for (const key of Object.keys(capabilities)) {
-    if (!(key in CAPABILITY_SCHEMA)) {
+    if (!(key in CAPABILITY_SCHEMA) && !(OPTIONAL_CAPABILITY_GROUPS.has(key) && capabilities[key] === undefined)) {
       pushIssue(issues, `capabilities.${key}`, 'is not a contract capability group')
     }
   }
@@ -302,6 +325,44 @@ export function validateCapabilities(capabilities) {
     pushIssue(issues, 'capabilities.input.text', 'must be true for any driver')
   }
   return issues
+}
+
+/**
+ * Tri-state capability declaration: supported / partial / unsupported.
+ * Derived from declared capabilities plus an optional verified-evidence map so
+ * that UI and conformance gates never rely on empty implementations claiming support.
+ * @param {unknown} capabilities
+ * @param {Record<string, "supported" | "partial" | "unsupported">} [evidence]
+ */
+export function capabilityState(capabilities, evidence = {}) {
+  if (!isPlainObject(capabilities)) return { supported: [], partial: [], unsupported: [] }
+  const flags = [
+    'session.create', 'session.resume', 'session.createFromData',
+    'tools.hostBridge', 'tools.nativeTools', 'tools.parallelCalls', 'tools.additionalContexts',
+    'permissions.approval', 'permissions.callIdCorrelation', 'permissions.policyMapping', 'permissions.userQuestions',
+    'input.text', 'input.images', 'input.attachments',
+    'models.selection', 'models.dynamicDirectory', 'models.effort',
+    'lifecycle.interrupt', 'lifecycle.steer', 'lifecycle.inject',
+    'lifecycle.followupQueue', 'lifecycle.maintenance', 'lifecycle.cancelOnDispose',
+    'native.configSources', 'native.plugins', 'native.hooks',
+    'native.mcpServers', 'native.redaction', 'native.uiActivityProjection',
+  ]
+  const state = { supported: [], partial: [], unsupported: [] }
+  const add = (bucket, key) => { if (!state[bucket].includes(key)) state[bucket].push(key) }
+  for (const key of flags) {
+    const [group, field] = key.split('.')
+    const value = capabilities[group]?.[field]
+    const override = evidence[key]
+    const level = override ?? (value === true ? 'supported'
+      : value === 'full' ? 'supported'
+      : value === 'declared' ? 'partial'
+      : 'unsupported')
+    add(level in state ? level : 'unsupported', key)
+  }
+  for (const [key, level] of Object.entries(evidence)) {
+    if (!flags.includes(key) && level in state) add(level, key)
+  }
+  return state
 }
 
 /**
@@ -628,15 +689,101 @@ export function normalizeCanonicalEvent(input, context) {
   return envelope
 }
 
+const CANONICAL_TOOL_ORIGINS = Object.freeze(['host', 'native'])
+const CANONICAL_STEER_MODES = Object.freeze(['steer', 'inject'])
+const CANONICAL_STEER_STATUSES = Object.freeze(['acknowledged', 'rejected', 'timed-out', 'cancelled'])
+const CANONICAL_APPROVAL_OUTCOMES = Object.freeze(['allowed-once', 'rejected', 'cancelled', 'unavailable'])
+
+function isContentBlockArray(value) {
+  return Array.isArray(value) && value.every((block) => isPlainObject(block) && typeof block.type === 'string')
+}
+
 /**
- * Validate a canonical envelope. Returns { ok, issues }; never throws.
+ * Payload-field validation for the canonical events currently emitted by the
+ * Claude and OpenCode drivers. Only required fields and their types are checked;
+ * extra fields are allowed (drivers add correlation/diagnostic fields).
+ */
+const CANONICAL_EVENT_PAYLOAD_VALIDATORS = Object.freeze({
+  'agent.message.completed'(payload, issues) {
+    if (!isNonEmptyString(payload.itemId)) pushIssue(issues, 'payload.itemId', 'must be a non-empty string')
+    if (!isContentBlockArray(payload.content)) pushIssue(issues, 'payload.content', 'must be an array of ContentBlock objects')
+  },
+  'tool.started'(payload, issues) {
+    if (!CANONICAL_TOOL_ORIGINS.includes(payload.origin)) pushIssue(issues, 'payload.origin', "must be 'host' or 'native'")
+    if (!isNonEmptyString(payload.callId)) pushIssue(issues, 'payload.callId', 'must be a non-empty string')
+    if (!isNonEmptyString(payload.toolName)) pushIssue(issues, 'payload.toolName', 'must be a non-empty string')
+  },
+  'tool.completed'(payload, issues) {
+    if (!CANONICAL_TOOL_ORIGINS.includes(payload.origin)) pushIssue(issues, 'payload.origin', "must be 'host' or 'native'")
+    if (!isNonEmptyString(payload.callId)) pushIssue(issues, 'payload.callId', 'must be a non-empty string')
+    if (!isNonEmptyString(payload.toolName)) pushIssue(issues, 'payload.toolName', 'must be a non-empty string')
+    if (payload.isError !== false) pushIssue(issues, 'payload.isError', 'tool.completed requires isError: false')
+    if (!isContentBlockArray(payload.content)) pushIssue(issues, 'payload.content', 'must be an array of ContentBlock objects')
+  },
+  'tool.failed'(payload, issues) {
+    if (!CANONICAL_TOOL_ORIGINS.includes(payload.origin)) pushIssue(issues, 'payload.origin', "must be 'host' or 'native'")
+    if (!isNonEmptyString(payload.callId)) pushIssue(issues, 'payload.callId', 'must be a non-empty string')
+    if (!isNonEmptyString(payload.toolName)) pushIssue(issues, 'payload.toolName', 'must be a non-empty string')
+    if (!isPlainObject(payload.error) || typeof payload.error.message !== 'string') {
+      pushIssue(issues, 'payload.error', 'must be an object with string message')
+    }
+  },
+  'input.steered'(payload, issues) {
+    if (!isNonEmptyString(payload.turnId)) pushIssue(issues, 'payload.turnId', 'must be a non-empty string')
+    if (!Number.isSafeInteger(payload.steerSeq) || payload.steerSeq < 0) pushIssue(issues, 'payload.steerSeq', 'must be a non-negative integer')
+    if (!CANONICAL_STEER_MODES.includes(payload.mode)) pushIssue(issues, 'payload.mode', "must be 'steer' or 'inject'")
+    if (!CANONICAL_STEER_STATUSES.includes(payload.status)) pushIssue(issues, 'payload.status', 'must be a canonical steer status')
+  },
+  'execution.interrupted'(payload, issues) {
+    if (!isNonEmptyString(payload.turnId)) pushIssue(issues, 'payload.turnId', 'must be a non-empty string')
+    if (!isNonEmptyString(payload.reason)) pushIssue(issues, 'payload.reason', 'must be a non-empty string')
+  },
+  'user.question.required'(payload, issues) {
+    if (!isNonEmptyString(payload.requestId)) pushIssue(issues, 'payload.requestId', 'must be a non-empty string')
+    if (!Array.isArray(payload.questions) || payload.questions.length === 0) {
+      pushIssue(issues, 'payload.questions', 'must be a non-empty array')
+      return
+    }
+    payload.questions.forEach((question, index) => {
+      const base = 'payload.questions[' + index + ']'
+      if (!isPlainObject(question)) { pushIssue(issues, base, 'must be an object'); return }
+      if (!isNonEmptyString(question.question)) pushIssue(issues, base + '.question', 'must be a non-empty string')
+      if (question.id !== undefined && !isNonEmptyString(question.id)) pushIssue(issues, base + '.id', 'must be a non-empty string when present')
+      if (question.options !== undefined) {
+        if (!Array.isArray(question.options)) pushIssue(issues, base + '.options', 'must be an array')
+        else question.options.forEach((option, oi) => {
+          if (!isPlainObject(option) || !isNonEmptyString(option.label)) pushIssue(issues, base + '.options[' + oi + '].label', 'must be a non-empty string')
+        })
+      }
+    })
+  },
+  'tool.approval.required'(payload, issues) {
+    if (!isNonEmptyString(payload.requestId)) pushIssue(issues, 'payload.requestId', 'must be a non-empty string')
+    if (!CANONICAL_TOOL_ORIGINS.includes(payload.origin)) pushIssue(issues, 'payload.origin', "must be 'host' or 'native'")
+    if (!isNonEmptyString(payload.toolName)) pushIssue(issues, 'payload.toolName', 'must be a non-empty string')
+  },
+  'tool.approval.resolved'(payload, issues) {
+    if (!isNonEmptyString(payload.requestId)) pushIssue(issues, 'payload.requestId', 'must be a non-empty string')
+    if (!CANONICAL_TOOL_ORIGINS.includes(payload.origin)) pushIssue(issues, 'payload.origin', "must be 'host' or 'native'")
+    if (!CANONICAL_APPROVAL_OUTCOMES.includes(payload.outcome)) pushIssue(issues, 'payload.outcome', 'must be a canonical approval outcome')
+  },
+  'turn.completed'(payload, issues) {
+    if (!Number.isSafeInteger(payload.turn) || payload.turn < 0) pushIssue(issues, 'payload.turn', 'must be a non-negative integer')
+    if (!isPlainObject(payload.reason) || typeof payload.reason.kind !== 'string') pushIssue(issues, 'payload.reason', 'must be an object with string kind')
+  },
+})
+
+
+/**
+ * Validate a canonical envelope and its payload fields. Returns { ok, issues }; never throws.
+ * On failure the result carries code/eventType/validationErrors (in addition to the legacy issues array).
  * @param {unknown} envelope
  */
 export function validateCanonicalEvent(envelope) {
   const issues = []
   if (!isPlainObject(envelope)) {
     pushIssue(issues, 'envelope', 'must be an object')
-    return { ok: false, issues }
+    return invalidCanonicalResult(issues, null)
   }
   if (envelope.version !== 1) pushIssue(issues, 'version', 'must be 1')
   if (!isNonEmptyString(envelope.eventId)) pushIssue(issues, 'eventId', 'must be a non-empty string')
@@ -662,7 +809,23 @@ export function validateCanonicalEvent(envelope) {
   }
   if (!isPlainObject(envelope.payload)) pushIssue(issues, 'payload', 'must be an object')
   if (envelope.native !== undefined) validateNativeRef(envelope.native, issues)
-  return { ok: issues.length === 0, issues }
+  if (isPlainObject(envelope.payload) && isCanonicalEventType(envelope.type)) {
+    const validator = CANONICAL_EVENT_PAYLOAD_VALIDATORS[envelope.type]
+    if (validator !== undefined) validator(envelope.payload, issues)
+  }
+  if (issues.length === 0) return { ok: true, issues: [] }
+  return invalidCanonicalResult(issues, typeof envelope.type === 'string' ? envelope.type : null)
+}
+
+/** Structured canonical-event validation failure (CANONICAL_EVENT_INVALID). */
+function invalidCanonicalResult(issues, eventType) {
+  return {
+    ok: false,
+    issues,
+    code: 'CANONICAL_EVENT_INVALID',
+    eventType,
+    validationErrors: issues.map((issue) => ({ path: issue.path, message: issue.message, code: issue.code ?? 'INVALID' })),
+  }
 }
 
 /**

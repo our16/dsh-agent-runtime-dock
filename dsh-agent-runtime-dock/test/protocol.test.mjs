@@ -383,7 +383,7 @@ test('normalizeCanonicalEvent: rejects invalid context, payload and native refer
 
 test('validateCanonicalEvent: reports every envelope violation; assert throws DriverInvalidError', () => {
   const envelope = normalizeCanonicalEvent(
-    { type: 'tool.completed', payload: { origin: 'host' } },
+    { type: 'tool.completed', payload: { origin: 'host', callId: 'call_1', toolName: 'read', isError: false, content: [{ type: 'text', text: 'ok' }] } },
     EVENT_CONTEXT,
   )
   assert.deepEqual(validateCanonicalEvent(envelope), { ok: true, issues: [] })

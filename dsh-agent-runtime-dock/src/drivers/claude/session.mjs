@@ -8,10 +8,11 @@
  * is still unsettled.
  */
 
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { randomUUID } from 'node:crypto'
 import { DriverCapabilityUnsupportedError } from '../../errors.mjs'
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
+import { convertCanonicalInputToClaudeBlocks, toCanonicalUserMessage } from './input-adapter.mjs'
 import { summarizeClaudeModelBinding } from './model-binding.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
@@ -19,14 +20,10 @@ const DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS = 15_000
 const PUMP_SETTLE_TIMEOUT_MS = 1500
 const CANCEL_SETTLE_TIMEOUT_MS = 2000
 const INTERRUPT_CALL_TIMEOUT_MS = 1500
+const DEFAULT_STEER_TIMEOUT_MS = 30_000
 
 function sleep(ms) {
   return new Promise((resolve) => { const timer = setTimeout(resolve, ms); timer.unref?.() })
-}
-
-function toUserMessage(input) {
-  if (input !== null && typeof input === 'object' && input.role === 'user' && Array.isArray(input.content)) return input
-  return createUserMessage({ content: [{ type: 'text', text: String(input?.text ?? '') }], source: { kind: 'user' } })
 }
 
 function canceledError(message = 'Claude runtime is disposed') {
@@ -53,6 +50,9 @@ export class ClaudeSessionRuntime {
     this.interruptPromise = undefined
     this.cancelPromise = undefined
     this.stopPromise = undefined
+    this.steerSeq = 0
+    this.steerTimeoutMs = options.steerTimeoutMs ?? DEFAULT_STEER_TIMEOUT_MS
+    this.interactions = new Map()
     context.onCanonical = (canonical) => this._onCanonical(canonical)
   }
 
@@ -197,6 +197,7 @@ export class ClaudeSessionRuntime {
         await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true })
         await this._disposeHostToolTurn()
         const interrupted = ctx.adapter?.state?.interrupted === true
+        this._settleInteractions(interrupted || ctx.disposing || ctx.disposed ? 'cancelled' : 'failed', { turnEnding: true })
         if (ctx.disposing || ctx.disposed || interrupted) {
           const reason = ctx.adapter?.state?.cancelReason
             ?? (ctx.disposing || ctx.disposed ? { kind: 'disposed' } : { kind: 'user' })
@@ -230,6 +231,7 @@ export class ClaudeSessionRuntime {
   _closeTurn(reason) {
     if (this.activeTurnId === null || this.turnClosed) return
     this.turnClosed = true
+    this._settleInteractions('cancelled', { turnEnding: true, reason })
     const ctx = this.ctx
     const turn = this.activeTurnId
     if (!this.turnCompletedByEvent) {
@@ -254,6 +256,18 @@ export class ClaudeSessionRuntime {
     if (this.activeTurnId !== null) {
       throw claudeError('CLAUDE_EXECUTION_FAILED', 'An active turn already exists for this session')
     }
+    const abortController = new AbortController()
+    const canonicalMessage = toCanonicalUserMessage(input?.message ?? input?.text ?? '')
+    let content
+    try {
+      content = await convertCanonicalInputToClaudeBlocks(canonicalMessage, ctx.facade?.ctx ?? ctx.context, {
+        signal: abortController.signal,
+      })
+    } catch (error) {
+      throw error instanceof DriverCapabilityUnsupportedError
+        ? error
+        : claudeError('CLAUDE_INPUT_INVALID', 'Claude input conversion failed: ' + String(error?.message ?? error), { cause: error })
+    }
     const turn = ++this.turnCounter
     this.activeTurnId = turn
     this.turnClosed = false
@@ -262,12 +276,13 @@ export class ClaudeSessionRuntime {
     this.interruptPromise = undefined
     this.cancelPromise = undefined
     this.stopPromise = undefined
+    this.steerSeq = 0
+    this.interactions.clear()
     ctx.adapter?.beginTurn(turn)
-    ctx.projection.beginTurn(turn, toUserMessage(input?.message ?? input?.text ?? ''))
+    ctx.projection.beginTurn(turn, canonicalMessage)
     this.pendingTurn = Promise.withResolvers()
     void this.pendingTurn.promise.catch(() => {})
     this.turnDone = Promise.withResolvers()
-    const abortController = new AbortController()
     this.turnAbortController = abortController
     let hostToolTurn
     let timer
@@ -286,7 +301,7 @@ export class ClaudeSessionRuntime {
       // turns resume that same native session so conversation history continues.
       const resume = ctx.sessionEstablished ? ctx.nativeSessionId : undefined
       record = await ctx.sdkClient.startQuery({
-        text: input.text,
+        content,
         turn,
         abortController,
         sessionId: resume === undefined ? ctx.nativeSessionId : undefined,
@@ -295,7 +310,7 @@ export class ClaudeSessionRuntime {
         ...(modelLaunch.effort === undefined ? {} : { effort: modelLaunch.effort }),
         ...(modelLaunch.thinking === undefined ? {} : { thinking: modelLaunch.thinking }),
         env: modelLaunch.env,
-        mcpServers: hostToolTurn.mcpServers,
+        mcpServers: { ...(ctx.configuredMcpServers ?? {}), ...(hostToolTurn.mcpServers ?? {}) },
         allowedTools: hostToolTurn.allowedTools,
         canUseTool: (toolName, toolInput, options) => ctx.approvalBridge.canUseTool(toolName, toolInput, options),
       })
@@ -314,6 +329,7 @@ export class ClaudeSessionRuntime {
         void (async () => {
           await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true, timeout: true })
           await this._disposeHostToolTurn()
+          this._settleInteractions('timed-out', { turnEnding: true, timeout: true })
           this._settlePending({
             ok: false,
             reason: { kind: 'error', error },
@@ -351,6 +367,7 @@ export class ClaudeSessionRuntime {
     } finally {
       clearTimeout(timer)
       await this._disposeHostToolTurn()
+      this._settleInteractions('cancelled', { turnEnding: true })
       this.pendingTurn = undefined
       this.queryRecord = undefined
       this.turnAbortController = undefined
@@ -483,18 +500,132 @@ export class ClaudeSessionRuntime {
     return { cancelled: true, cause: abortReason, elapsedMs: Date.now() - started }
   }
 
-  /** Claude L1 does not accept mid-turn steer input; never silently drop it. */
-  steer() {
-    throw new DriverCapabilityUnsupportedError('Claude Driver does not support mid-turn steer input in L1', {
-      details: { driverId: this.ctx.driverId, capability: 'lifecycle.steer' },
-    })
+  /**
+   * Steer the current active turn only (priority "now"). Never opens or reuses a
+   * cross-turn query. Rejects explicitly when no query is live or the turn ends
+   * before the SDK acknowledges the pushed SDKUserMessage.
+   */
+  async steer(input) {
+    return this._deliverInteraction(input, 'steer')
   }
 
-  /** Claude L1 does not accept mid-turn inject input; never silently drop it. */
-  inject() {
-    throw new DriverCapabilityUnsupportedError('Claude Driver does not support mid-turn inject input in L1', {
-      details: { driverId: this.ctx.driverId, capability: 'lifecycle.steer' },
+  /**
+   * Inject context into the current active turn only (priority "later"). Does
+   * not wake an idle session and never intrudes on a later turn's query.
+   */
+  async inject(input) {
+    return this._deliverInteraction(input, 'inject')
+  }
+
+  async _deliverInteraction(input, mode) {
+    const ctx = this.ctx
+    if (ctx.disposing || ctx.disposed) throw canceledError()
+    const capability = mode === 'steer' ? 'lifecycle.steer' : 'lifecycle.inject'
+    if (this.activeTurnId === null || this.turnClosed || this.queryRecord === undefined
+      || this.queryRecord.promptStream === undefined || typeof this.queryRecord.promptStream.push !== 'function') {
+      throw new DriverCapabilityUnsupportedError(`Claude ${mode} requires the current active turn with a live prompt stream`, {
+        details: { driverId: ctx.driverId, capability, activeTurnId: this.activeTurnId },
+      })
+    }
+    const turnId = this.activeTurnId
+    if (input?.turnId !== undefined && String(input.turnId) !== String(turnId)) {
+      throw new DriverCapabilityUnsupportedError(`Claude ${mode} is scoped to the current active turn`, {
+        details: { driverId: ctx.driverId, capability, turnId: input.turnId, activeTurnId: turnId },
+      })
+    }
+    if (input?.signal?.aborted === true) throw canceledError('Claude interaction signal is already aborted')
+    const canonicalMessage = toCanonicalUserMessage(input?.message ?? input?.text ?? '')
+    const blocks = await convertCanonicalInputToClaudeBlocks(canonicalMessage, ctx.facade?.ctx ?? ctx.context, {
+      signal: input?.signal ?? this.turnAbortController?.signal,
     })
+    if (this.activeTurnId !== turnId || this.turnClosed || this.queryRecord === undefined) {
+      throw new DriverCapabilityUnsupportedError(`Claude ${mode} target turn ended before delivery`, {
+        details: { driverId: ctx.driverId, capability, activeTurnId: this.activeTurnId },
+      })
+    }
+    const steerSeq = ++this.steerSeq
+    const requestId = typeof input?.requestId === 'string' && input.requestId.length > 0 ? input.requestId : randomUUID()
+    const deadlineMs = Number.isFinite(input?.deadlineMs) && input.deadlineMs > 0 ? input.deadlineMs : this.steerTimeoutMs
+    const priority = mode === 'steer' ? 'now' : 'later'
+    const entry = {
+      requestId, turnId, steerSeq, mode, priority, status: 'delivering',
+      createdAt: Date.now(), deadline: Date.now() + deadlineMs, deadlineMs,
+    }
+    this.interactions.set(requestId, entry)
+    let timer
+    let onAbort
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(claudeError('CLAUDE_STEER_TIMEOUT', `Claude ${mode} was not acknowledged before its deadline`, {
+          details: { driverId: ctx.driverId, requestId, turnId, steerSeq, mode, deadlineMs },
+        }))
+      }, deadlineMs)
+      timer.unref?.()
+    })
+    const aborted = new Promise((_, reject) => {
+      onAbort = () => reject(canceledError(`Claude ${mode} was cancelled before delivery`))
+      input?.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    try {
+      await Promise.race([
+        this.queryRecord.promptStream.push(blocks, {
+          priority,
+          origin: { kind: 'human' },
+          metadata: { requestId, turnId, steerSeq, mode },
+        }),
+        deadline,
+        aborted,
+      ])
+      entry.status = 'delivered'
+      entry.deliveredAt = Date.now()
+      ctx.adapter?.emitCanonical('input.steered', {
+        turnId: String(turnId), steerSeq, mode, status: 'acknowledged',
+        requestId, priority, message: canonicalMessage,
+        origin: 'human', delivery: { priority, acknowledged: true },
+      }, { runtime: 'claude-code', type: 'input.steered', id: requestId })
+      return {
+        delivered: true, requestId, turnId, steerSeq, mode, priority, message: canonicalMessage,
+        delivery: { priority, origin: 'human', acknowledged: true },
+      }
+    } catch (error) {
+      if (entry.status === 'delivering') {
+        entry.status = error?.code === 'CLAUDE_STEER_TIMEOUT' ? 'timed-out' : 'cancelled'
+        entry.error = String(error?.message ?? error)
+        entry.settledAt = Date.now()
+        try { this.queryRecord?.promptStream?.cancelPending?.((metadata) => metadata?.requestId === requestId) } catch { /* ignore */ }
+        try {
+          ctx.adapter?.emitCanonical('driver.raw', { nativeType: 'driver.interaction.settled' }, {
+            runtime: 'claude-code', type: 'driver.interaction.settled', id: requestId,
+            raw: { requestId, turnId, steerSeq, mode, status: entry.status },
+          })
+        } catch { /* contained */ }
+      }
+      if (error?.code === 'CLAUDE_STEER_TIMEOUT') throw error
+      if (error instanceof DriverCapabilityUnsupportedError) throw error
+      throw new DriverCapabilityUnsupportedError(`Claude ${mode} could not be delivered to the active turn: ` + String(error?.message ?? error), {
+        details: { driverId: ctx.driverId, capability, requestId, turnId, steerSeq, activeTurnId: this.activeTurnId },
+      })
+    } finally {
+      clearTimeout(timer)
+      if (input?.signal !== undefined && onAbort !== undefined) input.signal.removeEventListener('abort', onAbort)
+    }
+  }
+
+  /** Settle any not-yet-acknowledged mid-turn interactions; never leave them pending. */
+  _settleInteractions(status = 'cancelled', detail = {}) {
+    for (const [requestId, entry] of this.interactions) {
+      if (entry.status !== 'delivering') continue
+      try { this.queryRecord?.promptStream?.cancelPending?.((metadata) => metadata?.requestId === requestId) } catch { /* ignore */ }
+      entry.status = status
+      entry.settledAt = Date.now()
+      entry.settleReason = detail?.reason?.kind ?? status
+      try {
+        this.ctx.adapter?.emitCanonical('driver.raw', { nativeType: 'driver.interaction.settled' }, {
+          runtime: 'claude-code', type: 'driver.interaction.settled', id: requestId,
+          raw: { requestId, turnId: entry.turnId, steerSeq: entry.steerSeq, mode: entry.mode, status },
+        })
+      } catch { /* contained */ }
+    }
   }
 
   cancelForDispose() {
@@ -520,6 +651,8 @@ export class ClaudeSessionRuntime {
       observedVersion: this.ctx.observedVersion,
       observedModel: this.ctx.observedModel,
       modelBinding: summarizeClaudeModelBinding(this.ctx.modelBinding) ?? null,
+      steerSeq: this.steerSeq,
+      interactions: [...this.interactions.values()].map((entry) => ({ ...entry })),
     }
   }
 }

@@ -24,6 +24,8 @@ import {
 import { ClaudeSdkClient } from './sdk-client.mjs'
 import { ClaudeDshEventProjection, ClaudeEventAdapter } from './event-adapter.mjs'
 import { ClaudeApprovalBridge } from './approval-bridge.mjs'
+import { ClaudeQuestionBridge } from './question-bridge.mjs'
+import { resolveClaudeExtensions } from './extensions.mjs'
 import { ClaudeSessionRuntime } from './session.mjs'
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import {
@@ -53,6 +55,7 @@ class ClaudeRuntimeContext {
     this.modelConfig = input.modelConfig
     this.manager = input.manager
     this.extraEnv = input.extraEnv ?? {}
+    this.configuredMcpServers = input.configuredMcpServers ?? {}
     this.model = input.modelBinding?.model?.modelId
     this.sdkClient = input.sdkClient
     this.approvalService = input.approvalService
@@ -64,6 +67,8 @@ class ClaudeRuntimeContext {
     this.projection = undefined
     this.adapter = undefined
     this.approvalBridge = undefined
+    this.questionBridge = undefined
+    this.questionTimeoutMs = input.questionTimeoutMs
     this.hostToolTurn = undefined
     this.runtime = undefined
     this.link = undefined
@@ -90,6 +95,13 @@ class ClaudeRuntimeContext {
       autoBoundaries: true,
       onCanonical: this.onCanonical,
     })
+    this.questionBridge = new ClaudeQuestionBridge({
+      ctx: facade.ctx ?? this.context,
+      agent: facade,
+      adapter: this.adapter,
+      dshSessionId: this.dshSessionId,
+      timeoutMs: this.questionTimeoutMs,
+    })
     this.approvalBridge = new ClaudeApprovalBridge({
       adapter: this.adapter,
       facade,
@@ -98,6 +110,7 @@ class ClaudeRuntimeContext {
       dshSessionId: this.dshSessionId,
       nativeSessionId: this.nativeSessionId,
       timeoutMs: this.approvalTimeoutMs,
+      questionBridge: this.questionBridge,
     })
     return this
   }
@@ -162,6 +175,7 @@ class ClaudeRuntimeContext {
       ])
     }
     try { await this.approvalBridge?.dispose() } catch { /* ignore */ }
+    try { await this.questionBridge?.dispose() } catch { /* ignore */ }
     try { await this.sdkClient?.close() } catch { /* ignore */ }
     this.disposed = true
     try { this.onDisposed?.() } catch { /* ignore */ }
@@ -245,6 +259,8 @@ export function createClaudeDriver(options = {}) {
     ? options.queryOptions
     : {}
   const extraEnv = extractClaudeExtraEnv(rawQueryOptions.env)
+  const steerTimeoutMs = options.steerTimeoutMs ?? rawQueryOptions.steerTimeoutMs
+  const questionTimeoutMs = options.questionTimeoutMs ?? rawQueryOptions.questionTimeoutMs
   const defaults = {
     cwd: undefined,
     permissionMode: options.permissionMode ?? 'default',
@@ -260,6 +276,8 @@ export function createClaudeDriver(options = {}) {
   delete defaults.effort
   delete defaults.thinking
   delete defaults.env
+  delete defaults.steerTimeoutMs
+  delete defaults.questionTimeoutMs
 
   async function createForSession(ownerCtx, sessionOptions, inputData) {
     const dshSessionId = sessionOptions.sessionId ?? inputData?.header?.id
@@ -306,6 +324,13 @@ export function createClaudeDriver(options = {}) {
     let handle
     let bindingFlushed = false
     try {
+      const configuredExtensions = resolveClaudeExtensions({
+        settingSources: defaults.settingSources,
+        hooks: defaults.hooks,
+        mcpServers: defaults.mcpServers,
+        plugins: defaults.plugins,
+        cwd,
+      })
       await sdkClient.start()
       const nativeSessionId = randomUUID()
       context = new ClaudeRuntimeContext({
@@ -319,13 +344,16 @@ export function createClaudeDriver(options = {}) {
         manager,
         extraEnv,
         sdkClient,
+        configuredMcpServers: configuredExtensions.mcpServers ?? {},
         approvalService: loopCtx.approval,
         approvalTimeoutMs,
+        questionTimeoutMs,
         context: loopCtx,
         onDisposed: () => active.delete(dshSessionId),
       })
       const runtime = new ClaudeSessionRuntime(context, {
         executionTimeoutMs,
+        ...(steerTimeoutMs === undefined ? {} : { steerTimeoutMs }),
         ...(hostToolDrainTimeoutMs === undefined ? {} : { hostToolDrainTimeoutMs }),
         ...(hostToolMaxParallelToolCalls === undefined ? {} : { hostToolMaxParallelToolCalls }),
       })
@@ -496,6 +524,13 @@ export function createClaudeDriver(options = {}) {
           try { sessionOptions?.onStderr?.(chunk) } catch { /* contained */ }
         },
       })
+      const configuredExtensions = resolveClaudeExtensions({
+        settingSources: defaults.settingSources,
+        hooks: defaults.hooks,
+        mcpServers: defaults.mcpServers,
+        plugins: defaults.plugins,
+        cwd,
+      })
       await sdkClient.start()
       context = new ClaudeRuntimeContext({
         dshSessionId: sessionId,
@@ -509,13 +544,16 @@ export function createClaudeDriver(options = {}) {
         manager,
         extraEnv,
         sdkClient,
+        configuredMcpServers: configuredExtensions.mcpServers ?? {},
         approvalService: loopCtx.approval,
         approvalTimeoutMs,
+        questionTimeoutMs,
         context: loopCtx,
         onDisposed: () => active.delete(sessionId),
       })
       const runtime = new ClaudeSessionRuntime(context, {
         executionTimeoutMs,
+        ...(steerTimeoutMs === undefined ? {} : { steerTimeoutMs }),
         ...(hostToolDrainTimeoutMs === undefined ? {} : { hostToolDrainTimeoutMs }),
         ...(hostToolMaxParallelToolCalls === undefined ? {} : { hostToolMaxParallelToolCalls }),
       })

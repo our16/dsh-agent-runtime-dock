@@ -73,33 +73,46 @@ async function createClaudeSession(host, dock, id, meta = { cwd: host.root }) {
 /* Unit contract checks (no host)                                     */
 /* ------------------------------------------------------------------ */
 
-test('M4 Claude manifest: L1 contract valid and capabilities honestly declared', () => {
+test('M4 Claude manifest: L2 contract valid and capabilities honestly declared', () => {
   const manifest = claudeManifest()
   assert.deepEqual(validateDriverManifest(manifest), [])
   assert.equal(manifest.id, CLAUDE_DRIVER_ID)
-  assert.equal(manifest.compatLevel, 'L1')
+  assert.equal(manifest.compatLevel, 'L2')
   assert.equal(manifest.runtime.kind, CLAUDE_RUNTIME_KIND)
-  assert.equal(deriveCompatLevel(manifest.capabilities), 'L1')
+  assert.equal(deriveCompatLevel(manifest.capabilities), 'L2')
   const caps = claudeCapabilities()
   assert.equal(caps.permissions.approval, true)
   assert.equal(caps.tools.hostBridge, 'full')
   assert.equal(caps.tools.parallelCalls, false)
   assert.equal(caps.tools.additionalContexts, false)
   assert.equal(caps.tools.nativeTools, true)
-  assert.equal(caps.lifecycle.steer, false)
+  assert.equal(caps.lifecycle.steer, true)
+  assert.equal(caps.lifecycle.inject, true)
   assert.equal(caps.lifecycle.interrupt, true)
-  assert.equal(caps.permissions.userQuestions, false)
+  assert.equal(caps.permissions.userQuestions, true)
   assert.equal(caps.permissions.callIdCorrelation, true)
-  assert.equal(caps.input.images, false)
-  assert.equal(caps.input.attachments, false)
+  assert.equal(caps.input.images, true)
+  assert.equal(caps.input.attachments, true)
+  assert.ok(caps.input.mediaTypes.includes('image/png'))
+  assert.ok(caps.input.mediaTypes.includes('application/pdf'))
   assert.equal(caps.models.selection, true)
   assert.equal(caps.models.dynamicDirectory, false)
   assert.equal(caps.models.effort, true)
-  assert.equal(deriveCompatLevel(caps), 'L1', 'models capability does not upgrade compatLevel above L1')
+  assert.equal(deriveCompatLevel(caps), 'L2')
   assert.equal(caps.native.mcpServers, false)
   assert.equal(caps.native.hooks, false)
-  assert.equal(manifest.compatLevel, 'L1')
-  assert.equal(deriveCompatLevel(caps), 'L1', 'userQuestions=false keeps derived compatibility at L1')
+  assert.equal(caps.native.configSources, false)
+  assert.equal(caps.native.uiActivityProjection, true)
+  assert.equal(caps.interaction.steerModes, 'current-turn')
+  assert.equal(caps.interaction.questionModes, 'blocking')
+  assert.equal(caps.transcript.alignment, 'aligned')
+  assert.equal(caps.transcript.independentRebuild, true)
+  assert.equal(caps.extension.hostToolBridge, 'full')
+  assert.equal(caps.extension.hooks, 'partial')
+  assert.equal(caps.extension.mcpServers, 'partial')
+  assert.equal(caps.extension.plugins, 'partial')
+  assert.equal(manifest.compatLevel, 'L2')
+  assert.equal(deriveCompatLevel(caps), 'L2', 'userQuestions=true with full host bridge derives L2')
   assert.equal(CLAUDE_SDK_VERSION, '0.3.358')
 })
 
@@ -170,7 +183,7 @@ dshTest('C01 registration/routing: claude driver registered, default native unch
     const ids = dock.listDrivers().map((item) => item.id)
     assert.ok(ids.includes('native'))
     assert.ok(ids.includes('claude'))
-    assert.equal(driver.manifest.compatLevel, 'L1')
+    assert.equal(driver.manifest.compatLevel, 'L2')
     assert.deepEqual(validateDriverManifest(driver.manifest), [])
 
     handle = await createClaudeSession(host, dock, 'sess-claude-c01')
@@ -389,7 +402,7 @@ dshTest('C03 text turn: stream events project to DSH user/assistant/step/turn, n
   }
 })
 
-dshTest('C03 steer/inject/maintenance: unsupported mid-turn input is explicit, never silently dropped', async () => {
+dshTest('C03 steer/inject: current-turn pushable SDKUserMessage stream, priorities, receipts and idle behavior', async () => {
   const gate = Promise.withResolvers()
   const { host, dock, sdk } = await setupHost({
     onCall: async (call) => {
@@ -408,25 +421,54 @@ dshTest('C03 steer/inject/maintenance: unsupported mid-turn input is explicit, n
     handle = await createClaudeSession(host, dock, 'sess-claude-steer')
     handle.agent.followup(host.userMessage('C03 slow turn'))
     assert.ok(await waitFor(() => sdk.calls.length === 1 && handle.agent.status === 'running'))
-    assert.throws(() => handle.agent.steer(host.userMessage('mid-turn steer')), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
-    assert.throws(() => handle.agent.inject(host.userMessage('mid-turn inject')), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
+    assert.equal(extractPromptText(sdk.calls[0].prompts[0]), 'C03 slow turn')
+    handle.agent.steer(host.userMessage('mid-turn steer'))
+    assert.ok(await waitFor(() => sdk.calls[0].prompts.length === 2))
+    handle.agent.inject(host.userMessage('mid-turn inject'))
+    assert.ok(await waitFor(() => sdk.calls[0].prompts.length === 3))
+    const [, steerMsg, injectMsg] = sdk.calls[0].prompts
+    assert.equal(extractPromptText(steerMsg), 'mid-turn steer')
+    assert.equal(extractPromptText(injectMsg), 'mid-turn inject')
+    assert.equal(steerMsg.priority, 'now', 'steer pushes with priority now into the active query')
+    assert.equal(injectMsg.priority, 'later', 'inject pushes with priority later into the active query')
+    assert.deepEqual(steerMsg.origin, { kind: 'human' })
+    assert.deepEqual(injectMsg.origin, { kind: 'human' })
+    const steeredEvents = handle.runtime.ctx.adapter.canonicalEvents.filter((e) => e.type === 'input.steered')
+    assert.equal(steeredEvents.length, 2)
+    assert.deepEqual(steeredEvents.map((e) => e.payload.mode), ['steer', 'inject'])
+    assert.deepEqual(steeredEvents.map((e) => e.payload.priority), ['now', 'later'])
+    assert.deepEqual(steeredEvents.map((e) => e.payload.steerSeq), [1, 2])
+    assert.ok(steeredEvents.every((e) => e.payload.turnId === '1' && e.payload.status === 'acknowledged' && typeof e.payload.requestId === 'string'))
+    const controlSteer = handle.agent.session.snapshotEvents()
+      .filter((e) => e.type === 'plugin:agent-driver/control' && e.data?.canonical === 'input.steered')
+    assert.equal(controlSteer.length, 2)
+    const interactionSnapshot = handle.runtime.snapshot()
+    assert.equal(interactionSnapshot.steerSeq, 2)
+    assert.deepEqual(interactionSnapshot.interactions.map((i) => i.status), ['delivered', 'delivered'])
     assert.throws(() => handle.agent.runMaintenance(async () => {}), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
     // P2: model selection is recorded synchronously; it must not disturb the running turn.
     assert.doesNotThrow(() => handle.agent.model.select({ provider: 'm1-ping', model: 'ping' }))
     gate.resolve()
     await handle.agent.whenIdle()
     assert.equal(sdk.calls.length, 1)
-    assert.equal(sdk.calls[0].prompts.length, 1, 'steer/inject must not reach the SDK prompt stream')
+    assert.equal(sdk.calls[0].prompts.length, 3, 'steer/inject reached the same active query only')
     assert.equal(extractPromptText(sdk.calls[0].prompts[0]), 'C03 slow turn')
     assert.equal(assistantText(handle.agent), 'SLOW_DONE')
     assert.equal(eventsOf(handle.agent, 'turn/end').length, 1)
     assert.deepEqual(eventsOf(handle.agent, 'turn/end')[0].data.reason, { kind: 'completed' })
 
+    // After the turn ends the old prompt stream is closed: a direct runtime steer
+    // must reject and must not reach the next turn's query.
+    await assert.rejects(
+      () => handle.runtime.steer({ message: host.userMessage('late steer') }),
+      (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED',
+    )
     // Steer while idle degenerates to a normal followup in the Facade.
     handle.agent.steer(host.userMessage('idle steer becomes followup'))
     await handle.agent.whenIdle()
     assert.equal(sdk.calls.length, 2)
     assert.equal(extractPromptText(sdk.calls[1].prompts[0]), 'idle steer becomes followup')
+    assert.equal(sdk.calls[1].prompts.length, 1, 'late steer did not leak into the next turn')
   } finally {
     gate.resolve()
     await handle?.dispose?.().catch(() => {})

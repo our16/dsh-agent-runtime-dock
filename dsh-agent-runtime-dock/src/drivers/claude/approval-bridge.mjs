@@ -46,6 +46,7 @@ export class ClaudeApprovalBridge {
     this.mismatches = []
     this.disposed = false
     this.hostToolTurn = undefined
+    this.questionBridge = options.questionBridge
     this.manager = new PendingInteractionManager({
       defaultTimeoutMs: options.timeoutMs ?? 60_000,
       onExpire: (entry) => this._expire(entry),
@@ -134,6 +135,9 @@ export class ClaudeApprovalBridge {
     }
     if (this._isActiveHostToolWireName(toolName)) {
       return { behavior: 'allow' }
+    }
+    if (toolName === 'AskUserQuestion' && this.questionBridge !== undefined) {
+      return this.questionBridge.ask(input, options)
     }
     if (this.approval === undefined || typeof this.approval.request !== 'function') {
       return this._deny('DSH ApprovalService is unavailable')
@@ -258,6 +262,7 @@ export class ClaudeApprovalBridge {
 
   /** Must be awaited before closing a turn so no approval outlives it. */
   async settleAll(status = 'cancelled', response = {}) {
+    try { await this.questionBridge?.settleAll(status) } catch { /* contained */ }
     const entries = await this.manager.settleAll(status, response)
     if (this.inFlight.size > 0) {
       await Promise.race([
@@ -290,13 +295,15 @@ export class ClaudeApprovalBridge {
         bound: this.hostToolTurn !== undefined,
         turn: this.hostToolTurn?.turn ?? null,
       },
+      ...(this.questionBridge === undefined ? {} : { questions: this.questionBridge.snapshot() }),
     }
   }
 
-  dispose() {
+  async dispose() {
     if (this.disposed) return Promise.resolve()
     this.disposed = true
     this.hostToolTurn = undefined
+    try { await this.questionBridge?.dispose() } catch { /* contained */ }
     if (this.onSessionEvent !== undefined) this.context?.off?.('session/event', this.onSessionEvent)
     return this.settleAll('cancelled', { disposed: true })
   }

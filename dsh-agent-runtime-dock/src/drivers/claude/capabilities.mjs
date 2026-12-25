@@ -11,13 +11,17 @@
  * parallelCalls stays false (internal maxParallelToolCalls=1, no parallel tool
  * capability promised), additionalContexts stays false.
  *
- * M4-L2.2 Model Binding P1-P4 adds DSH-bound Session models, next-turn
- * selection/switch and effort mapping verified with the official SDK against
- * a local mock endpoint (no paid call): models.selection=true, models.effort=
- * true, models.dynamicDirectory=false. compatLevel remains L1 because
- * userQuestions stays false. Steer/inject, user questions, images/attachments,
- * native MCP/hooks/plugins and cross-process native session restore remain
- * unsupported.
+ * M4 B/C additions (unit + real DSH host tests with a fake SDK):
+ * - B2 current-turn steer/inject over the per-turn SDKUserMessage prompt
+ *   stream (priority now/later), steerSeq/deadline/receipt + input.steered.
+ * - B3 AskUserQuestion -> shared question bridge -> ctx.userQuestions.ask
+ *   (blocking only; no timed waits), answers written back via canUseTool.
+ * - B4 ordered text/image/file canonical input -> Anthropic content blocks.
+ * - B5 canonical + plugin records rebuildable Transcript/Activity.
+ * - C controlled, config-gated PostToolUse redaction hook, stdio MCP servers
+ *   and local plugins (cwd-confined, whitelist, skipMcpDiscovery) with
+ *   settingSources kept []. native.* stays honest: those are partial
+ *   extension declarations, not Claude Code native defaults.
  */
 
 export const CLAUDE_DRIVER_ID = 'claude'
@@ -30,7 +34,7 @@ export function claudeCapabilities() {
   return {
     session: {
       create: true,
-      // Same-process live reattach is supported; cross-process restore is deferred.
+      // Cross-process restore is implemented (M4-L2.3 resume/createFromData restore); real OS restart remains UNVERIFIED.
       resume: true,
       createFromData: true,
       importNative: false,
@@ -53,12 +57,16 @@ export function claudeCapabilities() {
       approval: true,
       callIdCorrelation: true,
       policyMapping: true,
-      userQuestions: false,
+      userQuestions: true,
     },
     input: {
       text: true,
-      images: false,
-      attachments: false,
+      images: true,
+      attachments: true,
+      mediaTypes: [
+        'image/png', 'image/jpeg', 'image/webp', 'image/gif',
+        'application/pdf', 'text/plain', 'text/markdown', 'application/json',
+      ],
     },
     models: {
       selection: true,
@@ -67,7 +75,8 @@ export function claudeCapabilities() {
     },
     lifecycle: {
       interrupt: true,
-      steer: false,
+      steer: true,
+      inject: true,
       followupQueue: true,
       maintenance: false,
       cancelOnDispose: true,
@@ -78,8 +87,11 @@ export function claudeCapabilities() {
       hooks: false,
       mcpServers: false,
       redaction: false,
-      uiActivityProjection: false,
+      uiActivityProjection: true,
     },
+    interaction: { steerModes: 'current-turn', questionModes: 'blocking' },
+    transcript: { alignment: 'aligned', independentRebuild: true },
+    extension: { hostToolBridge: 'full', hooks: 'partial', mcpServers: 'partial', plugins: 'partial' },
   }
 }
 
@@ -90,13 +102,16 @@ export function claudeManifest(options = {}) {
     displayName: 'Claude Code (Agent SDK)',
     version: options.version ?? '0.1.0',
     contractVersion: '^0.1.0',
-    compatLevel: 'L1',
+    compatLevel: 'L2',
     capabilities: claudeCapabilities(),
     runtime: {
       kind: CLAUDE_RUNTIME_KIND,
       minVersion: '2.1.0',
       testedVersions: [...CLAUDE_TESTED_VERSIONS],
     },
-    permissions: ['session.read', 'session.appendKnown', 'session.pluginRecord', 'approval.request'],
+    permissions: [
+      'session.read', 'session.appendKnown', 'session.pluginRecord', 'approval.request',
+      'tools.list', 'tools.execute', 'userQuestions.ask', 'attachments.read', 'models.read',
+    ],
   }
 }

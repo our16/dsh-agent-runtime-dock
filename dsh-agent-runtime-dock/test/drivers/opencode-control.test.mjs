@@ -64,7 +64,7 @@ test('B2.1 canonical: input.steered, execution.interrupted and duplicate turn.co
   adapter.ingest({ type: 'session.inbox.delivered', id: 'e1', data: { sessionID: 'ses_1', inboxID: 'msg_steer_1' } })
   adapter.ingest({ type: 'session.execution.interrupted', id: 'e2', data: { sessionID: 'ses_1', reason: 'user' } })
   adapter.ingest({ type: 'session.execution.succeeded', id: 'e3', data: { sessionID: 'ses_1' } })
-  assert.deepEqual(canonicalOf(adapter, 'input.steered').map((e) => e.payload), [{ inboxId: 'msg_steer_1', text: 'steer text', delivery: 'steer', ordinal: 1, turn: 1 }])
+  assert.deepEqual(canonicalOf(adapter, 'input.steered').map((e) => e.payload), [{ turnId: '1', steerSeq: 1, mode: 'steer', status: 'acknowledged', inboxId: 'msg_steer_1', text: 'steer text', delivery: 'steer', ordinal: 1, turn: 1 }])
   assert.equal(canonicalOf(adapter, 'execution.interrupted').length, 1)
   assert.equal(canonicalOf(adapter, 'turn.completed').length, 1)
   assert.equal(log.filter((e) => e.type === 'step/start').length, 1, 'steer must not forge a DSH step boundary')

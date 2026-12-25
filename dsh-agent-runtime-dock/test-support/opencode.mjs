@@ -33,7 +33,7 @@ export async function createMockLlm(options = {}) {
         ? body.system
         : Array.isArray(body?.system) ? body.system.map((part) => typeof part === 'string' ? part : part?.text ?? '').join('\n') : ''
       requests.push({
-        method: req.method, url: req.url, model: body?.model, stream: body?.stream,
+        method: req.method, url: req.url, model: body?.model, stream: body?.stream, body,
         promptSnippet: prompt.slice(0, 400),
         credentialMatchesFake: String(req.headers['x-api-key'] ?? '') === FAKE_SECRET || String(req.headers.authorization ?? '') === 'Bearer ' + FAKE_SECRET,
         hasToolResult: (body?.messages ?? []).some((m) => m?.role === 'user' && Array.isArray(m.content) && m.content.some((c) => c?.type === 'tool_result')),

@@ -153,6 +153,7 @@ function nativeCapabilities() {
     lifecycle: {
       interrupt: true,
       steer: true,
+      inject: true,
       followupQueue: true,
       maintenance: true,
       cancelOnDispose: true,
@@ -165,6 +166,9 @@ function nativeCapabilities() {
       redaction: true,
       uiActivityProjection: true,
     },
+    interaction: { steerModes: 'cross-turn', questionModes: 'blocking' },
+    transcript: { alignment: 'aligned', independentRebuild: true },
+    extension: { hostToolBridge: 'full', hooks: 'full', mcpServers: 'full', plugins: 'full' },
   }
 }
 

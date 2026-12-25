@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-runtime-dock",
-  "version": "0.2.0-alpha.0",
+  "version": "1.0.0-alpha.0",
   "description": "DSH Agent Runtime Dock — unified Agent Driver contract, Runtime Management center, DSH model resolver/adapters, single AgentFactory routing, and Native Driver for DeepSeek Harness 0.3",
   "type": "module",
   "private": true,
@@ -25,11 +25,14 @@
     "./drivers/opencode": "./src/drivers/opencode/index.mjs",
     "./drivers/claude": "./src/drivers/claude/index.mjs",
     "./runtime/external-agent-facade": "./src/runtime/external-agent-facade.mjs",
+    "./runtime/*": "./src/runtime/*.mjs",
+    "./client": "./client.js",
     "./package.json": "./package.json"
   },
   "files": [
     "src",
     "ui",
+    "client.js",
     "cordis.patch.yml",
     "README.md"
   ],
@@ -44,6 +47,11 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-settings-agent-loop"]
     }
   },
   "dependencies": {
