@@ -12,6 +12,7 @@ export const CLAUDE_ERROR_CODES = Object.freeze([
   'CLAUDE_CAPABILITY_UNSUPPORTED',
   'CLAUDE_RESUME_FAILED',
   'CLAUDE_APPROVAL_FAILED',
+  'CLAUDE_HOST_TOOL_BRIDGE_FAILED',
 ])
 
 export class ClaudeDriverError extends Error {

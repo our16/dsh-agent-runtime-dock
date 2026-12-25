@@ -13,6 +13,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { createSdkMcpServer as officialCreateSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 
 export function extractPromptText(message) {
   const content = message?.message?.content
@@ -395,6 +396,7 @@ export function createFakeClaudeSdk(fakeOptions = {}) {
   const calls = []
   const sdk = {
     calls,
+    createSdkMcpServer: fakeOptions.createSdkMcpServer ?? officialCreateSdkMcpServer,
     query(input) {
       if (input === null || typeof input !== 'object' || input.prompt === undefined) {
         throw new TypeError('fake Claude SDK query() requires { prompt, options }')

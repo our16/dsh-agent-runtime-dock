@@ -11,8 +11,10 @@
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DriverCapabilityUnsupportedError } from '../../errors.mjs'
 import { claudeError, redactClaudeText } from './errors.mjs'
+import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
+const DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS = 15_000
 const PUMP_SETTLE_TIMEOUT_MS = 1500
 const CANCEL_SETTLE_TIMEOUT_MS = 2000
 const INTERRUPT_CALL_TIMEOUT_MS = 1500
@@ -34,6 +36,10 @@ export class ClaudeSessionRuntime {
   constructor(context, options = {}) {
     this.ctx = context
     this.executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS
+    this.hostToolDrainTimeoutMs = options.hostToolDrainTimeoutMs ?? DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS
+    this.hostToolMaxParallelToolCalls = options.hostToolMaxParallelToolCalls ?? 1
+    this.hostToolTurn = undefined
+    this.lastHostToolSnapshot = undefined
     this.turnCounter = 0
     this.activeTurnId = null
     this.turnClosed = true
@@ -47,6 +53,32 @@ export class ClaudeSessionRuntime {
     this.cancelPromise = undefined
     this.stopPromise = undefined
     context.onCanonical = (canonical) => this._onCanonical(canonical)
+  }
+
+  _createHostToolTurn(turn, abortController) {
+    return new ClaudeHostToolTurn({
+      context: this.ctx.context,
+      facade: this.ctx.facade,
+      dshSessionId: this.ctx.dshSessionId,
+      turn,
+      turnSignal: abortController.signal,
+      createSdkMcpServer: (options) => this.ctx.sdkClient.createSdkMcpServer(options),
+      adapter: this.ctx.adapter,
+      maxParallelToolCalls: this.hostToolMaxParallelToolCalls,
+      drainTimeoutMs: this.hostToolDrainTimeoutMs,
+    })
+  }
+
+  async _disposeHostToolTurn() {
+    const hostTurn = this.hostToolTurn
+    if (hostTurn === undefined) return
+    try { hostTurn.abort() } catch { /* ignore */ }
+    try { await hostTurn.dispose() } catch { /* best effort */ }
+    if (this.hostToolTurn === hostTurn) {
+      this.lastHostToolSnapshot = hostTurn.snapshot()
+      this.hostToolTurn = undefined
+      if (this.ctx.hostToolTurn === hostTurn) this.ctx.hostToolTurn = undefined
+    }
   }
 
   _onCanonical(canonical) {
@@ -139,9 +171,11 @@ export class ClaudeSessionRuntime {
         if (this.activeTurnId !== turn) break
         this._observeMessage(message)
         if (message?.type === 'result') {
-          // Approval settlement must be observed before the result projects
-          // agent.error / turn.completed / turn/end into DSH.
+          // Approval settlement and host-tool quiescence/close must be
+          // observed before the result projects agent.error / turn.completed /
+          // turn/end into DSH.
           await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true })
+          await this._disposeHostToolTurn()
           resultSeen = true
           ctx.adapter?.ingest(message)
           break
@@ -155,6 +189,8 @@ export class ClaudeSessionRuntime {
       ctx.sdkClient?.releaseQuery(record)
       if (this.queryRecord === record) this.queryRecord = undefined
       if (!resultSeen) {
+        await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true })
+        await this._disposeHostToolTurn()
         const interrupted = ctx.adapter?.state?.interrupted === true
         if (ctx.disposing || ctx.disposed || interrupted) {
           const reason = ctx.adapter?.state?.cancelReason
@@ -181,6 +217,7 @@ export class ClaudeSessionRuntime {
 
   async _closeTurnAsync(reason) {
     await this.ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true })
+    await this._disposeHostToolTurn()
     this._closeTurn(reason)
   }
 
@@ -227,9 +264,13 @@ export class ClaudeSessionRuntime {
     this.turnDone = Promise.withResolvers()
     const abortController = new AbortController()
     this.turnAbortController = abortController
+    const hostToolTurn = this._createHostToolTurn(turn, abortController)
+    this.hostToolTurn = hostToolTurn
+    ctx.hostToolTurn = hostToolTurn
     let timer
     let record
     try {
+      await hostToolTurn.start()
       // The first query establishes the explicit native session id; later
       // turns resume that same native session so conversation history continues.
       const resume = ctx.sessionEstablished ? ctx.nativeSessionId : undefined
@@ -255,6 +296,7 @@ export class ClaudeSessionRuntime {
         const error = { message, code: 'CLAUDE_EXECUTION_FAILED' }
         void (async () => {
           await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true, timeout: true })
+          await this._disposeHostToolTurn()
           this._settlePending({
             ok: false,
             reason: { kind: 'error', error },
@@ -280,11 +322,15 @@ export class ClaudeSessionRuntime {
         const code = error?.code?.startsWith?.('CLAUDE_') === true ? error.code : 'CLAUDE_EXECUTION_FAILED'
         reason = { kind: 'error', error: { message: String(error?.message ?? error), code } }
       }
-      if (!this.turnCompletedByEvent) this._closeTurn(reason)
+      if (!this.turnCompletedByEvent) {
+        await this._disposeHostToolTurn()
+        this._closeTurn(reason)
+      }
       if (error?.code?.startsWith?.('CLAUDE_') === true) throw error
       throw claudeError('CLAUDE_EXECUTION_FAILED', `Claude turn failed: ${redactClaudeText(String(error?.message ?? error))}`, { cause: error })
     } finally {
       clearTimeout(timer)
+      await this._disposeHostToolTurn()
       this.pendingTurn = undefined
       this.queryRecord = undefined
       this.turnAbortController = undefined
@@ -349,12 +395,15 @@ export class ClaudeSessionRuntime {
     const cancelReason = { kind: 'user' }
     if (ctx.adapter?.state?.interrupted !== true) ctx.adapter?.markInterrupted(cancelReason)
     await ctx.approvalBridge?.settleAll('cancelled', { cause: cancelReason })
+    try { this.hostToolTurn?.abort() } catch { /* ignore */ }
     if (this.queryRecord === undefined) {
+      await this._disposeHostToolTurn()
       this._closeTurn({ kind: 'aborted', reason: cancelReason })
       return { interrupted: true, elapsedMs: Date.now() - started }
     }
     const stop = await this._stopActiveQuery()
     await this._waitForTurnIdle(CANCEL_SETTLE_TIMEOUT_MS)
+    await this._disposeHostToolTurn()
     this._closeTurn({ kind: 'aborted', reason: cancelReason })
     if (stop.interruptError !== undefined) {
       ctx.adapter?.emitCanonical('driver.raw', {
@@ -386,11 +435,13 @@ export class ClaudeSessionRuntime {
     if (this.activeTurnId !== null) {
       ctx.adapter?.markInterrupted(abortReason)
       await ctx.approvalBridge?.settleAll('cancelled', { cause: abortReason })
+      try { this.hostToolTurn?.abort() } catch { /* ignore */ }
       let stop = { interruptError: undefined }
       if (this.queryRecord !== undefined || this.pumpPromise !== undefined) {
         stop = await this._stopActiveQuery()
         await this._waitForTurnIdle(CANCEL_SETTLE_TIMEOUT_MS)
       }
+      await this._disposeHostToolTurn()
       this._closeTurn({ kind: 'aborted', reason: abortReason })
       if (stop.interruptError !== undefined) {
         ctx.adapter?.emitCanonical('driver.raw', {
@@ -439,6 +490,7 @@ export class ClaudeSessionRuntime {
       queryActive: this.queryRecord !== undefined,
       canonicalCount: this.ctx.adapter?.canonicalEvents.length ?? 0,
       approvals: this.ctx.approvalBridge?.snapshot(),
+      hostTools: this.hostToolTurn?.snapshot() ?? this.lastHostToolSnapshot ?? null,
       observedVersion: this.ctx.observedVersion,
       observedModel: this.ctx.observedModel,
     }
