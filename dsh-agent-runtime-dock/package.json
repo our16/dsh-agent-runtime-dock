@@ -3,8 +3,11 @@
   "version": "1.0.0-alpha.0",
   "description": "DSH Agent Runtime Dock — unified Agent Driver contract, Runtime Management center, DSH model resolver/adapters, single AgentFactory routing, and Native Driver for DeepSeek Harness 0.3",
   "type": "module",
-  "private": true,
   "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "engines": {
     "node": ">=24"
   },

@@ -129,4 +129,4 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 
 - 不修改 `dsh-loop-dock`、`relay-dsh-plugin-claude` 的 `main`；不触碰生产 `~/.dsh/profiles/desktop`。
 - 仓库内不复制 DSH/外部依赖；测试夹具（`m1-mock-llm`、`m2-profile-probe`）仅存在于 `experiments/`，不属于发布内容。
-- 包仍为 `private: true`，未发布 npm。
+- 包已设置 `publishConfig`（registry `https://registry.npmjs.org/`，access public），可发布 npm。
