@@ -23,6 +23,7 @@ import { AgentRuntimeManager } from './management/manager.mjs'
 import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-registry.mjs'
 import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
 import { createManagementConsole } from './management/console-server.mjs'
+import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
 import { createOpenCodeDriver } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
 
@@ -138,6 +139,25 @@ export async function apply(ctx, config = {}) {
     })
     dock.registerDriver(claudeDriver)
     ctx.effect(() => () => claudeDriver.dispose(), 'agentRuntimeDock.claudeDriver.dispose()')
+
+    // Native DSH UI backend. UI-owned selections persist next to the
+    // management state file and are restored before the UI is served.
+    const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
+    if (uiConfigPath !== undefined) {
+      try { seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
+    }
+    try {
+      if (typeof ctx.inject === 'function') {
+        ctx.inject(['webServer'], (webCtx) => {
+          const webServer = webCtx.webServer
+          if (webServer === undefined || typeof webServer.register !== 'function') return
+          const handler = createAgentRuntimeDockUiApi({ dock, configPath: uiConfigPath })
+          const dispose = webServer.register({ kind: 'prefix', path: UI_API_PREFIX, auth: 'anonymous', handler })
+          webCtx.effect(() => () => { try { dispose() } catch { /* ignore */ } }, 'agentRuntimeDock.uiApi.dispose()')
+        })
+      }
+    } catch { /* UI API is optional; never break the Dock on non-web profiles */ }
+
     if (typeof ctx.provide === 'function') {
       ctx.provide('agentRuntimeManagement', manager)
     }

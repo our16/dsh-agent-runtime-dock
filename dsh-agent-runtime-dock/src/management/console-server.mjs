@@ -14,7 +14,7 @@ import { RuntimeManagementError } from './errors.mjs'
 import { redactText } from './runtime-launcher.mjs'
 import { buildTranscriptView, buildActivityView } from '../runtime/transcript-projector.mjs'
 import { buildCapabilityMatrix, summarizeCapabilityMatrix } from '../runtime/capability-matrix.mjs'
-import { buildDockSettingsDescriptor } from '../../client.js'
+import { buildDockSettingsDescriptor } from './settings-descriptor.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_UI = path.resolve(HERE, '..', '..', 'ui', 'console.html')
