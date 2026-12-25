@@ -75,9 +75,10 @@ window.__ModuleLoader__.load({
       error: { color: '#d94848', whiteSpace: 'pre-wrap' },
       driverRow: { display: 'flex', gap: '6px', alignItems: 'baseline' },
       button: { alignSelf: 'flex-start', padding: '4px 10px', cursor: 'pointer' },
-      chip: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px' },
-      chipLabel: { opacity: 0.7 },
-      chipSelect: { fontSize: '12px', maxWidth: '150px' },
+      chip: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.2 },
+      chipLabel: { opacity: 0.65, whiteSpace: 'nowrap', flexShrink: 0 },
+      chipSelect: { fontSize: '12px', maxWidth: '130px', height: '22px', padding: '0 2px', borderRadius: '4px', flexShrink: 0 },
+      chipError: { maxWidth: '260px', overflowWrap: 'anywhere', whiteSpace: 'normal', lineHeight: 1.3 },
     }
 
     function SettingsSection() {
@@ -149,7 +150,7 @@ window.__ModuleLoader__.load({
         },
           state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.id)),
         ),
-        error ? h('span', { style: styles.error, role: 'alert' }, error) : null,
+        error ? h('span', { style: styles.chipError, role: 'alert' }, error) : null,
       )
     }
 
