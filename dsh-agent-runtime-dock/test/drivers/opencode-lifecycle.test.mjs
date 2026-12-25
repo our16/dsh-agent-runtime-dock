@@ -38,7 +38,11 @@ dshTest('M3-B1: startup failure cleans temp dirs and never falls back to Native'
   const mock = await createMockLlm()
   const { host, dock, manager } = await setupHost(mock.url)
   try {
-    const badCli = path.join(host.root, 'missing-opencode.exe')
+    // A global opencode may be installed on this machine, so a missing custom
+    // path would fall through to it. Use a shim that passes the version probe
+    // and fails every real launch instead.
+    const badCli = path.join(host.root, 'failing-opencode.cmd')
+    fs.writeFileSync(badCli, '@echo off\r\nif "%~1"=="--version" (echo opencode v2.6.7 & exit /b 0)\r\nexit /b 1\r\n')
     manager.updateRuntimeConfig('opencode', { customPath: badCli, enabled: true })
     dock.selectDriver('sess-start-fail', 'opencode')
     await assert.rejects(
