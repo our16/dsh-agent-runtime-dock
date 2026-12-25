@@ -351,8 +351,9 @@ l1test('L1-05/06: routing by selection and persisted link, switch forbidden, sin
     const native = dock.getDriver('native')
     const alias = makeDelegatingDriver(native, 'alias')
     dock.registerDriver(alias.driver)
-    // M3-B1 registers the OpenCode Driver alongside the Native Driver by default.
-    assert.deepEqual(dock.listDrivers().map((d) => d.id), ['alias', 'native', 'opencode'])
+    // M3-B1 registers the OpenCode Driver and M4-L1 registers the Claude Driver
+    // alongside the Native Driver by default.
+    assert.deepEqual(dock.listDrivers().map((d) => d.id), ['alias', 'claude', 'native', 'opencode'])
 
     // Explicit selection before binding routes to the alias driver.
     dock.selectDriver('sess-alias', 'alias')
