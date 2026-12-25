@@ -172,6 +172,17 @@ function claudeEndpointCheck(endpoint) {
   }
 }
 
+function buildClaudeModelEnv(config, options = {}) {
+  return {
+    ANTHROPIC_BASE_URL: config.endpoint,
+    ...(options.secretValue === undefined ? {} : {
+      ANTHROPIC_AUTH_TOKEN: options.secretValue,
+      ANTHROPIC_API_KEY: options.secretValue,
+    }),
+    ...(config.parameters?.maxTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(config.parameters.maxTokens) }),
+  }
+}
+
 export const claudeModelAdapter = {
   id: 'claude',
   runtimeId: 'claude-code',
@@ -204,14 +215,7 @@ export const claudeModelAdapter = {
   buildLaunchConfig(config, options = {}) {
     const compatibility = claudeModelAdapter.checkCompatibility(config, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
-    const env = {
-      ANTHROPIC_BASE_URL: config.endpoint,
-      ...(options.secretValue === undefined ? {} : {
-        ANTHROPIC_AUTH_TOKEN: options.secretValue,
-        ANTHROPIC_API_KEY: options.secretValue,
-      }),
-      ...(config.parameters?.maxTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(config.parameters.maxTokens) }),
-    }
+    const env = buildClaudeModelEnv(config, options)
     const args = ['--model', config.modelId]
     const params = summarizeParameters(claudeModelAdapter, config)
     return {
@@ -219,6 +223,25 @@ export const claudeModelAdapter = {
       env,
       files: [],
       cleanupPaths: [],
+      appliedParameters: params.applied,
+      unsupportedParameters: params.unsupported,
+      warnings: [],
+      compatibility,
+    }
+  },
+  /**
+   * Explicit SDK mapping for the Claude Agent SDK `query({ options })` path.
+   * The SDK receives the model id in `options.model` (never duplicated in
+   * argv); credentials/endpoint/maxTokens are child-process env values only.
+   */
+  buildSdkConfig(config, options = {}) {
+    const compatibility = claudeModelAdapter.checkCompatibility(config, options)
+    if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
+    const env = buildClaudeModelEnv(config, options)
+    const params = summarizeParameters(claudeModelAdapter, config)
+    return {
+      model: config.modelId,
+      env,
       appliedParameters: params.applied,
       unsupportedParameters: params.unsupported,
       warnings: [],
@@ -468,6 +491,14 @@ export class ModelAdapterRegistry {
   buildLaunchConfig(idOrRuntimeId, config, options = {}) {
     const adapter = this.require(idOrRuntimeId)
     return adapter.buildLaunchConfig(config, options)
+  }
+
+  buildSdkConfig(idOrRuntimeId, config, options = {}) {
+    const adapter = this.require(idOrRuntimeId)
+    if (typeof adapter.buildSdkConfig !== 'function') {
+      fail('MODEL_INCOMPATIBLE', `model adapter "${adapter.id}" does not provide an SDK config mapping`)
+    }
+    return adapter.buildSdkConfig(config, options)
   }
 
   describe() {
