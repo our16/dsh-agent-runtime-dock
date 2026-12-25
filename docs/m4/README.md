@@ -1,10 +1,11 @@
 # M4 · Claude Driver
 
-> **状态：M4-L1 已实现并 PASS（2026-12-25）；M4-L2.1 Host Tool Bridge 已实现并 PASS（2026-12-25，H01–H21 全部通过）。** P1–P4 已完成并提交：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`，`compatLevel` 保持 **L1**；L2.1 新增专项测试 **61/61**，全量 `node --test` **234/234 PASS**；真实官方 Claude Agent SDK `host_ping` smoke 单次调用功能 PASS（P4 正式验收）。C09 manager 模型绑定（L2.2）、C10 跨进程恢复（L2.3）按计划延后并如实声明为不支持；M3 OpenCode 最小可靠阶段仍为验收基线，未修改 M3 历史实现。P5 提交在本地，未 push。
+> **状态：M4-L1 已实现并 PASS（2026-12-25）；M4-L2.1 Host Tool Bridge 已实现并 PASS（2026-12-25，H01–H21 全部通过，已正式验收关闭并推送 `main` @ `3d88790`）；M4-L2.2 Model Binding 设计提案已提交，待人工确认后进入 P1。** L2.1 能力声明：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`，`compatLevel` 保持 **L1**；L2.1 新增专项测试 **61/61**，全量 `node --test` **234/234 PASS**；真实官方 Claude Agent SDK `host_ping` smoke 单次调用功能 PASS（P4 正式验收）。C09 manager 模型绑定（L2.2）尚未实现，设计见 [`m4-l2-model-binding-design.md`](./m4-l2-model-binding-design.md)；C10 跨进程恢复（L2.3）按计划延后并如实声明为不支持；M3 OpenCode 最小可靠阶段仍为验收基线，未修改 M3 历史实现。L1 发布分支 `release/m4-l1-claude-driver` @ `a1fc063` 保持不变。
 
 ## 入口
 
-- **L2.1 最终验收报告（P5，最新）**：[`m4-l2-host-tool-acceptance-report.md`](./m4-l2-host-tool-acceptance-report.md)
+- **L2.2 Model Binding 架构审查与设计提案（待确认）**：[`m4-l2-model-binding-design.md`](./m4-l2-model-binding-design.md)
+- **L2.1 最终验收报告（P5）**：[`m4-l2-host-tool-acceptance-report.md`](./m4-l2-host-tool-acceptance-report.md)
 - **L2.1 P4 真实 Smoke 报告**：[`m4-l2-host-tool-smoke-report.md`](./m4-l2-host-tool-smoke-report.md)
 - **L2.1 Host Tool Bridge 架构审查与设计**：[`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md)
 - **L1 实现与验收报告**：[`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)
