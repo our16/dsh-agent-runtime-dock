@@ -1,6 +1,6 @@
 # M4 · Claude Driver 实施计划（下一次启动直接执行）
 
-> 状态：**M4-L1 已实现并 PASS（2026-12-25）**；**M4-L2.1 Host Tool Bridge 架构审查文档已完成（2026-12-25，待人工批准，未进入实现）**。本文件保留为实施计划与历史设计依据，实际结果、测试与真实 SDK smoke 证据见 [`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)；L2.1 的代码证据、SDK 0.3.358 证据、推荐架构、完整接口契约与分阶段实施计划见 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md)。C08 Host Tool Bridge、C09 manager 模型绑定、C10 跨进程恢复尚未实现（capabilities 如实声明不支持）。
+> 状态：**M4-L1 已实现并 PASS（2026-12-25）**；**M4-L2.1 Host Tool Bridge 方案已批准、P1 已实现（2026-12-25：`zod@4.6.7` 直接依赖 + `host-tool-snapshot.mjs` / `host-tool-result.mjs` + 12 项测试，全量 185/185），P2+ 待实施**。本文件保留为实施计划与历史设计依据，实际结果、测试与真实 SDK smoke 证据见 [`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)；L2.1 的代码证据、SDK 0.3.358 证据、推荐架构、完整接口契约与分阶段实施计划见 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md)。C08 Host Tool Bridge 尚未接线（`tools.hostBridge: 'none'`）、C09 manager 模型绑定、C10 跨进程恢复尚未实现（capabilities 如实声明不支持）。
 > 日期：2026-12-25。本文件是下一次 Agent 的入口；不必重新做 M3 或 M4 大范围架构调查。
 
 ## 0. 目标与原则
