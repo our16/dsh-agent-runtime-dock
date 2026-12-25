@@ -8,6 +8,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { redactClaudeText } from './errors.mjs'
+import { createClaudeHostToolSnapshot, snapshotSummary } from './host-tool-snapshot.mjs'
 import { projectClaudeHostToolResult } from './host-tool-result.mjs'
 
 export const CLAUDE_HOST_TOOL_BRIDGE_ERROR_CODE = 'CLAUDE_HOST_TOOL_BRIDGE_FAILED'
@@ -345,6 +346,372 @@ export function createClaudeHostToolHandler(options = {}) {
     get inFlight() { return inFlight.size },
     get stats() { return { ...stats } },
   })
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+/**
+ * P2.3 per-turn host tool scheduler. Mirrors DSH concurrency semantics across
+ * independent MCP requests: concurrency-safe calls may run in parallel up to
+ * `maxParallel`; every unsafe call is an exclusive ordering barrier.
+ */
+export class ClaudeHostToolScheduler {
+  constructor(options = {}) {
+    const maxParallel = options.maxParallel ?? 1
+    if (!Number.isInteger(maxParallel) || maxParallel < 1) {
+      throw new RangeError('maxParallel must be a positive integer')
+    }
+    this.maxParallel = maxParallel
+    this.queue = []
+    this.running = 0
+    this.exclusiveActive = false
+    this.completed = 0
+    this.rejected = 0
+    this._idleWaiters = []
+  }
+
+  enqueue(task) {
+    if (typeof task?.run !== 'function') throw new TypeError('scheduler task requires run()')
+    const deferred = Promise.withResolvers()
+    this.queue.push({ run: task.run, safe: task.concurrencySafe === true, deferred })
+    this._drain()
+    return deferred.promise
+  }
+
+  _drain() {
+    if (this.exclusiveActive) {
+      this._notifyIfIdle()
+      return
+    }
+    while (this.running < this.maxParallel) {
+      const next = this.queue[0]
+      if (next === undefined) break
+      if (this.running > 0 && next.safe === false) break
+      this.queue.shift()
+      this._start(next)
+      if (next.safe === false) break
+    }
+    this._notifyIfIdle()
+  }
+
+  _start(item) {
+    this.running += 1
+    if (item.safe === false) this.exclusiveActive = true
+    Promise.resolve().then(() => item.run()).then(
+      (value) => this._settle(item, false, value),
+      (error) => this._settle(item, true, error),
+    )
+  }
+
+  _settle(item, rejected, value) {
+    this.running -= 1
+    if (item.safe === false) this.exclusiveActive = false
+    if (rejected) {
+      this.rejected += 1
+      item.deferred.reject(value)
+    } else {
+      this.completed += 1
+      item.deferred.resolve(value)
+    }
+    this._drain()
+  }
+
+  _notifyIfIdle() {
+    if (this.running !== 0 || this.queue.length !== 0) return
+    const waiters = this._idleWaiters
+    this._idleWaiters = []
+    for (const resolve of waiters) resolve()
+  }
+
+  whenIdle() {
+    if (this.running === 0 && this.queue.length === 0) return Promise.resolve()
+    return new Promise((resolve) => { this._idleWaiters.push(resolve) })
+  }
+
+  snapshot() {
+    return {
+      maxParallel: this.maxParallel,
+      running: this.running,
+      queued: this.queue.length,
+      exclusiveActive: this.exclusiveActive,
+      completed: this.completed,
+      rejected: this.rejected,
+    }
+  }
+}
+
+/**
+ * P2.3 per-turn Claude Host Tool Bridge lifecycle wrapper. Owns the immutable
+ * turn snapshot, in-process MCP server, handler, scheduler, signal fusion and
+ * bounded quiescence/dispose. It never touches Session/ApprovalBridge (P3).
+ */
+export class ClaudeHostToolTurn {
+  constructor(options = {}) {
+    const { context, facade, dshSessionId, turn, turnSignal } = options
+    if (!isPlainObject(context) || !isPlainObject(context.tools)
+      || typeof context.tools.getAll !== 'function'
+      || typeof context.tools.execute !== 'function') {
+      throw new ClaudeHostToolBridgeError('Claude host tool turn requires context.tools.getAll() and execute()')
+    }
+    if (facade === undefined || facade === null) {
+      throw new ClaudeHostToolBridgeError('Claude host tool turn requires the exact facade scope key')
+    }
+    if (!(turnSignal instanceof AbortSignal)) {
+      throw new ClaudeHostToolBridgeError('Claude host tool turn requires a turn AbortSignal')
+    }
+    if (typeof options.createSdkMcpServer !== 'function') {
+      throw new ClaudeHostToolBridgeError('Claude host tool turn requires createSdkMcpServer')
+    }
+    const maxParallelToolCalls = options.maxParallelToolCalls ?? 1
+    if (!Number.isInteger(maxParallelToolCalls) || maxParallelToolCalls < 1) {
+      throw new RangeError('maxParallelToolCalls must be a positive integer')
+    }
+    const drainTimeoutMs = options.drainTimeoutMs ?? 15_000
+    if (typeof drainTimeoutMs !== 'number' || !Number.isFinite(drainTimeoutMs) || drainTimeoutMs < 0) {
+      throw new RangeError('drainTimeoutMs must be a non-negative finite number')
+    }
+    this.context = context
+    this.facade = facade
+    this.dshSessionId = dshSessionId
+    this._turn = turn
+    this._turnSignal = turnSignal
+    this._createSdkMcpServer = options.createSdkMcpServer
+    this._adapter = options.adapter
+    this._emitDiagnosticOption = typeof options.emitDiagnostic === 'function' ? options.emitDiagnostic : undefined
+    this._now = typeof options.now === 'function' ? options.now : () => Date.now()
+    this._maxParallelToolCalls = maxParallelToolCalls
+    this._drainTimeoutMs = drainTimeoutMs
+    this._serverName = options.serverName ?? 'dsh'
+    this._serverVersion = options.serverVersion ?? '1.0.0'
+    this._alwaysLoad = options.alwaysLoad !== false
+    this._lifetime = new AbortController()
+    this._state = 'created'
+    this._disposed = false
+    this._startPromise = undefined
+    this._startError = undefined
+    this._disposePromise = undefined
+    this._snapshot = undefined
+    this._server = undefined
+    this._handler = undefined
+    this._scheduler = undefined
+    this._lastError = undefined
+    this._stats = {
+      failedStarts: 0,
+      quiescenceTimeouts: 0,
+    }
+  }
+
+  _emitDiagnostic(nativeType, raw) {
+    const safeRaw = { ...raw }
+    if (typeof safeRaw.errorMessage === 'string') safeRaw.errorMessage = safeErrorText(safeRaw.errorMessage, 1000)
+    if (typeof safeRaw.message === 'string') safeRaw.message = safeErrorText(safeRaw.message, 1000)
+    try {
+      if (this._emitDiagnosticOption !== undefined) this._emitDiagnosticOption(nativeType, safeRaw)
+      else if (typeof this._adapter?.emitCanonical === 'function') {
+        this._adapter.emitCanonical('driver.raw', {
+          nativeType,
+          native: { runtime: 'claude-code', type: nativeType, raw: safeRaw },
+        })
+      }
+    } catch {
+      // diagnostics must never break lifecycle
+    }
+  }
+
+  start() {
+    if (this._state === 'ready') return Promise.resolve(this)
+    if (this._state === 'disposed' || this._disposed) {
+      return Promise.reject(new ClaudeHostToolBridgeError('Claude host tool turn is disposed'))
+    }
+    if (this._startPromise !== undefined) return this._startPromise
+    this._startPromise = this._startOnce()
+    return this._startPromise
+  }
+
+  async _startOnce() {
+    this._state = 'starting'
+    try {
+      const definitions = this.context.tools.getAll(this.facade)
+      const snapshot = createClaudeHostToolSnapshot(definitions, {
+        version: 1,
+        serverName: this._serverName,
+        now: this._now(),
+      })
+      const scheduler = new ClaudeHostToolScheduler({ maxParallel: this._maxParallelToolCalls })
+      const handler = createClaudeHostToolHandler({
+        context: this.context,
+        facade: this.facade,
+        snapshot,
+        dshSessionId: this.dshSessionId,
+        turn: this._turn,
+        turnSignal: this._turnSignal,
+        lifetimeSignal: this._lifetime.signal,
+        scheduler,
+        adapter: this._adapter,
+        emitDiagnostic: this._emitDiagnosticOption,
+        now: this._now,
+      })
+      const server = createClaudeHostToolServer(snapshot, {
+        createSdkMcpServer: this._createSdkMcpServer,
+        executeToolCall: (tool, args, extra) => handler.handleToolCall(tool, args, extra),
+        alwaysLoad: this._alwaysLoad,
+        serverVersion: this._serverVersion,
+      })
+      this._snapshot = snapshot
+      this._scheduler = scheduler
+      this._handler = handler
+      this._server = server
+      this._state = 'ready'
+      return this
+    } catch (error) {
+      this._state = 'failed'
+      this._stats.failedStarts += 1
+      const wrapped = error instanceof ClaudeHostToolBridgeError
+        ? error
+        : new ClaudeHostToolBridgeError('Claude host tool bridge start failed: ' + safeErrorText(error?.message ?? error), { cause: error })
+      this._startError = wrapped
+      this._lastError = {
+        at: this._now(),
+        stage: 'start',
+        code: wrapped.code,
+        message: safeErrorText(wrapped.message),
+      }
+      this._emitDiagnostic('claude-host-tool.bridge-failed', {
+        stage: 'start',
+        dshSessionId: this.dshSessionId,
+        turn: this._turn,
+        message: safeErrorText(wrapped.message),
+      })
+      throw wrapped
+    }
+  }
+
+  get hasTools() {
+    return this._server?.hasTools === true
+  }
+
+  get mcpServers() {
+    return this._server?.hasTools === true ? this._server.mcpServers : undefined
+  }
+
+  get allowedTools() {
+    return this._server !== undefined ? [...this._server.allowedTools] : []
+  }
+
+  get active() {
+    return this._state === 'ready' && !this._disposed && !this._lifetime.signal.aborted
+  }
+
+  get turn() {
+    return this._turn
+  }
+
+  isWireName(toolName) {
+    if (typeof toolName !== 'string' || !this.active) return false
+    return this._snapshot?.byWireName.has(toolName) === true
+  }
+
+  abort() {
+    if (this._lifetime.signal.aborted) return
+    try {
+      this._lifetime.abort('claude host tool turn aborted')
+    } catch {
+      // ignore
+    }
+  }
+
+  async waitForQuiescence(timeoutMs = this._drainTimeoutMs) {
+    if (this._scheduler === undefined || this._handler === undefined) return true
+    const idle = () => this._scheduler.running === 0
+      && this._scheduler.queue.length === 0
+      && this._handler.inFlight === 0
+    if (idle()) return true
+    const deadline = Date.now() + Math.max(0, timeoutMs)
+    for (;;) {
+      if (idle()) return true
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        this._stats.quiescenceTimeouts += 1
+        this._lastError = {
+          at: this._now(),
+          stage: 'quiescence',
+          message: 'host tool calls did not settle within ' + timeoutMs + 'ms',
+        }
+        this._emitDiagnostic('claude-host-tool.quiescence-timeout', {
+          dshSessionId: this.dshSessionId,
+          turn: this._turn,
+          timeoutMs,
+          scheduler: this._scheduler.snapshot(),
+          inFlight: this._handler.inFlight,
+        })
+        return false
+      }
+      await sleep(Math.min(10, Math.max(1, remaining)))
+    }
+  }
+
+  snapshot() {
+    const handlerDiag = this._handler?.snapshot() ?? {
+      stats: {
+        callsReceived: 0,
+        callsCompleted: 0,
+        callsErrored: 0,
+        callsRejected: 0,
+        unsupportedContent: 0,
+        aborted: 0,
+        failedStarts: 0,
+      },
+      inFlight: 0,
+      interactions: { active: [], recent: [] },
+    }
+    return {
+      state: this._state,
+      active: this.active,
+      turn: this._turn,
+      serverName: this._snapshot?.serverName ?? this._serverName,
+      wirePrefix: this._snapshot?.wirePrefix ?? null,
+      snapshot: this._snapshot === undefined
+        ? null
+        : { version: this._snapshot.version, ...snapshotSummary(this._snapshot) },
+      scheduler: this._scheduler?.snapshot() ?? {
+        maxParallel: this._maxParallelToolCalls,
+        running: 0,
+        queued: 0,
+        exclusiveActive: false,
+        completed: 0,
+        rejected: 0,
+      },
+      inFlight: handlerDiag.inFlight,
+      stats: { ...handlerDiag.stats, ...this._stats },
+      interactions: handlerDiag.interactions,
+      lastError: this._lastError === undefined ? null : { ...this._lastError },
+    }
+  }
+
+  dispose() {
+    if (this._disposePromise !== undefined) return this._disposePromise
+    this._disposePromise = this._disposeOnce()
+    return this._disposePromise
+  }
+
+  async _disposeOnce() {
+    this._disposed = true
+    this.abort()
+    await this.waitForQuiescence(this._drainTimeoutMs)
+    if (this._server !== undefined) {
+      try {
+        await Promise.race([this._server.close(), sleep(1000)])
+      } catch {
+        // best effort
+      }
+    }
+    this._state = 'disposed'
+  }
 }
 
 /**
