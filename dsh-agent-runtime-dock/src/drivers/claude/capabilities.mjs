@@ -1,11 +1,17 @@
 /**
- * Claude Driver manifest and honest M4-L1 capability declaration.
+ * Claude Driver manifest and honest capability declaration.
  *
  * L1 covers creation/routing, single-turn text streaming with canonical + DSH
  * projection, native tool activity records, DSH ApprovalService-backed
- * canUseTool, interrupt/cancel/dispose and same-process reattach. Host Tool
- * Bridge, steer/inject, user questions, images/attachments and cross-process
- * native session restore are explicitly deferred and declared unsupported.
+ * canUseTool, interrupt/cancel/dispose and same-process reattach.
+ *
+ * M4-L2.1 Host Tool Bridge (H01-H21 + real host_ping smoke PASS) adds the
+ * per-turn SDK in-process MCP host tool bridge through ctx.tools.execute with
+ * DSH ApprovalService as sole approval authority. tools.hostBridge is full;
+ * parallelCalls stays false (internal maxParallelToolCalls=1, no parallel tool
+ * capability promised), additionalContexts stays false, compatLevel remains
+ * L1. Steer/inject, user questions, images/attachments, native MCP/hooks/
+ * plugins and cross-process native session restore remain unsupported.
  */
 
 export const CLAUDE_DRIVER_ID = 'claude'
@@ -32,7 +38,7 @@ export function claudeCapabilities() {
       nativeToolActivity: true,
     },
     tools: {
-      hostBridge: 'none',
+      hostBridge: 'full',
       nativeTools: true,
       parallelCalls: false,
       additionalContexts: false,
