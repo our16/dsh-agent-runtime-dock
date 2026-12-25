@@ -52,13 +52,15 @@ export function driverEntries(dock) {
   let list = []
   try { list = dock.listDrivers() ?? [] } catch { list = [] }
   return list.map((entry) => {
-    const manifest = entry?.manifest ?? entry ?? {}
+    // listDrivers() returns only a summary; the manifest (capabilities,
+    // runtime kind) is on the registered driver object.
+    const manifest = dock.getDriver?.(entry.id)?.manifest ?? entry?.manifest ?? entry ?? {}
     return {
       id: entry.id,
       displayName: manifest.displayName ?? manifest.name ?? entry.id,
-      compatLevel: manifest.compatLevel ?? null,
-      version: manifest.version ?? null,
-      runtimeKind: manifest.runtime?.kind ?? null,
+      compatLevel: manifest.compatLevel ?? entry.compatLevel ?? null,
+      version: manifest.version ?? entry.version ?? null,
+      runtimeKind: manifest.runtime?.kind ?? entry.runtimeKind ?? null,
       features: featureSummary(manifest.capabilities),
     }
   })

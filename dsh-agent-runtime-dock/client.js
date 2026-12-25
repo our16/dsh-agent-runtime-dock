@@ -88,7 +88,12 @@ window.__ModuleLoader__.load({
       chipLabel: { opacity: 0.6, whiteSpace: 'nowrap', flexShrink: 0 },
       chipSelectWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
       chipSelect: { appearance: 'none', WebkitAppearance: 'none', border: 'none', outline: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '20px', height: '20px', padding: '0 14px 0 0', margin: 0, maxWidth: '96px', cursor: 'pointer', flexShrink: 0 },
-      chipChevron: { position: 'absolute', right: '2px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: 0.55, fontSize: '10px', lineHeight: 1 },
+      chipChevron: { pointerEvents: 'none', opacity: 0.55, fontSize: '10px', lineHeight: 1, marginLeft: '1px' },
+      chipTrigger: { display: 'inline-flex', alignItems: 'center', gap: '4px', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '20px', height: '20px', padding: 0, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' },
+      menu: { position: 'fixed', zIndex: 10000, minWidth: '128px', padding: '4px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(38,38,42,0.98)', color: '#e8e8ea', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column', gap: '1px', fontSize: '12px' },
+      menuItem: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'pointer', whiteSpace: 'nowrap' },
+      menuItemDisabled: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', opacity: 0.45, cursor: 'not-allowed', whiteSpace: 'nowrap' },
+      menuItemCurrent: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'default', whiteSpace: 'nowrap', background: 'rgba(255,255,255,0.07)' },
       chipLock: { display: 'inline-flex', alignItems: 'center', gap: '3px', opacity: 0.6, whiteSpace: 'nowrap' },
       chipValue: { opacity: 0.9 },
       chipIssue: { color: '#d94848', fontSize: '11px', cursor: 'help', whiteSpace: 'nowrap' },
@@ -171,12 +176,33 @@ window.__ModuleLoader__.load({
 
     function SessionDriverChip({ sessionId }) {
       const { state, error, busy, load, mutate } = useUiState(sessionId)
+      const [open, setOpen] = useState(false)
+      const [menuPos, setMenuPos] = useState(null)
+      const triggerRef = React.useRef(null)
+      const menuRef = React.useRef(null)
       // DSH does not notify us when a turn starts; poll lightly so the chip
-      // turns into its locked marker right after the first message is sent.
+      // turns into its locked state right after the first message is sent.
       useEffect(() => {
         const timer = setInterval(() => { void load() }, 2000)
         return () => clearInterval(timer)
       }, [load])
+      const lockedNow = state !== null && state !== undefined && state.session !== null && state.session !== undefined && state.session.locked === true
+      useEffect(() => { if (lockedNow) { setOpen(false); setMenuPos(null) } }, [lockedNow])
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = (event) => {
+          if (menuRef.current !== null && menuRef.current.contains(event.target)) return
+          if (triggerRef.current !== null && triggerRef.current.contains(event.target)) return
+          setOpen(false)
+        }
+        const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+        document.addEventListener('pointerdown', onDown)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('pointerdown', onDown)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
       if (state === null || state.session === null || state.session === undefined) return null
       const session = state.session
       const locked = session.locked === true
@@ -184,31 +210,65 @@ window.__ModuleLoader__.load({
         ? (session.effectiveDriver || '')
         : (session.selectedDriver || session.bindingDriver || state.defaultDriver || '')
       const label = driverLabel(value) || '—'
-      // One compact dropdown for both states (same footprint as the DSH
-      // permission control). Locked disables it and adds a lock glyph.
+      const toggle = () => {
+        if (open) { setOpen(false); return }
+        const rect = triggerRef.current && typeof triggerRef.current.getBoundingClientRect === 'function'
+          ? triggerRef.current.getBoundingClientRect() : null
+        if (rect !== null) {
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+          const menuHeight = state.drivers.length * 28 + 14
+          const top = rect.bottom + 6 + menuHeight <= vh ? rect.bottom + 6 : Math.max(6, rect.top - menuHeight - 6)
+          setMenuPos({ left: Math.max(6, Math.min(rect.left, vw - 172)), top })
+        } else setMenuPos(null)
+        setOpen(true)
+      }
+      const choose = (driverId) => {
+        if (locked) return
+        setOpen(false)
+        if (driverId === value) return
+        void mutate('session-driver', { sessionId, driverId })
+      }
+      const menu = open ? h('div', {
+        ref: menuRef,
+        role: 'listbox',
+        'aria-label': 'Agent Loop drivers',
+        style: { ...styles.menu, left: menuPos ? menuPos.left : 0, top: menuPos ? menuPos.top : 0 },
+      }, state.drivers.map((driver) => {
+        const current = driver.id === value
+        return h('div', {
+          key: driver.id,
+          role: 'option',
+          'aria-selected': current,
+          'aria-disabled': locked && !current ? 'true' : undefined,
+          onClick: () => choose(driver.id),
+          style: current ? styles.menuItemCurrent : (locked ? styles.menuItemDisabled : styles.menuItem),
+        }, h('span', null, driverLabel(driver.id)), current ? h('span', { 'aria-hidden': true }, '✓') : null)
+      })) : null
       return h('span', {
         style: styles.chip,
         'data-agent-runtime-session-driver': 'true',
         'data-locked': locked ? 'true' : undefined,
         title: error || (locked ? ('Agent Loop 已锁定：' + label) : '选择 Agent Loop 驱动'),
       },
-        locked ? h('span', { style: styles.chipLock, 'aria-label': '已锁定' }, LockIcon()) : null,
-        h('span', { style: styles.chipSelectWrap },
-          h('select', {
-            'aria-label': locked ? ('Agent Loop 已锁定：' + label) : 'Agent Loop driver',
-            style: locked ? { ...styles.chipSelect, cursor: 'default', opacity: 0.8 } : styles.chipSelect,
-            value,
-            disabled: locked || busy,
-            onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value }) },
-          },
-            state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driverLabel(driver.id))),
-          ),
+        h('button', {
+          ref: triggerRef,
+          type: 'button',
+          style: styles.chipTrigger,
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-label': locked ? ('Agent Loop 已锁定：' + label) : 'Agent Loop driver',
+          disabled: busy,
+          onClick: toggle,
+        },
+          locked ? h('span', { style: styles.chipLock, 'aria-hidden': true }, LockIcon()) : null,
+          h('span', { style: styles.chipValue }, label),
           h('span', { style: styles.chipChevron, 'aria-hidden': true }, '▾'),
         ),
         error ? h('span', { style: styles.chipIssue, role: 'alert', title: error, 'aria-label': '切换失败' }, '⚠') : null,
+        menu,
       )
     }
-
     return {
       inject: ['slots'],
       apply(ctx) {

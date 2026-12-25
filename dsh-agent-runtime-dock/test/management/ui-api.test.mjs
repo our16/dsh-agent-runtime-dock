@@ -17,7 +17,7 @@ function makeFakeDock() {
     sessionDrivers,
     listDrivers: () => [
       { id: 'native', manifest: { displayName: 'Native Loop', compatLevel: 'L1' } },
-      { id: 'claude', manifest: { displayName: 'Claude', compatLevel: 'L2' } },
+      { id: 'claude', manifest: { displayName: 'Claude', compatLevel: 'L2', version: '0.1.0', runtime: { kind: 'claude' }, capabilities: { lifecycle: { steer: true }, permissions: { userQuestions: true }, input: { images: true }, tools: { hostBridge: 'full' } } } },
       { id: 'opencode', manifest: { displayName: 'OpenCode', compatLevel: 'L1' } },
     ],
     getDefaultDriver: () => defaultDriver,
@@ -54,6 +54,8 @@ test('ui-api: state exposes driver entries, default driver and a session effecti
   assert.deepEqual(initial.drivers.map((driver) => driver.id), ['native', 'claude', 'opencode'])
   assert.equal(initial.drivers[1].displayName, 'Claude')
   assert.equal(initial.drivers[1].compatLevel, 'L2')
+  assert.equal(initial.drivers[1].runtimeKind, 'claude')
+  assert.deepEqual(initial.drivers[1].features, ['steer', 'questions', 'images', 'host-tools'])
   assert.equal(initial.defaultDriver, 'native')
   assert.equal(initial.session, null)
 
