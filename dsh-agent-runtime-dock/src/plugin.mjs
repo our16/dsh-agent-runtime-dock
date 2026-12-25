@@ -150,7 +150,15 @@ export async function apply(ctx, config = {}) {
       try {
         const agent = ctx.agents?.get?.(sessionId)
         if (agent === undefined) return false
-        const boundary = ctx.agents.turnBoundaryOf(agent.session)
+        if (agent.status === 'running') return false
+        const session = agent.session
+        // Prefer the durable event log: a session is blank iff no turn has
+        // ever started. This avoids stale/absent projection state after a
+        // createFromData rebind.
+        if (typeof session?.snapshotEvents === 'function') {
+          return !session.snapshotEvents().some((event) => event?.type === 'turn/start')
+        }
+        const boundary = ctx.agents.turnBoundaryOf(session)
         return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
       } catch { return false }
     }
