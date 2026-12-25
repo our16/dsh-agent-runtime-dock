@@ -102,7 +102,7 @@ window.__ModuleLoader__.load({
             value: state.defaultDriver || '',
             disabled: busy,
             onChange: (event) => { void mutate('default-driver', { driverId: event.target.value }) },
-          }, state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.displayName + ' (' + driver.id + ')'))),
+          }, state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driverLabel(driver.id)))),
         ),
         error ? h('div', { style: ds.error, role: 'alert' }, error) : null,
         h('div', { style: ds.block },
@@ -110,7 +110,7 @@ window.__ModuleLoader__.load({
           state.drivers.length === 0
             ? h('div', { style: ds.muted }, 'No driver is registered')
             : state.drivers.map((driver) => h('div', { key: driver.id, style: ds.driverRow },
-              h('strong', null, driver.id),
+              h('strong', null, driverLabel(driver.id)),
               h('span', { style: ds.muted }, ' · ' + driver.displayName + ' · compatLevel ' + (driver.compatLevel || '—')),
             )),
         ),
@@ -126,6 +126,8 @@ window.__ModuleLoader__.load({
         h('button', { type: 'button', style: ds.button, disabled: busy, onClick: () => { void load() } }, 'Refresh'),
       )
     }
+
+    function driverLabel(id) { return id === 'native' ? 'dsh' : id }
 
     function LockIcon() {
       return h('svg', {
@@ -144,39 +146,33 @@ window.__ModuleLoader__.load({
       }, [load])
       if (state === null || state.session === null || state.session === undefined) return null
       const session = state.session
-      if (session.locked === true) {
-        const driver = session.effectiveDriver || '—'
-        return h('span', {
-          style: styles.chip,
-          'data-agent-runtime-session-driver': 'true',
-          'data-locked': 'true',
-          title: error || ('此会话已锁定到 Agent Loop ' + driver + '，不能再切换'),
-        },
-          h('span', { style: styles.chipLabel }, 'Agent Loop'),
-          h('span', { style: styles.chipValue }, driver),
-          h('span', { style: styles.chipLock }, LockIcon(), '已锁定'),
-        )
-      }
-      const value = session.selectedDriver || session.bindingDriver || state.defaultDriver || ''
+      const locked = session.locked === true
+      const value = locked
+        ? (session.effectiveDriver || '')
+        : (session.selectedDriver || session.bindingDriver || state.defaultDriver || '')
+      const label = driverLabel(value) || '—'
+      // One compact dropdown for both states (same footprint as the DSH
+      // permission control). Locked disables it and adds a lock glyph.
       return h('span', {
         style: styles.chip,
         'data-agent-runtime-session-driver': 'true',
-        title: error || '选择 Agent Loop 驱动（会话开始前的 blank 会话可切换）',
+        'data-locked': locked ? 'true' : undefined,
+        title: error || (locked ? ('Agent Loop 已锁定：' + label) : '选择 Agent Loop 驱动'),
       },
-        h('span', { style: styles.chipLabel }, 'Agent Loop'),
+        locked ? h('span', { style: styles.chipLock, 'aria-label': '已锁定' }, LockIcon()) : null,
         h('span', { style: styles.chipSelectWrap },
           h('select', {
-            'aria-label': 'Agent Loop driver',
-            style: styles.chipSelect,
+            'aria-label': locked ? ('Agent Loop 已锁定：' + label) : 'Agent Loop driver',
+            style: locked ? { ...styles.chipSelect, cursor: 'default', opacity: 0.8 } : styles.chipSelect,
             value,
-            disabled: busy,
+            disabled: locked || busy,
             onChange: (event) => { void mutate('session-driver', { sessionId, driverId: event.target.value }) },
           },
-            state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driver.id)),
+            state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driverLabel(driver.id))),
           ),
           h('span', { style: styles.chipChevron, 'aria-hidden': true }, '▾'),
         ),
-        error ? h('span', { style: styles.chipIssue, role: 'alert', title: error }, '⚠ 切换失败') : null,
+        error ? h('span', { style: styles.chipIssue, role: 'alert', title: error, 'aria-label': '切换失败' }, '⚠') : null,
       )
     }
 
