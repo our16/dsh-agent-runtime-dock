@@ -72,7 +72,7 @@
 - timeout：B2.2.1 的 OpenCode approval timeout 是可复用模式；Claude canUseTool 的 timeout 需单独验证并记录 `approval/decided(cancelled)`；超时绝不能继续执行工具。
 
 ### 3.4 DSH Host Tools（M4 可后置，不阻塞首轮文本闭环）
-> **L2.1 设计已细化（待批准）**：接口契约、SDK 0.3.358 in-process MCP 证据、schema/zod 依赖决策、审批防双审、取消/超时/并发与测试矩阵以 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md) 为准；本节保留为早期实施计划依据，若与 L2.1 设计冲突以后者为准。
+> **L2.1 设计已批准；P1 已完成，P2+ 待实施**：接口契约、SDK 0.3.358 in-process MCP 证据、schema/zod 依赖决策、审批防双审、取消/超时/并发与测试矩阵以 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md) 为准；本节保留为早期实施计划依据，若与 L2.1 设计冲突以后者为准。
 - 从 `ctx.tools.getAll(facade)` 取当前 scope 的 ToolDefinition 快照；用 SDK `createSdkMcpServer`/`tool` 或旧 `dshMcpOptions` 方式暴露原始名/可核实命名；不读未作用域全局表、不改全局工具表。
 - execution 只走 `ctx.tools.execute({calls:[...],agent:facade,signal})`；不在 SDK tool handler 中直接调用 definition；Dsh ApprovalService 是唯一审批。
 - 若 SDK 每个 query 重建 tools，动态变更在 turn 边界重建（verify 是否可不中断）；先做安全边界刷新而非假称热更新。
