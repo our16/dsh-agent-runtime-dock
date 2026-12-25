@@ -71,13 +71,17 @@ export class ClaudeSessionRuntime {
 
   async _disposeHostToolTurn() {
     const hostTurn = this.hostToolTurn
-    if (hostTurn === undefined) return
+    if (hostTurn === undefined) {
+      try { this.ctx.approvalBridge?.clearHostToolTurn?.() } catch { /* ignore */ }
+      return
+    }
     try { hostTurn.abort() } catch { /* ignore */ }
     try { await hostTurn.dispose() } catch { /* best effort */ }
     if (this.hostToolTurn === hostTurn) {
       this.lastHostToolSnapshot = hostTurn.snapshot()
       this.hostToolTurn = undefined
       if (this.ctx.hostToolTurn === hostTurn) this.ctx.hostToolTurn = undefined
+      try { this.ctx.approvalBridge?.clearHostToolTurn?.() } catch { /* ignore */ }
     }
   }
 
@@ -271,6 +275,7 @@ export class ClaudeSessionRuntime {
     let record
     try {
       await hostToolTurn.start()
+      ctx.approvalBridge?.bindHostToolTurn?.(hostToolTurn)
       // The first query establishes the explicit native session id; later
       // turns resume that same native session so conversation history continues.
       const resume = ctx.sessionEstablished ? ctx.nativeSessionId : undefined

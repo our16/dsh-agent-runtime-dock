@@ -45,6 +45,7 @@ export class ClaudeApprovalBridge {
     this.inFlight = new Map()
     this.mismatches = []
     this.disposed = false
+    this.hostToolTurn = undefined
     this.manager = new PendingInteractionManager({
       defaultTimeoutMs: options.timeoutMs ?? 60_000,
       onExpire: (entry) => this._expire(entry),
@@ -83,16 +84,56 @@ export class ClaudeApprovalBridge {
     return { behavior: 'deny', message }
   }
 
+  /** Bind the current turn's ClaudeHostToolTurn (snapshot-exact host guard). */
+  bindHostToolTurn(hostToolTurn) {
+    if (hostToolTurn === undefined || hostToolTurn === null) {
+      this.hostToolTurn = undefined
+      return
+    }
+    if (typeof hostToolTurn.isWireName !== 'function') {
+      throw new TypeError('ClaudeApprovalBridge.bindHostToolTurn() requires a ClaudeHostToolTurn-like object')
+    }
+    this.hostToolTurn = hostToolTurn
+  }
+
+  clearHostToolTurn() {
+    this.hostToolTurn = undefined
+  }
+
+  _isActiveHostToolWireName(toolName) {
+    if (this.hostToolTurn === undefined || typeof toolName !== 'string' || toolName.length === 0) return false
+    const projection = this.adapter?.projection
+    if (projection?.turn !== undefined && projection?.turn !== null
+      && this.hostToolTurn.turn !== undefined && this.hostToolTurn.turn !== projection.turn) {
+      return false
+    }
+    try {
+      return this.hostToolTurn.isWireName(toolName) === true
+    } catch {
+      return false
+    }
+  }
+
   /**
    * SDK `canUseTool` callback. Always resolves with a PermissionResult (fail
    * closed); it never lets the SDK continue after a rejected/cancelled/timeout
    * approval.
+   *
+   * Host tools are already authorized in Claude's transport layer through
+   * `allowedTools`; if the SDK still calls canUseTool for a wire name that
+   * belongs to the exact active turn snapshot, return allow here WITHOUT
+   * touching DSH ApprovalService. The real DSH approval runs later inside
+   * `ctx.tools.execute`. Any other name (including forged/stale mcp__dsh__
+   * names) follows the original native approval flow.
    */
   async canUseTool(toolName, input, options = {}) {
     if (this.disposed) return this._deny('Claude runtime is disposed')
     const projection = this.adapter?.projection
     if (projection?.openTurn === null || projection?.openTurn === undefined) {
       return this._deny('DSH turn is not open for approval')
+    }
+    if (this._isActiveHostToolWireName(toolName)) {
+      return { behavior: 'allow' }
     }
     if (this.approval === undefined || typeof this.approval.request !== 'function') {
       return this._deny('DSH ApprovalService is unavailable')
@@ -245,12 +286,17 @@ export class ClaudeApprovalBridge {
       })),
       inFlight: this.inFlight.size,
       mismatches: [...this.mismatches],
+      hostToolGuard: {
+        bound: this.hostToolTurn !== undefined,
+        turn: this.hostToolTurn?.turn ?? null,
+      },
     }
   }
 
   dispose() {
     if (this.disposed) return Promise.resolve()
     this.disposed = true
+    this.hostToolTurn = undefined
     if (this.onSessionEvent !== undefined) this.context?.off?.('session/event', this.onSessionEvent)
     return this.settleAll('cancelled', { disposed: true })
   }
