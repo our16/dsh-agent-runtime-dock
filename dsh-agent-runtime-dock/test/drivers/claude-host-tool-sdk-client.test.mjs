@@ -50,6 +50,15 @@ test('L2.1 P3.2 sdk-client: forwards mcpServers/allowedTools and omits empty/inv
   assert.equal(Object.hasOwn(invalid, 'allowedTools'), false)
   // Inputs are copied / not mutated.
   assert.deepEqual(options.mcpServers, { dsh: serverConfig })
+
+  assert.deepEqual(buildClaudeQueryOptions({ tools: [] }).tools, [])
+  assert.deepEqual(buildClaudeQueryOptions({ tools: ['Bash', 'Read'] }).tools, ['Bash', 'Read'])
+  assert.deepEqual(buildClaudeQueryOptions({ tools: { type: 'preset', preset: 'claude_code' } }).tools, {
+    type: 'preset',
+    preset: 'claude_code',
+  })
+  assert.equal(Object.hasOwn(buildClaudeQueryOptions({ tools: [] }), 'tools'), true)
+  assert.equal(Object.hasOwn(buildClaudeQueryOptions({}), 'tools'), false)
 })
 
 test('L2.1 P3.2 sdk-client: startQuery passes exact per-turn values and clears stale defaults', async () => {
