@@ -90,6 +90,18 @@ export class ClaudeSdkClient {
   }
 
   /**
+   * Construct one official SDK in-process MCP server for a turn. The SDK
+   * exposes createSdkMcpServer() alongside query(); production loads the
+   * official package lazily in start().
+   */
+  createSdkMcpServer(options) {
+    if (typeof this.sdk?.createSdkMcpServer !== 'function') {
+      throw claudeError('CLAUDE_HOST_TOOL_BRIDGE_FAILED', 'The Claude SDK does not expose createSdkMcpServer()')
+    }
+    return this.sdk.createSdkMcpServer(options)
+  }
+
+  /**
    * Start one per-turn SDK query. Returns a record owning the Query object.
    */
   async startQuery(input = {}) {
