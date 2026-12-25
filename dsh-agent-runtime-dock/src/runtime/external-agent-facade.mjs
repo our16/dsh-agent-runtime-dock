@@ -206,6 +206,10 @@ export async function createExternalAgentHandle(options) {
   let session
   try {
     session = loopCtx.sessions.prepare(data, { mode })
+    // Mirror AgentLoop.createFromData(restore): flush the events the Session
+    // constructor buffered before publication (resume marker etc). Without
+    // this flush the first live append starts at N+1 while storage expects N.
+    if (mode === 'restore') await data.flush?.()
   } catch (error) {
     await data.close?.().catch(() => {})
     throw error
