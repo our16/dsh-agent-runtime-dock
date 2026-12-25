@@ -327,11 +327,11 @@ dshTest('MB04 missing/invalid credential and incompatible endpoint fail closed b
         () => host.ctx.agents.create({
           sessionId: 'sess-mb04-effort',
           meta: { cwd: host.root },
-          agentOptions: { provider: 'm1-ping', model: 'ping', reasoningEffort: 'high' },
+          agentOptions: { provider: 'm1-ping', model: 'ping', reasoningEffort: 'ultra' },
         }),
         (error) => error?.code === 'CLAUDE_MODEL_BINDING_FAILED'
           && error?.details?.causeCode === 'MODEL_INCOMPATIBLE'
-          && error?.details?.reasons?.includes('CHECK_PARAMETERS'),
+          && error?.details?.reasons?.includes('CHECK_REASONING_EFFORT'),
       )
       assert.equal(sdk.calls.length, 0)
       assert.equal(await manager.getModelBinding('sess-mb04-effort'), undefined)

@@ -169,9 +169,8 @@ dshTest('P2 failed switch: old binding preserved, turn fails before SDK query/Ho
   let handle
   try {
     handle = await createSession(host, dock, 'sess-p2-fail')
-    // Effort is unsupported in P2 (models.effort remains false), so this
-    // selection is recordable but fails at next-turn preflight.
-    handle.agent.model.select({ provider: 'm1-ping', model: 'other-model', reasoningEffort: 'high' })
+    // An unknown effort is recordable but fails at next-turn preflight.
+    handle.agent.model.select({ provider: 'm1-ping', model: 'other-model', reasoningEffort: 'ultra' })
     handle.agent.followup(host.userMessage('P2 incompatible switch'))
     await handle.agent.whenIdle()
 
@@ -181,7 +180,7 @@ dshTest('P2 failed switch: old binding preserved, turn fails before SDK query/Ho
     assert.equal(ends.length, 1)
     assert.equal(ends[0].data.reason.kind, 'error')
     assert.equal(ends[0].data.reason.error.code, 'CLAUDE_MODEL_BINDING_FAILED')
-    assert.match(host.agentErrors.at(-1).message, /not compatible|CHECK_PARAMETERS|reasoning/i)
+    assert.match(host.agentErrors.at(-1).message, /not compatible|reasoning/i)
     assert.equal((await manager.getModelBinding('sess-p2-fail')).model.modelId, 'ping')
     assert.equal(handle.link.extra.modelBinding.modelId, 'ping')
     assert.equal(handle.runtime.snapshot().modelBinding.modelId, 'ping')
