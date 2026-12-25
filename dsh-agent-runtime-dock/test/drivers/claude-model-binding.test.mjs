@@ -17,6 +17,7 @@ const {
 } = await import('../../test-support/claude.mjs')
 const { MODEL_BINDING_RECORD_TYPE, assertModelBinding, buildModelBinding } = await import('../../src/management/model-binding.mjs')
 const { SessionModelBindingStore } = await import('../../src/management/session-model-binding-store.mjs')
+const { claudeModelAdapter } = await import('../../src/management/model-adapters.mjs')
 const { ClaudeSdkClient } = await import('../../src/drivers/claude/sdk-client.mjs')
 const {
   assertClaudeModelConfigInputs,
@@ -59,6 +60,27 @@ async function createSession(host, dock, id, agentOptions = { provider: 'm1-ping
 function eventsOf(agent, type) {
   return agent.session.snapshotEvents().filter((event) => event.type === type)
 }
+
+test('MB00 adapter contract: invalid maxTokens values are rejected by compatibility and SDK mapping', () => {
+  const base = {
+    providerId: 'm1-ping',
+    modelId: 'ping',
+    endpoint: 'https://api.deepseek.com/anthropic',
+    credentials: { source: 'dsh', secretRef: 'M4_CLAUDE_TEST_KEY', configured: true },
+    source: { configId: 'llm-m1-test:$', revision: 'r-test' },
+  }
+  for (const maxTokens of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '8192']) {
+    const compat = claudeModelAdapter.checkCompatibility({ ...base, parameters: { maxTokens } })
+    assert.equal(compat.compatible, false, `maxTokens ${String(maxTokens)} must be incompatible`)
+    assert.ok(compat.reasons.some((reason) => reason.code === 'CHECK_PARAMETERS'))
+    assert.throws(
+      () => claudeModelAdapter.buildSdkConfig({ ...base, parameters: { maxTokens } }, { secretValue: 'x' }),
+      (error) => error?.code === 'MODEL_INCOMPATIBLE',
+    )
+  }
+  const ok = claudeModelAdapter.buildSdkConfig({ ...base, parameters: { maxTokens: 8192 } }, { secretValue: 'x' })
+  assert.equal(ok.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '8192')
+})
 
 test('MB00 env builder: preserves process base env (PATH/HOME), adds extra, adapter overrides model/auth keys', () => {
   const env = buildClaudeChildEnv({
@@ -103,6 +125,8 @@ test('MB00 config conflict validation: driver/queryOptions overrides, reserved e
   expectConflict({ queryOptions: { env: { ANTHROPIC_BASE_URL: 'https://override.invalid' } } }, 'queryOptions.env.ANTHROPIC_BASE_URL')
   expectConflict({ queryOptions: { env: { ANTHROPIC_AUTH_TOKEN: 'x' } } }, 'queryOptions.env.ANTHROPIC_AUTH_TOKEN')
   expectConflict({ queryOptions: { env: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '1' } } }, 'queryOptions.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS')
+  expectConflict({ queryOptions: { env: { anthropic_base_url: 'https://lower.invalid' } } }, 'queryOptions.env.anthropic_base_url')
+  expectConflict({ queryOptions: { env: { claude_code_max_output_tokens: '1' } } }, 'queryOptions.env.claude_code_max_output_tokens')
   expectConflict({ agentOptions: { provider: 'p', model: 'm', maxTokens: 12 } }, 'agentOptions.maxTokens')
 
   assert.doesNotThrow(() => assertClaudeModelConfigInputs({
@@ -442,6 +466,30 @@ dshTest('MB06 SDK start failure and binding persistence failure clean up resourc
       await host.dispose()
     }
   }
+
+  // A false flush result (nothing persisted) must be treated exactly like a failure.
+  {
+    const { host, sdk, dock, manager } = await setupHost()
+    try {
+      manager.flushModelBinding = () => false
+      dock.selectDriver('sess-mb06-flush-false', 'claude')
+      await assert.rejects(
+        () => host.ctx.agents.create({
+          sessionId: 'sess-mb06-flush-false',
+          meta: { cwd: host.root },
+          agentOptions: { provider: 'm1-ping', model: 'ping' },
+        }),
+        (error) => error?.code === 'CLAUDE_MODEL_BINDING_FAILED'
+          && error?.details?.causeCode === 'MODEL_BINDING_PERSIST_FAILED',
+      )
+      assert.equal(host.ctx.agents.get('sess-mb06-flush-false'), undefined)
+      assert.equal(dock.getDriver('claude').inspect().activeSessions, 0)
+      assert.equal(sdk.calls.length, 0)
+      assert.equal(await manager.getModelBinding('sess-mb06-flush-false'), undefined)
+    } finally {
+      await host.dispose()
+    }
+  }
 })
 
 dshTest('MB07 credential is resolved per turn; a later credential failure fails the turn before SDK query and preserves binding', async () => {
@@ -466,6 +514,22 @@ dshTest('MB07 credential is resolved per turn; a later credential failure fails 
     await handle.agent.whenIdle()
     assert.equal(sdk.calls.length, 1)
     assert.equal(JSON.stringify(handle.agent.session.snapshotEvents()).includes(CLAUDE_TEST_MODEL_SECRET), false)
+  } finally {
+    await handle?.dispose?.().catch(() => {})
+    await host.dispose()
+  }
+})
+
+dshTest('MB10 flush is idempotent: repeated flush never duplicates the binding plugin record', async () => {
+  const { host, dock, manager } = await setupHost()
+  let handle
+  try {
+    handle = await createSession(host, dock, 'sess-mb10', { provider: 'm1-ping', model: 'ping' })
+    const count = () => handle.agent.session.snapshotEvents().filter((event) => event.type === MODEL_BINDING_RECORD_TYPE).length
+    assert.equal(count(), 1)
+    assert.equal(manager.flushModelBinding(handle.agent), true)
+    assert.equal(manager.flushModelBinding(handle.agent), true)
+    assert.equal(count(), 1)
   } finally {
     await handle?.dispose?.().catch(() => {})
     await host.dispose()
