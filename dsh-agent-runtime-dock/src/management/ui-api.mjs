@@ -32,6 +32,22 @@ export function writeUiConfig(configPath, data) {
   fs.renameSync(tmp, configPath)
 }
 
+function featureSummary(capabilities) {
+  const caps = capabilities ?? {}
+  const features = []
+  if (caps.lifecycle?.steer === true) features.push('steer')
+  if (caps.lifecycle?.inject === true) features.push('inject')
+  if (caps.lifecycle?.interrupt === true) features.push('interrupt')
+  if (caps.permissions?.approval === true) features.push('approval')
+  if (caps.permissions?.userQuestions === true) features.push('questions')
+  if (caps.input?.images === true) features.push('images')
+  if (caps.input?.attachments === true) features.push('attachments')
+  if (caps.tools?.hostBridge === 'full') features.push('host-tools')
+  if (caps.models?.selection === true) features.push('model-select')
+  if (caps.transcript?.independentRebuild === true) features.push('transcript')
+  return features
+}
+
 export function driverEntries(dock) {
   let list = []
   try { list = dock.listDrivers() ?? [] } catch { list = [] }
@@ -41,6 +57,9 @@ export function driverEntries(dock) {
       id: entry.id,
       displayName: manifest.displayName ?? manifest.name ?? entry.id,
       compatLevel: manifest.compatLevel ?? null,
+      version: manifest.version ?? null,
+      runtimeKind: manifest.runtime?.kind ?? null,
+      features: featureSummary(manifest.capabilities),
     }
   })
 }
