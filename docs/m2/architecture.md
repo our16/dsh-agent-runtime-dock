@@ -28,11 +28,13 @@ AgentRuntimeManagement (Management API service)
         ▼
 Driver Registry / Dock 唯一 AgentFactory（M1 已有）
         │
-        ├─ Native Driver（M1，不依赖管理模块）
-        ├─ (后续) OpenCode Driver
-        ├─ (后续) Claude Driver
+        ├─ Native Driver（M1，不依赖管理模块，官方 loop）
+        ├─ OpenCode Driver（M3-B1–B2.3 已实现：opencode serve + SSE + loopback MCP Host Tool Bridge）
+        ├─ Claude Driver（M4-L1 已实现：官方 Claude Agent SDK 0.3.358；M4-L2.1 Host Tool Bridge P1 已完成，P2+ 待接线）
         └─ (后续) Pi Driver
 ```
+
+> 说明：本图为 M2 阶段的分层架构图；Driver 实现状态已按 M3/M4 更新，当前完整架构见 [`../architecture.svg`](../architecture.svg)。
 
 ### 2.1 职责边界（硬约束）
 
