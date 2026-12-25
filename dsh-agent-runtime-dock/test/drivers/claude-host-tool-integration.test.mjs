@@ -8,7 +8,7 @@ import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 if (hasDshPackages()) registerDshResolver()
 
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk } = await import('../../test-support/claude.mjs')
+const { createFakeClaudeSdk, installClaudeTestModelServices } = await import('../../test-support/claude.mjs')
 const { createSdkMcpServer } = await import('@anthropic-ai/claude-agent-sdk')
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
 const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
@@ -22,6 +22,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function setupHost(options = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   if (options.mountTimeoutPolicy === true) {
     const timeoutPolicy = await import('@deepseek-ai/dsh-tool-call-timeout-policy')
     await host.ctx.plugin(timeoutPolicy)

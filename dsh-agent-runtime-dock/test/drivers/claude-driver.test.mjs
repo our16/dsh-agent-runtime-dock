@@ -6,7 +6,13 @@ import path from 'node:path'
 import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 if (hasDshPackages()) registerDshResolver()
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk, extractPromptText } = await import('../../test-support/claude.mjs')
+const {
+  createFakeClaudeSdk,
+  extractPromptText,
+  installClaudeTestModelServices,
+  CLAUDE_TEST_MODEL_SECRET,
+  CLAUDE_TEST_MODEL_ENDPOINT,
+} = await import('../../test-support/claude.mjs')
 const { SESSION_LINK_RECORD_TYPE } = await import('../../src/link.mjs')
 const { validateDriverManifest, validateCanonicalEvent, deriveCompatLevel } = await import('../../src/protocol.mjs')
 const {
@@ -41,6 +47,7 @@ async function waitFor(predicate, timeoutMs = 5000) {
 
 async function setupHost(fakeOptions = {}, pluginOptions = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const sdk = createFakeClaudeSdk(fakeOptions)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4claude-'))
   const mounted = await host.mountPlugin({
@@ -247,6 +254,7 @@ dshTest('C02 create/dispose: publish, idempotent dispose, live reattach, create 
   // Create failure: invalid SDK must fail closed and leave no active session/agent.
   const sdk = {}
   const host2 = await createTestHost()
+  await installClaudeTestModelServices(host2)
   const root2 = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4claude-fail-'))
   try {
     const mounted = await host2.mountPlugin({
@@ -304,8 +312,14 @@ dshTest('C03 text turn: stream events project to DSH user/assistant/step/turn, n
     assert.equal(typeof call.options.canUseTool, 'function')
     assert.match(call.options.sessionId, /^[0-9a-f-]{36}$/)
     assert.equal(call.options.resume, undefined, 'first turn uses explicit sessionId, not resume')
-    assert.equal(call.options.model, undefined, 'L1 uses Claude Code default model when no model configured')
-    assert.equal(call.options.env, undefined, 'driver never injects or exposes credentials')
+    assert.equal(call.options.model, 'ping', 'M4-L2.2 maps the DSH-bound modelId into SDK options.model')
+    assert.equal(call.options.env.ANTHROPIC_BASE_URL, CLAUDE_TEST_MODEL_ENDPOINT)
+    assert.equal(call.options.env.ANTHROPIC_AUTH_TOKEN, CLAUDE_TEST_MODEL_SECRET)
+    assert.equal(call.options.env.ANTHROPIC_API_KEY, CLAUDE_TEST_MODEL_SECRET)
+    assert.equal(call.options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '8192')
+    const pathKey = process.env.Path !== undefined ? 'Path' : 'PATH'
+    assert.equal(call.options.env[pathKey], process.env[pathKey], 'SDK env must preserve process.env')
+    assert.equal(JSON.stringify(handle.link).includes(CLAUDE_TEST_MODEL_SECRET), false)
     assert.equal(call.options.pathToClaudeCodeExecutable, undefined)
     assert.equal(call.interrupted, false)
     assert.equal(call.closed, true)
@@ -346,7 +360,10 @@ dshTest('C03 text turn: stream events project to DSH user/assistant/step/turn, n
     // Real system/init session id is observed and kept in sync.
     assert.equal(call.sessionId, handle.runtime.snapshot().nativeSessionId)
     assert.equal(handle.runtime.snapshot().observedVersion, '2.1.358')
-    assert.equal(handle.runtime.snapshot().observedModel, 'claude-fake-model')
+    assert.equal(handle.runtime.snapshot().observedModel, 'ping')
+    assert.deepEqual(handle.runtime.snapshot().modelBinding, handle.link.extra.modelBinding)
+    assert.equal(handle.runtime.snapshot().modelBinding.providerId, 'm1-ping')
+    assert.equal(handle.runtime.snapshot().modelBinding.modelId, 'ping')
     // Recorded raw init plugin record exists and contains no credentials.
     const rawInit = handle.agent.session.snapshotEvents().filter((e) => e.type === CLAUDE_RAW_RECORD_TYPE)
     assert.ok(rawInit.some((e) => e.data.type === 'system.init'))
@@ -518,6 +535,7 @@ dshTest('C04 SDK iterator throw / stream ends without result / query() throw: fa
 
   // query() throws synchronously inside the SDK: start failure, no turn completed.
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m4claude-c04q-'))
   let handle
   try {

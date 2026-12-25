@@ -6,7 +6,7 @@ import path from 'node:path'
 import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 if (hasDshPackages()) registerDshResolver()
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
-const { createFakeClaudeSdk, extractPromptText } = await import('../../test-support/claude.mjs')
+const { createFakeClaudeSdk, extractPromptText, installClaudeTestModelServices } = await import('../../test-support/claude.mjs')
 const { ClaudeApprovalBridge } = await import('../../src/drivers/claude/approval-bridge.mjs')
 const {
   CLAUDE_CONTROL_RECORD_TYPE,
@@ -34,6 +34,7 @@ function recordIndexOf(agent, predicate) {
 
 async function setupHost(fakeOptions = {}, pluginOptions = {}) {
   const host = await createTestHost()
+  await installClaudeTestModelServices(host)
   const approvals = []
   if (pluginOptions.registerAnswerer !== false) {
     const decision = pluginOptions.decision ?? 'allowed-once'
