@@ -24,6 +24,7 @@ import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-re
 import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
 import { createManagementConsole } from './management/console-server.mjs'
 import { createOpenCodeDriver } from './drivers/opencode/index.mjs'
+import { createClaudeDriver } from './drivers/claude/index.mjs'
 
 export const name = 'agent-runtime-dock'
 export const inject = Object.freeze([
@@ -56,6 +57,7 @@ export async function apply(ctx, config = {}) {
   let consoleHandle
   let startupDetection
   let openCodeDriver
+  let claudeDriver
   try {
     capture = await captureAgentLoopFactory(ctx, AgentLoop, {
       loopConfig: { maxParallelToolCalls: config.maxParallelToolCalls ?? 1 },
@@ -120,6 +122,22 @@ export async function apply(ctx, config = {}) {
     })
     dock.registerDriver(openCodeDriver)
     ctx.effect(() => () => openCodeDriver.dispose(), 'agentRuntimeDock.openCodeDriver.dispose()')
+    const claudeDriverId = config.claude?.driverId ?? 'claude'
+    claudeDriver = createClaudeDriver({
+      manager,
+      loopCtx: ctx,
+      driverId: claudeDriverId,
+      runtimeId: 'claude-code',
+      sdk: config.claude?.sdk,
+      approvalTimeoutMs: config.claude?.approvalTimeoutMs,
+      executionTimeoutMs: config.claude?.executionTimeoutMs,
+      ...(config.claude?.model === undefined ? {} : { model: config.claude.model }),
+      ...(config.claude?.permissionMode === undefined ? {} : { permissionMode: config.claude.permissionMode }),
+      ...(config.claude?.includePartialMessages === undefined ? {} : { includePartialMessages: config.claude.includePartialMessages }),
+      ...(config.claude?.queryOptions === undefined ? {} : { queryOptions: config.claude.queryOptions }),
+    })
+    dock.registerDriver(claudeDriver)
+    ctx.effect(() => () => claudeDriver.dispose(), 'agentRuntimeDock.claudeDriver.dispose()')
     if (typeof ctx.provide === 'function') {
       ctx.provide('agentRuntimeManagement', manager)
     }
@@ -175,6 +193,7 @@ export async function apply(ctx, config = {}) {
       await Promise.resolve(nativeDriver.dispose()).catch(() => {})
     }
     await Promise.resolve(openCodeDriver?.dispose?.()).catch(() => {})
+    await Promise.resolve(claudeDriver?.dispose?.()).catch(() => {})
     dock.dispose()
     throw error
   }
