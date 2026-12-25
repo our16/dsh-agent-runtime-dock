@@ -280,6 +280,8 @@ export class ClaudeSessionRuntime {
         abortController,
         sessionId: resume === undefined ? ctx.nativeSessionId : undefined,
         resume,
+        mcpServers: hostToolTurn.mcpServers,
+        allowedTools: hostToolTurn.allowedTools,
         canUseTool: (toolName, toolInput, options) => ctx.approvalBridge.canUseTool(toolName, toolInput, options),
       })
       if (this.activeTurnId !== turn || this.turnClosed || ctx.disposing || ctx.disposed) {

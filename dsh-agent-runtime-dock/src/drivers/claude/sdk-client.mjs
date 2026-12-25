@@ -32,9 +32,13 @@ export async function* singleUserPrompt(text, options = {}) {
   })
 }
 
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 /**
- * Pure builder for the SDK `Options` object. Only M4-L1 fields are set; no
- * credentials are read or written here.
+ * Pure builder for the SDK `Options` object. Only verified SDK fields are set;
+ * no credentials are read or written here.
  */
 export function buildClaudeQueryOptions(input = {}) {
   const options = {
@@ -42,6 +46,13 @@ export function buildClaudeQueryOptions(input = {}) {
     permissionMode: input.permissionMode ?? 'default',
     settingSources: Array.isArray(input.settingSources) ? [...input.settingSources] : [],
     includePartialMessages: input.includePartialMessages !== false,
+  }
+  if (isPlainObject(input.mcpServers) && Object.keys(input.mcpServers).length > 0) {
+    options.mcpServers = { ...input.mcpServers }
+  }
+  if (Array.isArray(input.allowedTools)) {
+    const allowedTools = input.allowedTools.filter((name) => typeof name === 'string' && name.length > 0)
+    if (allowedTools.length > 0) options.allowedTools = allowedTools
   }
   if (input.abortController !== undefined) options.abortController = input.abortController
   if (typeof input.canUseTool === 'function') options.canUseTool = input.canUseTool
@@ -115,6 +126,8 @@ export class ClaudeSdkClient {
       canUseTool: input.canUseTool ?? this.defaults.canUseTool,
       resume: input.resume,
       sessionId: input.sessionId,
+      mcpServers: input.mcpServers,
+      allowedTools: input.allowedTools,
       stderr: (chunk) => {
         this.stderrLog = redactClaudeText(this.stderrLog + String(chunk ?? '')).slice(-16_384)
         try { this.onStderr?.(chunk) } catch { /* diagnostics are contained */ }
