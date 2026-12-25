@@ -1,6 +1,6 @@
 # M4 · Claude Driver 实施计划（下一次启动直接执行）
 
-> 状态：**启动准备完成，尚未实现生产 Claude Driver**。M3 OpenCode 最小可靠阶段已 PASS，允许并正式进入 M4。
+> 状态：**M4-L1 已实现并 PASS（2026-12-25）**；本文件保留为实施计划与历史设计依据，实际结果、测试与真实 SDK smoke 证据见 [`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)。C08 Host Tool Bridge、C09 manager 模型绑定、C10 跨进程恢复延后（capabilities 如实声明不支持）。
 > 日期：2026-12-25。本文件是下一次 Agent 的入口；不必重新做 M3 或 M4 大范围架构调查。
 
 ## 0. 目标与原则

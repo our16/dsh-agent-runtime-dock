@@ -2,7 +2,7 @@
 
 [中文](./README.zh-CN.md) | English
 
-> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: a single DSH model source, isolated Runtime launching, and the generic `ExternalAgentFacade` + OpenCode Driver (v2 Server API).
+> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: a single DSH model source, isolated Runtime launching, the generic `ExternalAgentFacade`, plus the OpenCode Driver (v2 Server API) and Claude Driver L1 (official Claude Agent SDK).
 
 ## Introduction
 
@@ -29,7 +29,7 @@ Full design: [`docs/01-agent-driver-contract.md`](./docs/01-agent-driver-contrac
 | [`dsh-agent-runtime-dock/`](./dsh-agent-runtime-dock/README.en.md) | Cordis plugin package (`src/`, `test/`, `test-support/`, `ui/`, `experiments/`) |
 | [`docs/`](./docs/01-agent-driver-contract.md) | Agent Driver Contract, architecture, and M1/M2/M3 verification reports |
 | [`docs/m3/README.md`](./docs/m3/README.md) | M3 progress index (M3-A → M3-B2.3.4 → minimal reliable acceptance → M4 handoff) |
-| [`docs/m4/README.md`](./docs/m4/README.md) | M4 Claude Driver entry and implementation plan (next stage) |
+| [`docs/m4/README.md`](./docs/m4/README.md) | M4 Claude Driver L1 report, capabilities and M4-L2 next steps |
 | [`docs/architecture.svg`](./docs/architecture.svg) | Compact architecture diagram (vector) |
 | [`LICENSE`](./LICENSE) | MIT License |
 
@@ -56,14 +56,16 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 - **M3-B2.2**: Approval Bridge contract review + implementation (DSH `ApprovalService` as sole authority, OpenCode `permission.asked`/`replied`, timeout/cancel/dispose lifecycle) — 97/97 automated tests, 11 approval tests, 12/12 real DSH CLI Profile integration; `compatLevel` remains L1.
 - **M3-B2.3.1–B2.3.4**: Host Tool Bridge protocol spike → contract revision → Discovery → Execution/Result → Lifecycle; per-runtime loopback MCP with bearer token, facade snapshots, automatic `dsh_` prefix, safe-boundary reconnect, `ctx.tools.execute` pipeline, single DSH approval, text-only error boundary, safe/unsafe scheduling, dual-channel cancel/timeout/quiescence and dispose.
 - **M3 minimal reliable acceptance — PASS (2026-12-25)**: **149/149** automated tests, **19/19** real DSH CLI Profile checks, P0/P1 unresolved **0**; `compatLevel` L1. Acceptance: [`docs/m3/m3-acceptance-report.md`](./docs/m3/m3-acceptance-report.md); deferred full capabilities: [`docs/m3/m3-technical-debt.md`](./docs/m3/m3-technical-debt.md).
+- **M4 Claude Driver L1 — PASS (2026-12-25)**: official `@anthropic-ai/claude-agent-sdk@0.3.358` locked (`runtimeMode: 'sdk'`, embedded Claude Code 2.1.358); driver registration/routing, create/dispose + same-process reattach, single-turn streamed text with Canonical/DSH projection, errors, interrupt/cancel/timeout, DSH `ApprovalService` as sole authority via `canUseTool`, multi-session isolation, and a **real official SDK smoke PASS** (no fake SDK). Claude tests 24/24; full suite **173/173**. Deferred with honest capabilities: C08 Host Tool Bridge (`tools.hostBridge: 'none'`), C09 manager model binding, C10 cross-process restore, `steer`/`inject`, Question/Image/File. Report: [`docs/m4/m4-claude-driver-l1-report.md`](./docs/m4/m4-claude-driver-l1-report.md).
 
-**Next stage: M4 Claude Driver** — entry [`docs/m4/README.md`](./docs/m4/README.md), implementation plan [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
+**Next: M4-L2** — Host Tool Bridge via `ctx.tools.execute`, model binding and cross-process resume (entry [`docs/m4/README.md`](./docs/m4/README.md); plan [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
 
 ## Requirements
 
 - Node.js >= 24 (DSH bundled Node v24.22.3 verified)
 - DeepSeek Harness 0.3.0-rc.5 (peer runtime)
 - OpenCode 2.6.7 (for the OpenCode Driver; version-gated, fail-closed for other versions)
+- `@anthropic-ai/claude-agent-sdk@0.3.358` (bundled dependency of the Claude Driver; official SDK, local Claude Code auth)
 
 ## Running tests
 

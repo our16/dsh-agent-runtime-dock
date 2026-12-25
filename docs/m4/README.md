@@ -1,21 +1,26 @@
 # M4 · Claude Driver
 
-> **状态：启动准备完成（2026-12-25），尚未实现生产 Claude Driver。** M3 OpenCode 最小可靠阶段已 PASS，正式下一阶段为 M4 Claude Driver。
+> **状态：M4-L1 已实现并 PASS（2026-12-25）。** C08 Host Tool Bridge、C09 manager 模型绑定、C10 跨进程恢复按计划延后并如实声明为不支持；真实官方 Claude Agent SDK smoke PASS。M3 OpenCode 最小可靠阶段仍为验收基线，未修改 M3 历史实现。
 
 ## 入口
 
-- **实施计划（下一次启动先读）**：[`m4-claude-driver-implementation-plan.md`](./m4-claude-driver-implementation-plan.md)
+- **L1 实现与验收报告（最新）**：[`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)
+- **实施计划**：[`m4-claude-driver-implementation-plan.md`](./m4-claude-driver-implementation-plan.md)
 - **M3 最小可靠验收与边界**：[`../m3/m3-acceptance-report.md`](../m3/m3-acceptance-report.md)
 - **M3 技术债（五项完整能力）**：[`../m3/m3-technical-debt.md`](../m3/m3-technical-debt.md)
 
-## 当前现场
+## 当前状态
 
-- 本机 `claude` CLI 存在，`claude --version` = **2.1.346 (Claude Code)**（2026-12-25 检查）；未在本轮调用 Claude 实际模型/账户。
-- 工作区已有独立旧项目 `relay-dsh-plugin-claude`（嵌套 git 仓库，最近提交 `a84e087`，包版本 0.2.5-rc.1），包含基于 `@anthropic-ai/claude-agent-sdk` 的 `ClaudeSdkClient`、`canUseTool` 审批请求、会话导入、工具桥等；它面向 DSH 0.1.x 的 LLM Adapter 插件，**不是 DSH 0.3 Agent Driver**，其 `node_modules` 中没有安装 `@anthropic-ai/claude-agent-sdk`，必须先做 DSH 0.3 兼容审计/最小移植。
-- 现有 DSH Driver 入口/契约：`dsh-agent-runtime-dock/src/{dock,registry,protocol,plugin,native-driver}.mjs`、`src/runtime/external-agent-facade.mjs`、`src/drivers/opencode/`、`src/management/{runtime-registry,model-adapters,model-resolver}.mjs`。Runtime Registry 已有 `claude-code` descriptor（`driverId: claude`, `runtimeMode: sdk`, cli `claude`）。
+- 官方 SDK 精确锁定 `@anthropic-ai/claude-agent-sdk@0.3.358`（内嵌 Claude Code `2.1.358`），`runtimeMode: 'sdk'`，不维护 CLI/SDK 双路径。
+- `src/drivers/claude/` 已实现注册/路由、create/dispose/同进程 reattach、单轮流式文本、Canonical/DSH 投影、错误、interrupt/cancel、DSH ApprovalService 单审批（`canUseTool` 桥）、多 Session 隔离与资源释放。
+- 自动化：Claude 24/24 PASS；全量 `node --test` **173/173 PASS**。
+- 真实官方 SDK smoke：`experiments/m4-claude/real-smoke.mjs` → PASS，本地证据 `experiments/m4-claude/logs/real-smoke.json`（`**/logs/` 不入库，可重生成）。本机 Claude Code 登录位于 `~/.claude/settings.json` 的 `ANTHROPIC_*` env（非 credentials 文件），smoke 仅把这些本机已有 env 传给 SDK 子进程且不记录；生产默认 `settingSources: []` 保持隔离。
+- Capabilities 如实声明：`tools.hostBridge: 'none'`、`models.selection: false`、`steer/inject: false`、`permissions.userQuestions: false`、`input.images/attachments: false`；`compatLevel` 保持 **L1**。
 
-## 下一步（直接执行）
+## 下一步（不阻塞 L1）
 
-1. 按计划 §5 的 **第一项可执行任务**：建立 fake Claude SDK 测试替身 + `createClaudeDriver` L1 contract skeleton（先不碰 M1/M2 稳定契约，不修改旧 `relay-dsh-plugin-claude`）。
-2. 首先新增/修改：`src/drivers/claude/{sdk-client,session,driver,capabilities,errors,event-adapter}.mjs`、`src/plugin.mjs`、`src/management/runtime-registry.mjs`（仅复核已有 descriptor）、`test/drivers/claude-*.test.mjs`。
-3. 不把 OpenCode 的五项完整能力（callId、image/file、Transcript、零中断热更新、边缘事件）作为 M4 的前置；它们保留在 `docs/m3/m3-technical-debt.md`，按归属阶段推进。
+1. **M4-L2 Host Tool Bridge（C08）**：SDK in-process MCP 暴露 scope 工具快照；执行只经 `ctx.tools.execute({ agent: facade, signal })`；DSH ApprovalService 唯一审批，避免双重审批。
+2. **C09 模型绑定**：接入 `AgentRuntimeManager.resolveModelForSession`/Model Adapter（保留 SDK 官方认证边界；凭证不进入日志/link/argv）；打开 `models.selection`/`effort` 前实测。
+3. **C10 跨进程恢复**：真实持久化 link 的 native session restore 验证后再声明 `nativeSessionResume`；失败保持绑定并显式 `DRIVER_RESUME_FAILED`。
+4. 其余延后项：steer/inject 中途输入、Question Bridge、Image/File、完整 Transcript/活动投影、原生 hooks/MCP/plugins、UI activity 投影。
+5. M3 五项完整能力与 P2/P3 技术债仍保留在 `docs/m3/m3-technical-debt.md`，不因进入 M4 而删除。
