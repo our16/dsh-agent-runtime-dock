@@ -181,11 +181,10 @@ export async function apply(ctx, config = {}) {
       const previousSelection = dock.getSelectedDriver(sessionId)
       dock.sessionDrivers.set(sessionId, driverId)
       try {
+        // The session data writer flushes its own buffered events; calling
+        // data.flush() again here re-appends the same batch and triggers an
+        // append-seq mismatch (expected N+2, got N). Do not flush manually.
         await ctx.agents.createFromData(data, { mode: 'create', agentOptions: record.agentOptions })
-        // Persist the new link before reporting success: without this the
-        // in-memory events can be lost on a DSH restart while ui-config keeps
-        // the new selection, producing a resume conflict.
-        await data.flush?.()
       } catch (error) {
         if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
         else dock.sessionDrivers.set(sessionId, previousSelection)
