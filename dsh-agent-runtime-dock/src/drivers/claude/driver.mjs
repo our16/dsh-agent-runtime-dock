@@ -27,11 +27,14 @@ import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs
 import {
   assertClaudeModelConfigInputs,
   buildClaudeTurnLaunch,
+  claudeSelectionMatchesBinding,
   extractClaudeExtraEnv,
   normalizeClaudeSelection,
   preflightClaudeModelBinding,
   summarizeClaudeModelBinding,
+  switchClaudeModelBinding,
 } from './model-binding.mjs'
+import { ClaudeModelSelectionController, initialClaudeModelSelection } from './model-selection.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
 
@@ -97,11 +100,42 @@ class ClaudeRuntimeContext {
     return this
   }
 
+  _applyModelBinding(binding, config) {
+    this.modelBinding = binding
+    this.modelConfig = config
+    this.model = binding?.model?.modelId
+    const summary = summarizeClaudeModelBinding(binding)
+    if (this.link?.extra !== undefined) {
+      if (summary === undefined) delete this.link.extra.modelBinding
+      else this.link.extra.modelBinding = summary
+    }
+    if (this.projection !== undefined) {
+      if (typeof binding?.model?.providerId === 'string') this.projection.provider = binding.model.providerId
+      if (typeof binding?.model?.modelId === 'string') this.projection.model = binding.model.modelId
+    }
+  }
+
   /**
    * Build the transient per-turn SDK launch from the frozen Session binding.
-   * The credential is resolved only here, immediately before a query starts.
+   * A recorded Session selection is validated and switched at this next-turn
+   * preflight only; a failed switch never mutates the current binding. The
+   * credential is resolved only here, immediately before a query starts.
    */
   async createModelLaunch() {
+    const selection = this.facade?.model?.current?.()
+    if (selection !== undefined && !claudeSelectionMatchesBinding(this.modelBinding, selection)) {
+      const switched = await switchClaudeModelBinding({
+        manager: this.manager,
+        runtimeId: this.runtimeId,
+        driverId: this.driverId,
+        sessionId: this.dshSessionId,
+        selection,
+        baseEnv: process.env,
+        extraEnv: this.extraEnv,
+      })
+      this._applyModelBinding(switched.binding, switched.config)
+      return switched.launch
+    }
     return buildClaudeTurnLaunch({
       manager: this.manager,
       runtimeId: this.runtimeId,
@@ -279,6 +313,10 @@ export function createClaudeDriver(options = {}) {
         signal: sessionOptions.signal,
         data: inputData,
         prepareMode: 'create',
+        modelController: (facade) => new ClaudeModelSelectionController({
+          facade,
+          initialSelection: initialClaudeModelSelection(preflight.binding),
+        }),
       })
       context.attachFacade(handle.agent)
       try {
