@@ -1,19 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import vm from 'node:vm'
 import { createManagementConsole } from '../../src/management/console-server.mjs'
 import { buildTranscriptView, buildActivityView } from '../../src/runtime/transcript-projector.mjs'
 import { buildCapabilityMatrix, summarizeCapabilityMatrix } from '../../src/runtime/capability-matrix.mjs'
 import {
   DOCK_SETTINGS_TREE, DOCK_SETTINGS_ENTRY_POINT, annotateSettingsTree,
-  buildDockSettingsDescriptor, apply as applyClient,
-} from '../../client.js'
+  buildDockSettingsDescriptor,
+} from '../../src/management/settings-descriptor.mjs'
 
 const TOKEN = 'console-ui-token'
 const SECRET = 'sk-console-ui-secret-1234567890'
 const RAW_SECRET = 'console-ui-raw-secret-value'
 const UI_PATH = new URL('../../ui/console.html', import.meta.url)
 const PACKAGE_PATH = new URL('../../package.json', import.meta.url)
+const CLIENT_PATH = new URL('../../client.js', import.meta.url)
 
 function sessionEvents(sessionId) {
   return [
@@ -348,7 +350,7 @@ test('console-ui: settings values use safe manager snapshots and read-only ctx.s
   } finally { await handle.close() }
 })
 
-test('console-ui: client.js is host-global-safe and extends the existing settings entry without a parallel slot', () => {
+test('console-ui: settings descriptor annotates the capability matrix without requiring DSH host globals', () => {
   const matrix = buildCapabilityMatrix(makeDrivers(), EVIDENCE)
   const tree = annotateSettingsTree(matrix)
   const flat = flattenTree(tree)
@@ -366,28 +368,39 @@ test('console-ui: client.js is host-global-safe and extends the existing setting
   assert.ok(descriptor.unsupported.some((item) => item.id === 'extensions.mcp'))
   assert.equal(Array.isArray(DOCK_SETTINGS_TREE), true)
   assert.equal(typeof window, 'undefined', 'module import must not require DSH host globals')
+})
 
-  const provided = {}
-  let cleanup
-  const ctx = {
-    provide: (name, value) => { provided[name] = value },
-    effect: (fn) => { cleanup = fn() },
-    slots: {
-      register: () => { throw new Error('must not register a new settings slot') },
-      inject: () => { throw new Error('must not inject a new settings slot') },
-    },
+test('client entry: classic browser script registers the Agent Runtime settings section and session driver slots', () => {
+  const source = fs.readFileSync(CLIENT_PATH, 'utf8')
+  const registrations = []
+  const window = { __ModuleLoader__: { load(registration) { registrations.push(registration) } } }
+  vm.runInNewContext(source, { window }, { filename: 'client.js' })
+  assert.equal(registrations.length, 1)
+  const [registration] = registrations
+  assert.equal(typeof registration.factory, 'function')
+  const fakeReact = { createElement() { return null }, useState() { return [] }, useEffect() {}, useCallback: (fn) => fn }
+  const plugin = registration.factory((name) => { if (name === 'react') return fakeReact; throw new Error('unexpected shared module ' + name) })
+  assert.equal(typeof plugin.apply, 'function')
+  assert.deepEqual(Array.from(plugin.inject), ['slots'])
+  const slots = {
+    items: [],
+    inject(_name, callback) { return callback() },
+    register(definition, component) { this.items.push({ definition, component }); return () => {} },
   }
-  applyClient(ctx)
-  assert.equal(typeof cleanup, 'function')
-  assert.equal(provided.agentRuntimeDockSettings.entryPoint, DOCK_SETTINGS_ENTRY_POINT)
-  assert.equal(provided.agentRuntimeDockSettings.tree.length, 6)
-  cleanup()
-  assert.equal(provided.agentRuntimeDockSettings, undefined)
-  applyClient({})
+  plugin.apply({ slots })
+  assert.deepEqual(slots.items.map((item) => item.definition.name), ['settings.section', 'conversation.session.header.actions', 'conversation.input.left'])
+  for (const item of slots.items) {
+    assert.equal(item.definition.id, 'agent-runtime-dock')
+    assert.equal(typeof item.component, 'function')
+  }
+  assert.equal(slots.items[0].definition.label(), 'Agent Runtime')
+
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_PATH, 'utf8'))
+  assert.equal(registration.id, pkg.name)
   assert.equal(pkg.exports['./client'], './client.js')
   assert.equal(pkg.dsh.client.platform, 'web')
-  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings-agent-loop'))
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'))
+  assert.ok(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-conversation'))
   assert.ok(pkg.files.includes('client.js'))
 })
 

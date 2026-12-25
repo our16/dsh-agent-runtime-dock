@@ -57,7 +57,7 @@
 - Host Tool `additionalContexts`/concluded 注入、Host Tool Claude↔DSH callId 关联与并行工具能力（`parallelCalls: false`）仍未支持/不宣称。
 - Claude L1 延后项：`steer`/`inject`、Question Bridge（`AskUserQuestion`）、Image/File、原生 hooks/MCP/plugins、完整 Transcript/UI activity 投影。
 - **OpenCode 完整能力技术债**见 [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md)（例如 callId 关联、Image/File、完整 Transcript）。
-- **DSH 原生设置页 `Agent Runtime`（client `settings.section` slot）未实现**；当前只有独立控制台。
+- **DSH 原生 `Agent Runtime` 设置页与 session driver 入口**：`settings.section`（默认 driver、driver 列表、session 选择）+ `conversation.session.header.actions` / `conversation.input.left` 的 session driver chip；host API `/agent-runtime-dock/api/*`，选择持久化在 `ui-config.json`；已绑定 session 只读锁定。独立控制台仍保留。
 - **真实认证探针未实现**：默认 `authentication_unknown`；`testConnection` 只是“带 DSH 模型配置启动 CLI 的模式探针（`--version`）”，不发模型 API 请求。
 - **Pi Driver（M5）** 与 `Pi Model Adapter` 仍 fail-closed。
 - **M1-D 实机仅 headless/CLI Profile**；Desktop UI/Web、`dsh plugin add` 安装流程尚未实测。

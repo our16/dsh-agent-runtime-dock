@@ -1,0 +1,154 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import {
+  buildUiState, createAgentRuntimeDockUiApi, persistUiConfig, readUiConfig, seedDockFromUiConfig,
+  setUiDefaultDriver, setUiSessionDriver, UI_API_PREFIX, uiConfigPathFromStateFile, writeUiConfig,
+} from '../../src/management/ui-api.mjs'
+
+function makeFakeDock() {
+  let defaultDriver = 'native'
+  const sessionDrivers = new Map()
+  const bindings = new Map()
+  return {
+    sessionDrivers,
+    listDrivers: () => [
+      { id: 'native', manifest: { displayName: 'Native Loop', compatLevel: 'L1' } },
+      { id: 'claude', manifest: { displayName: 'Claude', compatLevel: 'L2' } },
+      { id: 'opencode', manifest: { displayName: 'OpenCode', compatLevel: 'L1' } },
+    ],
+    getDefaultDriver: () => defaultDriver,
+    setDefaultDriver: (id) => { defaultDriver = id },
+    getSelectedDriver: (sessionId) => sessionDrivers.get(sessionId),
+    getBinding: (sessionId) => bindings.get(sessionId),
+    bind(sessionId, driverId) { bindings.set(sessionId, driverId) },
+    selectDriver(sessionId, driverId) {
+      if (!['native', 'claude', 'opencode'].includes(driverId)) {
+        throw Object.assign(new Error('Driver "' + driverId + '" is not registered'), { code: 'DRIVER_UNKNOWN' })
+      }
+      if (bindings.has(sessionId) && bindings.get(sessionId) !== driverId) {
+        throw Object.assign(new Error('session is bound to ' + bindings.get(sessionId)), { code: 'DRIVER_SWITCH_FORBIDDEN' })
+      }
+      sessionDrivers.set(sessionId, driverId)
+    },
+    clearDriverSelection(sessionId) {
+      if (bindings.has(sessionId)) {
+        throw Object.assign(new Error('session is bound to ' + bindings.get(sessionId)), { code: 'DRIVER_SWITCH_FORBIDDEN' })
+      }
+      return sessionDrivers.delete(sessionId)
+    },
+  }
+}
+
+function tempConfigPath() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-ui-api-'))
+  return path.join(dir, 'ui-config.json')
+}
+
+test('ui-api: state exposes driver entries, default driver and a session effective/locked view', () => {
+  const dock = makeFakeDock()
+  const initial = buildUiState(dock)
+  assert.deepEqual(initial.drivers.map((driver) => driver.id), ['native', 'claude', 'opencode'])
+  assert.equal(initial.drivers[1].displayName, 'Claude')
+  assert.equal(initial.drivers[1].compatLevel, 'L2')
+  assert.equal(initial.defaultDriver, 'native')
+  assert.equal(initial.session, null)
+
+  dock.sessionDrivers.set('blank-1', 'claude')
+  const blank = buildUiState(dock, 'blank-1')
+  assert.deepEqual(blank.session, { id: 'blank-1', selectedDriver: 'claude', bindingDriver: null, effectiveDriver: 'claude', locked: false })
+  dock.bind('bound-1', 'native')
+  const bound = buildUiState(dock, 'bound-1')
+  assert.equal(bound.session.locked, true)
+  assert.equal(bound.session.effectiveDriver, 'native')
+  assert.equal(bound.session.bindingDriver, 'native')
+})
+
+test('ui-api: blank session can switch driver and clear back to the default; bound session is refused', () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  const switched = setUiSessionDriver(dock, configPath, 'blank-1', 'claude')
+  assert.equal(switched.session.selectedDriver, 'claude')
+  assert.equal(switched.session.effectiveDriver, 'claude')
+  assert.equal(switched.session.locked, false)
+  assert.equal(readUiConfig(configPath).sessionDrivers['blank-1'], 'claude')
+  const cleared = setUiSessionDriver(dock, configPath, 'blank-1', null)
+  assert.equal(cleared.session.selectedDriver, null)
+  assert.equal(cleared.session.effectiveDriver, 'native')
+  assert.equal(readUiConfig(configPath).sessionDrivers['blank-1'], undefined)
+
+  dock.bind('bound-1', 'native')
+  assert.throws(
+    () => setUiSessionDriver(dock, configPath, 'bound-1', 'claude'),
+    (error) => error?.code === 'DRIVER_SWITCH_FORBIDDEN',
+  )
+  assert.equal(dock.getSelectedDriver('bound-1'), undefined)
+  assert.equal(readUiConfig(configPath).sessionDrivers['bound-1'], undefined)
+  assert.throws(() => setUiSessionDriver(dock, configPath, 'blank-1', 'nope'), (error) => error?.code === 'DRIVER_UNKNOWN')
+})
+
+test('ui-api: default driver mutation persists and is restored on the next start; stale selections are ignored', () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  const next = setUiDefaultDriver(dock, configPath, 'claude')
+  assert.equal(next.defaultDriver, 'claude')
+  assert.equal(readUiConfig(configPath).defaultDriver, 'claude')
+  assert.throws(() => setUiDefaultDriver(dock, configPath, 'missing'), (error) => error?.code === 'DRIVER_UNKNOWN')
+  assert.equal(readUiConfig(configPath).defaultDriver, 'claude')
+  assert.equal(uiConfigPathFromStateFile(path.join(os.tmpdir(), 'x', 'runtimes.json')), path.join(os.tmpdir(), 'x', 'ui-config.json'))
+
+  writeUiConfig(configPath, { version: 1, defaultDriver: 'opencode', sessionDrivers: { 's-1': 'claude', 's-stale': 'gone' } })
+  const fresh = makeFakeDock()
+  seedDockFromUiConfig(fresh, configPath)
+  assert.equal(fresh.getDefaultDriver(), 'opencode')
+  assert.equal(fresh.getSelectedDriver('s-1'), 'claude')
+  assert.equal(fresh.getSelectedDriver('s-stale'), undefined)
+  persistUiConfig(fresh, configPath)
+  assert.equal(readUiConfig(configPath).defaultDriver, 'opencode')
+})
+
+async function invoke(handler, { method = 'GET', url, body } = {}) {
+  const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
+  req.method = method
+  req.url = url
+  return await new Promise((resolve) => {
+    const res = {
+      status: 0,
+      writeHead(status) { this.status = status },
+      end(text) { resolve({ status: this.status, body: JSON.parse(String(text)) }) },
+    }
+    Promise.resolve(handler(req, res)).catch((error) => resolve({ status: 500, error }))
+  })
+}
+
+test('ui-api: HTTP route serves state, mutates default/session driver and maps forbidden to 409', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  const handler = createAgentRuntimeDockUiApi({ dock, configPath })
+  const state = await invoke(handler, { url: UI_API_PREFIX + '/state?sessionId=blank-1' })
+  assert.equal(state.status, 200)
+  assert.equal(state.body.defaultDriver, 'native')
+  assert.equal(state.body.session.id, 'blank-1')
+
+  const changed = await invoke(handler, { method: 'POST', url: UI_API_PREFIX + '/session-driver', body: { sessionId: 'blank-1', driverId: 'claude' } })
+  assert.equal(changed.status, 200)
+  assert.equal(changed.body.session.selectedDriver, 'claude')
+  assert.equal(readUiConfig(configPath).sessionDrivers['blank-1'], 'claude')
+
+  const def = await invoke(handler, { method: 'POST', url: UI_API_PREFIX + '/default-driver', body: { driverId: 'opencode' } })
+  assert.equal(def.status, 200)
+  assert.equal(def.body.defaultDriver, 'opencode')
+
+  dock.bind('bound-1', 'native')
+  const refused = await invoke(handler, { method: 'POST', url: UI_API_PREFIX + '/session-driver', body: { sessionId: 'bound-1', driverId: 'claude' } })
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.error.code, 'DRIVER_SWITCH_FORBIDDEN')
+  const unknown = await invoke(handler, { method: 'POST', url: UI_API_PREFIX + '/default-driver', body: { driverId: 'nope' } })
+  assert.equal(unknown.status, 400)
+  assert.equal(unknown.body.error.code, 'DRIVER_UNKNOWN')
+  const notFound = await invoke(handler, { url: UI_API_PREFIX + '/nope' })
+  assert.equal(notFound.status, 404)
+})

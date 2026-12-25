@@ -1,0 +1,182 @@
+/**
+ * Host API behind the native DSH Settings section and session driver chip.
+ * Mounted on ctx.webServer as an anonymous loopback prefix route by plugin.mjs.
+ * Writes go through the Dock selection API only; the Dock keeps enforcing the
+ * blank-session-only rule (DRIVER_SWITCH_FORBIDDEN for bound sessions).
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+
+export const UI_API_PREFIX = '/agent-runtime-dock/api'
+export const UI_CONFIG_FILENAME = 'ui-config.json'
+const UI_CONFIG_VERSION = 1
+
+export function uiConfigPathFromStateFile(stateFile) {
+  return path.join(path.dirname(stateFile), UI_CONFIG_FILENAME)
+}
+
+export function readUiConfig(configPath) {
+  if (typeof configPath !== 'string' || configPath.length === 0) return {}
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return parsed
+  } catch { return {} }
+}
+
+export function writeUiConfig(configPath, data) {
+  if (typeof configPath !== 'string' || configPath.length === 0) return
+  fs.mkdirSync(path.dirname(configPath), { recursive: true })
+  const tmp = configPath + '.tmp-' + process.pid
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2))
+  fs.renameSync(tmp, configPath)
+}
+
+export function driverEntries(dock) {
+  let list = []
+  try { list = dock.listDrivers() ?? [] } catch { list = [] }
+  return list.map((entry) => {
+    const manifest = entry?.manifest ?? entry ?? {}
+    return {
+      id: entry.id,
+      displayName: manifest.displayName ?? manifest.name ?? entry.id,
+      compatLevel: manifest.compatLevel ?? null,
+    }
+  })
+}
+
+export function buildUiState(dock, sessionId) {
+  const drivers = driverEntries(dock)
+  const defaultDriver = dock.getDefaultDriver?.() ?? null
+  const sessionDrivers = {}
+  if (dock.sessionDrivers && typeof dock.sessionDrivers.forEach === 'function') {
+    for (const [key, value] of dock.sessionDrivers) sessionDrivers[key] = value
+  }
+  let session = null
+  if (typeof sessionId === 'string' && sessionId.length > 0) {
+    const selected = dock.getSelectedDriver?.(sessionId) ?? null
+    const binding = dock.getBinding?.(sessionId) ?? null
+    session = {
+      id: sessionId,
+      selectedDriver: selected,
+      bindingDriver: binding,
+      effectiveDriver: binding ?? selected ?? defaultDriver ?? null,
+      locked: binding !== null && binding !== undefined,
+    }
+  }
+  return { drivers, defaultDriver, sessionDrivers, session }
+}
+
+function codedError(code, message) {
+  return Object.assign(new Error(message), { code })
+}
+
+function assertKnownDriver(dock, driverId) {
+  if (typeof driverId !== 'string' || driverId.length === 0) {
+    throw codedError('UI_API_INVALID', 'driverId must be a non-empty string')
+  }
+  const known = driverEntries(dock).some((driver) => driver.id === driverId)
+  if (!known) throw codedError('DRIVER_UNKNOWN', `Driver "${driverId}" is not registered`)
+}
+
+export function persistUiConfig(dock, configPath) {
+  const sessionDrivers = {}
+  if (dock.sessionDrivers && typeof dock.sessionDrivers.forEach === 'function') {
+    for (const [key, value] of dock.sessionDrivers) sessionDrivers[key] = value
+  }
+  writeUiConfig(configPath, {
+    version: UI_CONFIG_VERSION,
+    defaultDriver: dock.getDefaultDriver?.() ?? null,
+    sessionDrivers,
+    updatedAt: new Date().toISOString(),
+  })
+}
+
+/** Restore the UI-owned default/session selections at plugin startup. */
+export function seedDockFromUiConfig(dock, configPath) {
+  const config = readUiConfig(configPath)
+  if (typeof config.defaultDriver === 'string' && config.defaultDriver.length > 0) {
+    dock.setDefaultDriver(config.defaultDriver)
+  }
+  const saved = config.sessionDrivers !== null && typeof config.sessionDrivers === 'object' ? config.sessionDrivers : {}
+  for (const [sessionId, driverId] of Object.entries(saved)) {
+    if (typeof sessionId !== 'string' || typeof driverId !== 'string') continue
+    try { dock.selectDriver(sessionId, driverId) } catch { /* stale selection is ignored */ }
+  }
+}
+
+export function setUiDefaultDriver(dock, configPath, driverId) {
+  assertKnownDriver(dock, driverId)
+  dock.setDefaultDriver(driverId)
+  persistUiConfig(dock, configPath)
+  return buildUiState(dock)
+}
+
+export function setUiSessionDriver(dock, configPath, sessionId, driverId) {
+  if (typeof sessionId !== 'string' || sessionId.length === 0) {
+    throw codedError('UI_API_INVALID', 'sessionId must be a non-empty string')
+  }
+  if (driverId === null || driverId === undefined || driverId === '') {
+    dock.clearDriverSelection(sessionId)
+  } else {
+    assertKnownDriver(dock, driverId)
+    const selected = dock.getSelectedDriver?.(sessionId)
+    if (selected !== undefined && selected !== null && selected !== driverId) dock.clearDriverSelection(sessionId)
+    dock.selectDriver(sessionId, driverId)
+  }
+  persistUiConfig(dock, configPath)
+  return buildUiState(dock, sessionId)
+}
+
+function sendJson(res, status, body) {
+  const text = JSON.stringify(body)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(text)
+}
+
+async function readJsonBody(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 64 * 1024) throw codedError('UI_API_INVALID', 'request body is too large')
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+    return parsed
+  } catch { throw codedError('UI_API_INVALID', 'request body must be a JSON object') }
+}
+
+/** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
+export function createAgentRuntimeDockUiApi({ dock, configPath }) {
+  return async function handleUiRequest(req, res) {
+    try {
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const rest = url.pathname.startsWith(UI_API_PREFIX)
+        ? url.pathname.slice(UI_API_PREFIX.length).replace(/^\/+/, '')
+        : url.pathname.replace(/^\/+/, '')
+      if (req.method === 'GET' && rest === 'state') {
+        sendJson(res, 200, buildUiState(dock, url.searchParams.get('sessionId') || undefined))
+        return
+      }
+      if (req.method === 'POST' && rest === 'default-driver') {
+        const body = await readJsonBody(req)
+        sendJson(res, 200, setUiDefaultDriver(dock, configPath, body.driverId))
+        return
+      }
+      if (req.method === 'POST' && rest === 'session-driver') {
+        const body = await readJsonBody(req)
+        sendJson(res, 200, setUiSessionDriver(dock, configPath, body.sessionId, body.driverId ?? null))
+        return
+      }
+      sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'unknown agent-runtime-dock UI endpoint' } })
+    } catch (error) {
+      const code = typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR'
+      const status = code === 'DRIVER_SWITCH_FORBIDDEN' ? 409 : code === 'DRIVER_UNKNOWN' || code === 'UI_API_INVALID' ? 400 : 500
+      sendJson(res, status, { error: { code, message: String(error?.message ?? error) } })
+    }
+  }
+}
