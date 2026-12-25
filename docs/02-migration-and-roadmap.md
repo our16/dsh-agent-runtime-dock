@@ -170,6 +170,8 @@ D:\project\dsh-agent-loop\
 
 ### Phase M4 · Pi Driver
 
+> **命名说明（2026-12-25）**：本节为早期编号（当时 M2 尚未调整为 Runtime Management）。当前阶段重排为 **M3 = OpenCode Driver，M4 = Claude Driver，Pi Driver 后移**；M4 Claude Driver L1 已 PASS，见 §11 与 `docs/m4/m4-claude-driver-l1-report.md`。本节保留为历史路线设计。
+
 1. Spike：确认 Pi Agent Runtime 是否存在结构化事件/SDK/扩展协议与会话存储；若只有终端文本输出 → 结论为“不做 Driver”（红线），或只在存在结构化接口时继续。
 2. 可行则 L1（会话、事件、中断、恢复）；L2 视工具/权限通道。
 3. 与 `dsh-llm-pi-ai`（LLM provider）定位区分写清，避免用户混淆。
@@ -307,3 +309,18 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
   - OpenCode 隔离配置 handoff 未经真实 CLI 验证；Pi Model Adapter 仅 fail-closed；
   - 外部 Driver Scaffold、Host Tool Bridge、真实 OpenCode/Claude/Pi Driver、L2 验收未实现，列入 M3 路线（`docs/m2/m3-roadmap.md`）。
 - 回归：M1 Factory Capture（140/140）、M1 插件与独立 Profile（26/26）仍通过；未修改旧仓库 `main` 与生产 Profile。
+
+---
+
+## 11. M3 / M4 当前实际完成情况（2026-12-25 更新）
+
+> 第 8–10 节为 M0–M2 当时状态，保留作历史记录；当前阶段状态以本节、`docs/m3/` 与 `docs/m4/` 为准。
+
+- **M3 OpenCode Driver 最小可靠阶段：PASS**（`docs/m3/m3-acceptance-report.md`）。当前阶段命名：M3 = OpenCode Driver；验收基线 `d9b55a3`；全量 149/149、真实 DSH CLI Profile 19/19；五项完整能力与 P2/P3 技术债保留在 `docs/m3/m3-technical-debt.md`，不阻塞 M4。
+- **M4 Claude Driver L1：PASS（2026-12-25）**（`docs/m4/m4-claude-driver-l1-report.md`）：
+  - 官方 `@anthropic-ai/claude-agent-sdk@0.3.358` 精确锁定（`runtimeMode: 'sdk'`，不自研协议，不维护 CLI/SDK 双路径）；默认 Driver 仍为 Native，Claude Driver 注册为 `claude`（`runtimeId: 'claude-code'`），显式 `dock.selectDriver(sessionId, 'claude')` 路由。
+  - 已实现：注册/路由、create/dispose/同进程 reattach、单轮流式文本 + Canonical/DSH 投影、错误/恢复、interrupt/cancel/超时、dispose in-flight 与资源释放、`canUseTool` → DSH `ApprovalService` 单审批桥（allow-once/reject/timeout/cancel/dispose、fail-closed、去重、并发隔离）、多 Session 隔离。
+  - 自动化：Claude 24/24；全量 `node --test` **173/173 PASS**（M3 历史实现未修改，仅 2 处默认 Driver 注册期望同步更新）。
+  - 真实官方 SDK smoke：`experiments/m4-claude/real-smoke.mjs` PASS（隔离 temp cwd、单轮短文本、观测 `system.init`/`stream_event`/`assistant SMOKE_OK`/`turn/end completed`、dispose 后无残留 query/session）；证据 `experiments/m4-claude/logs/real-smoke.json`。本机认证位于 `~/.claude/settings.json` 的 `ANTHROPIC_*` env，smoke 仅透传这些本机已有 env 到 SDK 子进程且不记录；生产默认 `settingSources: []` 保持隔离。
+  - **延后 / 未实现（capabilities 如实声明，不阻塞 L1）**：C08 Host Tool Bridge（`tools.hostBridge: 'none'`）、C09 manager 模型绑定（`models.selection: false`；未接 `resolveModelForSession`）、C10 跨进程 native session resume（跨进程显式 `DRIVER_RESUME_FAILED`）、`steer`/`inject`（显式 `DRIVER_CAPABILITY_UNSUPPORTED`）、Question Bridge、Image/File、完整 Transcript/活动投影、原生 hooks/MCP/plugins、UI 设置页。
+- **下一步**：按 `docs/m4/README.md` 推进 M4-L2（Host Tool Bridge via `ctx.tools.execute`、模型绑定、跨进程恢复实测），随后 Pi Driver 与 M5 多 Driver 统一体验；所有旧阶段文档保留为历史设计追溯。
