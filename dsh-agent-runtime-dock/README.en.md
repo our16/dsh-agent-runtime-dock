@@ -1,10 +1,10 @@
-# dsh-agent-runtime-dock (M1 + M2 + M3 + M4-L1; M4-L2.1 P1)
+# dsh-agent-runtime-dock (M1 + M2 + M3 + M4-L1 + M4-L2.1)
 
 [中文](./README.md) | English | [Root README](../README.md)
 
 > **Version**: `0.2.0-alpha.0` · **License**: MIT · **Target host**: DeepSeek Harness Desktop **0.3.0-rc.5**
 >
-> **Status**: M1 & M2 complete; **M3 minimal reliable acceptance — PASS (2026-12-25: 149/149 automated, 19/19 real DSH CLI Profile checks; OpenCode Driver + Host Tool Bridge)**, `compatLevel` L1 — see [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md); **M4 Claude Driver L1 — PASS (2026-12-25: 24/24 Claude tests, 173/173 full suite, real official SDK smoke PASS)** — see [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md); **M4-L2.1 Host Tool Bridge — architecture approved, P1 implemented** (`zod@4.6.7` direct dependency + immutable DSH tool snapshot + text-only result projection; 12 new tests, full suite **185/185**; host bridge wiring is P2+ pending, `tools.hostBridge` remains `'none'`) — see [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md). Document index: [`../docs/m3/README.md`](../docs/m3/README.md) and [`../docs/m4/README.md`](../docs/m4/README.md).
+> **Status**: M1 & M2 complete; **M3 minimal reliable acceptance — PASS (2026-12-25: 149/149 automated, 19/19 real DSH CLI Profile checks; OpenCode Driver + Host Tool Bridge)**, `compatLevel` L1 — see [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md); **M4 Claude Driver L1 — PASS (2026-12-25: 24/24 Claude tests, real official SDK smoke PASS)** — see [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md); **M4-L2.1 Host Tool Bridge — PASS (2026-12-25: H01–H21; L2.1 tests 61/61, full suite 234/234; single real `host_ping` smoke functional PASS; `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `tools.additionalContexts: false`, `compatLevel: 'L1'`)** — see [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) and [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md). Document index: [`../docs/m3/README.md`](../docs/m3/README.md) and [`../docs/m4/README.md`](../docs/m4/README.md).
 
 ## Reference projects (two)
 
@@ -19,7 +19,7 @@ See [`../docs/00-joint-audit-report.md`](../docs/00-joint-audit-report.md) and [
 
 ![Architecture](../docs/architecture.svg)
 
-See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/architecture.md), [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md), and [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md) for the full architecture and current driver boundaries.
+See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/architecture.md), [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md), [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md), [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md), and [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md) for the full architecture and current driver boundaries.
 
 ## Implemented capabilities
 
@@ -48,12 +48,12 @@ See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/a
 
 ### M4 (Claude Driver)
 - **M4-L1 PASS**: official `@anthropic-ai/claude-agent-sdk@0.3.358` locked (`runtimeMode: 'sdk'`, embedded Claude Code 2.1.358); `src/drivers/claude/*` implements registration/routing, create/dispose + same-process reattach, one `query()` per DSH turn, streamed text + canonical/DSH projection, error mapping, interrupt/cancel/timeout, `canUseTool` → DSH `ApprovalService` single approval, multi-session isolation and real official SDK smoke. Claude tests 24/24; full suite 173/173 at L1; `compatLevel` L1. See [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md).
-- **M4-L2.1 Host Tool Bridge (P1 implemented)**: design approved (SDK in-process MCP + `zod@4.6.7` direct dependency; per-turn immutable DSH tool snapshot; execution only via `ctx.tools.execute`; `ApprovalService` sole approval authority). P1 added `src/drivers/claude/host-tool-snapshot.mjs` and `host-tool-result.mjs` plus 12 unit tests (full suite 185/185). MCP server wiring/lifecycle/integration tests are P2+ pending; `tools.hostBridge` remains `'none'`, `compatLevel` remains L1.
+- **M4-L2.1 Host Tool Bridge — PASS**: per-turn immutable DSH tool snapshot (`ctx.tools.getAll(facade)`) → official SDK `createSdkMcpServer` in-process MCP (`mcp__dsh__<raw>`, pinned `zod@4.6.7 fromJSONSchema`) → snapshot-bound handler/scheduler → `ctx.tools.execute` only (no log/toolStep, internal `maxParallelToolCalls=1`) → text-only result projection; exact-snapshot host wire-name approval guard avoids double approval while DSH `ApprovalService` remains sole approval authority; abort → waitForQuiescence → close MCP server → turn/end lifecycle. H01–H21 all pass; L2.1 tests 61/61; full suite 234/234; single real official SDK `host_ping` smoke (model `deepseek-v4-flash`, Claude Code 2.1.358) functional PASS. Capabilities: `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `tools.additionalContexts: false`, `compatLevel: 'L1'`. See [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md).
 
 ## Not implemented yet
 
-- **M4-L2.1 P2+**: in-process MCP server construction, host tool handler/scheduler, session/approval/cancellation wiring, H01–H21 integration tests, approved single real `host_ping` smoke; `tools.hostBridge` remains `'none'` until then.
 - **M4-L2.2**: Claude manager model binding / DSH model selection (`models.selection`, `effort`), preserving SDK auth boundaries; **M4-L2.3**: cross-process native Claude session restore (same-process reattach only today; `resume` / `createFromData(restore)` cross-process fail with `DRIVER_RESUME_FAILED`).
+- Host Tool `additionalContexts`/concluded injection, Host Tool Claude↔DSH callId correlation, and parallel host-tool capability (`parallelCalls: false`) remain unsupported/not claimed.
 - Claude L1 deferred items: `steer`/`inject`, Question Bridge (`AskUserQuestion`), Image/File content, native hooks/MCP/plugins, full transcript/UI activity projection.
 - OpenCode full capabilities tracked in [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md) (for example callId correlation, Image/File, full transcript).
 - DSH native `Agent Runtime` settings page (`settings.section` client slot); only the standalone console exists.
@@ -65,7 +65,7 @@ See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/a
 ```powershell
 $node = (Get-Command node).Source   # or use the DSH bundled node.exe
 Set-Location dsh-agent-runtime-dock
-& $node --test                              # 185 pass / 0 fail (M3 + M4-L1 + M4-L2.1 P1)
+& $node --test                              # 234 pass / 0 fail (M3 + M4-L1 + M4-L2.1)
 & $node experiments/m1-a/run.mjs            # Factory Capture: 7 scenarios / 140 assertions
 & $node experiments/m1-d/run.mjs            # M1 isolated Profile: 26/26
 & $node experiments/m2/run.mjs              # M2 real env + Claude CLI launch: 14/14
@@ -83,9 +83,11 @@ All experiments use isolated temporary `DSH_HOME` profiles and local mock LLM en
 - [`../docs/m3/README.md`](../docs/m3/README.md) — M3 progress index
 - [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md) — M3 minimal reliable acceptance report
 - [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md) — deferred M3 capabilities and technical debt
-- [`../docs/m4/README.md`](../docs/m4/README.md) — M4 Claude Driver index (L1 report, L2.1 design/P1 status, capabilities)
+- [`../docs/m4/README.md`](../docs/m4/README.md) — M4 Claude Driver index (L1/L2.1 reports, capabilities)
 - [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md) — M4 Claude Driver L1 implementation and acceptance report
 - [`../docs/m4/m4-l2-host-tool-bridge-design.md`](../docs/m4/m4-l2-host-tool-bridge-design.md) — M4-L2.1 Host Tool Bridge architecture review and interface contract
+- [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) — M4-L2.1 P4 real Claude host tool smoke report
+- [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md) — M4-L2.1 final acceptance report (H01–H21)
 - [`../docs/m4/m4-claude-driver-implementation-plan.md`](../docs/m4/m4-claude-driver-implementation-plan.md) — M4 implementation plan
 - [`../docs/01-agent-driver-contract.md`](../docs/01-agent-driver-contract.md) — unified Driver contract
 

@@ -3,7 +3,7 @@
 > 前置：M2 已完成 Runtime Management 基础设施（Registry/CLI Discovery/Health/Model Resolver/Adapters/Binding/Launcher/Management API/独立控制台/OpenCode Spike），完整测试 71/71、真实环境 14/14、独立 Profile 17/17。
 > 本文档替代旧版 `docs/07` 中“M2 直接做 Claude Driver”的安排：按新要求，外部 Driver 先行验证对象改为 **OpenCode**，Claude/Pi 后移；UI 需从独立控制台迁移进 DSH 原生设置页。
 >
-> **2026-12-25 最新状态：M3 OpenCode 最小可靠阶段 PASS，M4 Claude Driver L1 已实现并 PASS。** M3 验收 [`docs/m3/m3-acceptance-report.md`](../m3/m3-acceptance-report.md)（全量 149/149，真实 DSH CLI Profile 19/19）；M4-L1 报告 [`docs/m4/m4-claude-driver-l1-report.md`](../m4/m4-claude-driver-l1-report.md)（Claude 24/24，全量 173/173，真实官方 SDK smoke PASS；C08/C09/C10 延后、capabilities 如实声明）；五项完整能力/P2/P3 后置见 [`docs/m3/m3-technical-debt.md`](../m3/m3-technical-debt.md)；M4 入口 [`docs/m4/README.md`](../m4/README.md)。以下旧表/门禁保留为历史设计追溯，未完成的 Question Bridge、跨进程恢复、原生 settings UI、完整能力增强不阻塞 M4。
+> **2026-12-25 最新状态：M3 OpenCode 最小可靠阶段 PASS，M4 Claude Driver L1 已实现并 PASS，M4-L2.1 Host Tool Bridge 已实现并 PASS（H01–H21 全部通过）。** M3 验收 [`docs/m3/m3-acceptance-report.md`](../m3/m3-acceptance-report.md)（全量 149/149，真实 DSH CLI Profile 19/19）；M4-L1 报告 [`docs/m4/m4-claude-driver-l1-report.md`](../m4/m4-claude-driver-l1-report.md)（Claude 24/24，真实官方 SDK smoke PASS）；M4-L2.1 最终验收 [`docs/m4/m4-l2-host-tool-acceptance-report.md`](../m4/m4-l2-host-tool-acceptance-report.md)（L2.1 专项 61/61，全量 234/234；真实 `host_ping` smoke 单次调用功能 PASS；`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`compatLevel: L1`）；五项完整能力/P2/P3 后置见 [`docs/m3/m3-technical-debt.md`](../m3/m3-technical-debt.md)；M4 入口 [`docs/m4/README.md`](../m4/README.md)。以下旧表/门禁保留为历史设计追溯，未完成的 Question Bridge、M4-L2.2 模型绑定、M4-L2.3 跨进程恢复、原生 settings UI、完整能力增强不阻塞 M4。
 
 ## 1. 与用户 M2 阶段表的对应
 
