@@ -81,6 +81,7 @@ export function buildClaudeQueryOptions(input = {}) {
   if (typeof input.canUseTool === 'function') options.canUseTool = input.canUseTool
   if (typeof input.model === 'string' && input.model.length > 0) options.model = input.model
   if (typeof input.effort === 'string' && input.effort.length > 0) options.effort = input.effort
+  if (isPlainObject(input.thinking)) options.thinking = { ...input.thinking }
   if (Array.isArray(input.tools)) {
     options.tools = input.tools.filter((name) => typeof name === 'string')
   } else if (isPlainObject(input.tools)
@@ -158,6 +159,8 @@ export class ClaudeSdkClient {
       mcpServers: input.mcpServers,
       allowedTools: input.allowedTools,
       ...(input.model === undefined ? {} : { model: input.model }),
+      ...(input.effort === undefined ? {} : { effort: input.effort }),
+      ...(input.thinking === undefined ? {} : { thinking: input.thinking }),
       ...(input.env === undefined ? {} : { env: input.env }),
     })
     const secretValues = collectEnvSecrets(options.env)

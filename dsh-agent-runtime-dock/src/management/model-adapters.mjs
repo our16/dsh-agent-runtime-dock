@@ -189,6 +189,28 @@ function buildClaudeModelEnv(config, options = {}) {
   }
 }
 
+const CLAUDE_SDK_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max'])
+
+function claudeSdkReasoningOptions(effort) {
+  if (effort === undefined) return {}
+  if (effort === 'off') return { thinking: { type: 'disabled' } }
+  if (CLAUDE_SDK_EFFORTS.includes(effort)) return { effort }
+  return undefined
+}
+
+function claudeReasoningCompatibility(config, base) {
+  const effort = config?.parameters?.reasoningEffort
+  if (effort === undefined) return base
+  if (claudeSdkReasoningOptions(effort) !== undefined) return base
+  const message = `unsupported Claude reasoningEffort "${String(effort)}"; supported values: off, ${CLAUDE_SDK_EFFORTS.join(', ')}`
+  return {
+    ...base,
+    compatible: false,
+    checks: [...base.checks, { id: 'reasoningEffort', ok: false, message }],
+    reasons: [...base.reasons, { code: 'CHECK_REASONING_EFFORT', message }],
+  }
+}
+
 export const claudeModelAdapter = {
   id: 'claude',
   runtimeId: 'claude-code',
@@ -208,7 +230,7 @@ export const claudeModelAdapter = {
     topP: { support: 'unsupported' },
     maxTokens: { support: 'mapped', target: 'env:CLAUDE_CODE_MAX_OUTPUT_TOKENS' },
     contextWindow: { support: 'metadata', target: 'model metadata' },
-    reasoningEffort: { support: 'unsupported' },
+    reasoningEffort: { support: 'mapped', target: 'sdk:effort|thinking.disabled' },
   },
   credentialInjection: {
     mode: 'env',
@@ -216,13 +238,16 @@ export const claudeModelAdapter = {
     note: 'Child-only environment variables; no secret is placed in argv, temp files or logs.',
   },
   checkCompatibility(config, options) {
-    return checkBase(claudeModelAdapter, config, options)
+    return claudeReasoningCompatibility(config, checkBase(claudeModelAdapter, config, options))
   },
   buildLaunchConfig(config, options = {}) {
     const compatibility = claudeModelAdapter.checkCompatibility(config, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
     const env = buildClaudeModelEnv(config, options)
+    const effort = config.parameters?.reasoningEffort
     const args = ['--model', config.modelId]
+    if (effort === 'off') args.push('--thinking=disabled')
+    else if (CLAUDE_SDK_EFFORTS.includes(effort)) args.push('--effort', effort)
     const params = summarizeParameters(claudeModelAdapter, config)
     return {
       args,
@@ -244,10 +269,13 @@ export const claudeModelAdapter = {
     const compatibility = claudeModelAdapter.checkCompatibility(config, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
     const env = buildClaudeModelEnv(config, options)
+    const reasoning = claudeSdkReasoningOptions(config.parameters?.reasoningEffort)
     const params = summarizeParameters(claudeModelAdapter, config)
     return {
       model: config.modelId,
       env,
+      ...(reasoning?.effort === undefined ? {} : { effort: reasoning.effort }),
+      ...(reasoning?.thinking === undefined ? {} : { thinking: reasoning.thinking }),
       appliedParameters: params.applied,
       unsupportedParameters: params.unsupported,
       warnings: [],

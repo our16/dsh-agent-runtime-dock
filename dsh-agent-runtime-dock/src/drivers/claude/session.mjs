@@ -292,6 +292,8 @@ export class ClaudeSessionRuntime {
         sessionId: resume === undefined ? ctx.nativeSessionId : undefined,
         resume,
         model: modelLaunch.model,
+        ...(modelLaunch.effort === undefined ? {} : { effort: modelLaunch.effort }),
+        ...(modelLaunch.thinking === undefined ? {} : { thinking: modelLaunch.thinking }),
         env: modelLaunch.env,
         mcpServers: hostToolTurn.mcpServers,
         allowedTools: hostToolTurn.allowedTools,

@@ -280,10 +280,26 @@ function buildSdkLaunch({ manager, runtimeId, config, secretValue, baseEnv, extr
       { providerId: config.providerId, modelId: config.modelId },
     )
   }
+  if (sdk.effort !== undefined && typeof sdk.effort !== 'string') {
+    throw bindingError(
+      'MODEL_INCOMPATIBLE',
+      'Claude Model Adapter returned an invalid SDK effort',
+      { providerId: config.providerId, modelId: config.modelId },
+    )
+  }
+  if (sdk.thinking !== undefined && !isPlainObject(sdk.thinking)) {
+    throw bindingError(
+      'MODEL_INCOMPATIBLE',
+      'Claude Model Adapter returned an invalid SDK thinking config',
+      { providerId: config.providerId, modelId: config.modelId },
+    )
+  }
   const env = buildClaudeChildEnv({ baseEnv, extraEnv, adapterEnv: sdk.env })
   return {
     model: sdk.model,
     env,
+    ...(sdk.effort === undefined ? {} : { effort: sdk.effort }),
+    ...(sdk.thinking === undefined ? {} : { thinking: { ...sdk.thinking } }),
     appliedParameters: Array.isArray(sdk.appliedParameters) ? sdk.appliedParameters : [],
     unsupportedParameters: Array.isArray(sdk.unsupportedParameters) ? sdk.unsupportedParameters : [],
   }
