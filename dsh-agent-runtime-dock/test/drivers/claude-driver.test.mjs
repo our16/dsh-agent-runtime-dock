@@ -390,7 +390,7 @@ dshTest('C03 text turn: stream events project to DSH user/assistant/step/turn, n
   }
 })
 
-dshTest('C03 steer/inject/maintenance/selection: unsupported mid-turn input is explicit, never silently dropped', async () => {
+dshTest('C03 steer/inject/maintenance: unsupported mid-turn input is explicit, never silently dropped', async () => {
   const gate = Promise.withResolvers()
   const { host, dock, sdk } = await setupHost({
     onCall: async (call) => {
@@ -412,7 +412,8 @@ dshTest('C03 steer/inject/maintenance/selection: unsupported mid-turn input is e
     assert.throws(() => handle.agent.steer(host.userMessage('mid-turn steer')), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
     assert.throws(() => handle.agent.inject(host.userMessage('mid-turn inject')), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
     assert.throws(() => handle.agent.runMaintenance(async () => {}), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
-    assert.throws(() => handle.agent.model.select({ provider: 'm1-ping', model: 'ping' }), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
+    // P2: model selection is recorded synchronously; it must not disturb the running turn.
+    assert.doesNotThrow(() => handle.agent.model.select({ provider: 'm1-ping', model: 'ping' }))
     gate.resolve()
     await handle.agent.whenIdle()
     assert.equal(sdk.calls.length, 1)
