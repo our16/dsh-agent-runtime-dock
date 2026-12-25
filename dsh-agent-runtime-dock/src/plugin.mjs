@@ -146,12 +146,51 @@ export async function apply(ctx, config = {}) {
     if (uiConfigPath !== undefined) {
       try { seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
     }
+    const sessionIsBlank = async (sessionId) => {
+      try {
+        const agent = ctx.agents?.get?.(sessionId)
+        if (agent === undefined) return false
+        const boundary = ctx.agents.turnBoundaryOf(agent.session)
+        return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
+      } catch { return false }
+    }
+    const forbiddenSwitch = (sessionId, driverId) => Object.assign(
+      new Error('Session "' + sessionId + '" is bound and cannot switch to driver "' + driverId + '"'),
+      { code: 'DRIVER_SWITCH_FORBIDDEN' },
+    )
+    const rebindBlankSession = async (sessionId, driverId) => {
+      const record = dock.liveHandles?.get?.(sessionId)
+      if (record === undefined || !(await sessionIsBlank(sessionId))) throw forbiddenSwitch(sessionId, driverId)
+      // Dispose the live agent (removes its session from the host store), then
+      // recreate it on the same session id/data under the newly selected driver.
+      await record.handle.dispose()
+      let data
+      try {
+        data = await ctx.sessionData.open(sessionId, { mode: 'write' })
+      } catch (error) {
+        throw Object.assign(new Error('blank rebind could not reopen session data: ' + String(error?.message ?? error)), { code: 'DRIVER_SWITCH_FORBIDDEN', cause: error })
+      }
+      const previousSelection = dock.getSelectedDriver(sessionId)
+      dock.sessionDrivers.set(sessionId, driverId)
+      try {
+        await ctx.agents.createFromData(data, { mode: 'create', agentOptions: record.agentOptions })
+      } catch (error) {
+        if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
+        else dock.sessionDrivers.set(sessionId, previousSelection)
+        // Best-effort rollback to the previous driver so the blank session is not stranded.
+        try {
+          const retry = await ctx.sessionData.open(sessionId, { mode: 'write' })
+          await ctx.agents.createFromData(retry, { mode: 'create', agentOptions: record.agentOptions })
+        } catch { /* original error wins */ }
+        throw error
+      }
+    }
     try {
       if (typeof ctx.inject === 'function') {
         ctx.inject(['webServer'], (webCtx) => {
           const webServer = webCtx.webServer
           if (webServer === undefined || typeof webServer.register !== 'function') return
-          const handler = createAgentRuntimeDockUiApi({ dock, configPath: uiConfigPath })
+          const handler = createAgentRuntimeDockUiApi({ dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession })
           const dispose = webServer.register({ kind: 'prefix', path: UI_API_PREFIX, auth: 'anonymous', handler })
           webCtx.effect(() => () => { try { dispose() } catch { /* ignore */ } }, 'agentRuntimeDock.uiApi.dispose()')
         })

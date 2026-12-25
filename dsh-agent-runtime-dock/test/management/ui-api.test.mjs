@@ -59,7 +59,7 @@ test('ui-api: state exposes driver entries, default driver and a session effecti
 
   dock.sessionDrivers.set('blank-1', 'claude')
   const blank = buildUiState(dock, 'blank-1')
-  assert.deepEqual(blank.session, { id: 'blank-1', selectedDriver: 'claude', bindingDriver: null, effectiveDriver: 'claude', locked: false })
+  assert.deepEqual(blank.session, { id: 'blank-1', selectedDriver: 'claude', bindingDriver: null, effectiveDriver: 'claude', blank: false, locked: false })
   dock.bind('bound-1', 'native')
   const bound = buildUiState(dock, 'bound-1')
   assert.equal(bound.session.locked, true)
@@ -67,27 +67,27 @@ test('ui-api: state exposes driver entries, default driver and a session effecti
   assert.equal(bound.session.bindingDriver, 'native')
 })
 
-test('ui-api: blank session can switch driver and clear back to the default; bound session is refused', () => {
+test('ui-api: blank session can switch driver and clear back to the default; bound session is refused', async () => {
   const dock = makeFakeDock()
   const configPath = tempConfigPath()
-  const switched = setUiSessionDriver(dock, configPath, 'blank-1', 'claude')
+  const switched = await setUiSessionDriver(dock, configPath, 'blank-1', 'claude')
   assert.equal(switched.session.selectedDriver, 'claude')
   assert.equal(switched.session.effectiveDriver, 'claude')
   assert.equal(switched.session.locked, false)
   assert.equal(readUiConfig(configPath).sessionDrivers['blank-1'], 'claude')
-  const cleared = setUiSessionDriver(dock, configPath, 'blank-1', null)
+  const cleared = await setUiSessionDriver(dock, configPath, 'blank-1', null)
   assert.equal(cleared.session.selectedDriver, null)
   assert.equal(cleared.session.effectiveDriver, 'native')
   assert.equal(readUiConfig(configPath).sessionDrivers['blank-1'], undefined)
 
   dock.bind('bound-1', 'native')
-  assert.throws(
+  await assert.rejects(
     () => setUiSessionDriver(dock, configPath, 'bound-1', 'claude'),
     (error) => error?.code === 'DRIVER_SWITCH_FORBIDDEN',
   )
   assert.equal(dock.getSelectedDriver('bound-1'), undefined)
   assert.equal(readUiConfig(configPath).sessionDrivers['bound-1'], undefined)
-  assert.throws(() => setUiSessionDriver(dock, configPath, 'blank-1', 'nope'), (error) => error?.code === 'DRIVER_UNKNOWN')
+  await assert.rejects(() => setUiSessionDriver(dock, configPath, 'blank-1', 'nope'), (error) => error?.code === 'DRIVER_UNKNOWN')
 })
 
 test('ui-api: default driver mutation persists and is restored on the next start; stale selections are ignored', () => {
@@ -151,4 +151,47 @@ test('ui-api: HTTP route serves state, mutates default/session driver and maps f
   assert.equal(unknown.body.error.code, 'DRIVER_UNKNOWN')
   const notFound = await invoke(handler, { url: UI_API_PREFIX + '/nope' })
   assert.equal(notFound.status, 404)
+})
+
+test('ui-api: bound blank session can rebind through hooks and is shown unlocked while blank', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  dock.bind('new-session', 'native')
+  const state = buildUiState(dock, 'new-session', { blank: true })
+  assert.equal(state.session.bindingDriver, 'native')
+  assert.equal(state.session.blank, true)
+  assert.equal(state.session.locked, false)
+  const calls = []
+  const hooks = {
+    isBlank: async () => true,
+    rebind: async (sessionId, driverId) => {
+      calls.push([sessionId, driverId])
+      dock.sessionDrivers.set(sessionId, driverId)
+      dock.bind(sessionId, driverId)
+    },
+  }
+  const switched = await setUiSessionDriver(dock, configPath, 'new-session', 'claude', hooks)
+  assert.deepEqual(calls, [['new-session', 'claude']])
+  assert.equal(switched.session.bindingDriver, 'claude')
+  assert.equal(switched.session.effectiveDriver, 'claude')
+  assert.equal(switched.session.selectedDriver, 'claude')
+})
+
+test('ui-api: bound non-blank session still rejects; hook failure surfaces and does not persist selection', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  dock.bind('started', 'native')
+  await assert.rejects(
+    () => setUiSessionDriver(dock, configPath, 'started', 'claude', { isBlank: async () => false, rebind: async () => { throw new Error('should not run') } }),
+    (error) => error?.code === 'DRIVER_SWITCH_FORBIDDEN',
+  )
+  assert.equal(dock.getBinding('started'), 'native')
+  assert.equal(readUiConfig(configPath).sessionDrivers, undefined)
+
+  await assert.rejects(
+    () => setUiSessionDriver(dock, configPath, 'started', 'claude', { isBlank: async () => true, rebind: async () => { throw Object.assign(new Error('rebind boom'), { code: 'REBIND_BOOM' }) } }),
+    (error) => error?.code === 'REBIND_BOOM',
+  )
+  assert.equal(dock.getBinding('started'), 'native')
+  assert.equal(dock.getSelectedDriver('started'), undefined)
 })

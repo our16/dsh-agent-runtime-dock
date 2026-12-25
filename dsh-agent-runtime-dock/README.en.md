@@ -56,7 +56,7 @@ See the [root README](../README.md), [`../docs/m2/architecture.md`](../docs/m2/a
 - Host Tool `additionalContexts`/concluded injection, Host Tool Claude↔DSH callId correlation, and parallel host-tool capability (`parallelCalls: false`) remain unsupported/not claimed.
 - Claude L1 deferred items: `steer`/`inject`, Question Bridge (`AskUserQuestion`), Image/File content, native hooks/MCP/plugins, full transcript/UI activity projection.
 - OpenCode full capabilities tracked in [`../docs/m3/m3-technical-debt.md`](../docs/m3/m3-technical-debt.md) (for example callId correlation, Image/File, full transcript).
-- DSH native `Agent Runtime` settings page (`settings.section`) and session driver entry (`conversation.session.header.actions` / `conversation.input.left`) are implemented; host API `/agent-runtime-dock/api/*`, selections persist in `ui-config.json`, bound sessions are read-only locked. The standalone console remains.
+- DSH native `Agent Runtime` settings page (`settings.section`) and session driver entry (`conversation.session.header.actions` / `conversation.input.left`) are implemented; host API `/agent-runtime-dock/api/*`, selections persist in `ui-config.json`, sessions with a started turn are read-only locked; blank (no turn yet) sessions can switch driver via agent rebind. The standalone console remains.
 - Real authentication probe (defaults to `authentication_unknown`; `testConnection` is a launch probe only).
 - Pi Driver (M5).
 

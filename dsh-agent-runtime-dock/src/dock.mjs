@@ -82,6 +82,8 @@ export class AgentRuntimeDock {
     this.defaultDriver = undefined
     this.sessionDrivers = new Map()
     this.bindings = new Map()
+    /** Live wrapped handles by session id (capability for blank-session rebind). */
+    this.liveHandles = new Map()
     this.disposed = false
     if (options.defaultDriver !== undefined) {
       this.defaultDriver = nonEmptyString(options.defaultDriver, 'defaultDriver')
@@ -288,7 +290,19 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._wrapHandle(handle, { driverId, link })
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
+  }
+
+  /** Remember the live handle so a blank session can be disposed and rebound. */
+  _trackLiveHandle(sessionId, wrapped, agentOptions) {
+    const originalDispose = wrapped.dispose.bind(wrapped)
+    wrapped.dispose = () => {
+      const current = this.liveHandles.get(sessionId)
+      if (current !== undefined && current.handle === wrapped) this.liveHandles.delete(sessionId)
+      return originalDispose()
+    }
+    this.liveHandles.set(sessionId, { handle: wrapped, agentOptions })
+    return wrapped
   }
 
   async _resolveResume(sessionId) {
@@ -353,7 +367,7 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._wrapHandle(handle, { driverId, link })
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
   }
 
   _linkFromData(data, sessionId) {
@@ -446,7 +460,7 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._wrapHandle(handle, { driverId, link })
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
   }
 
   /** Release in-memory routing state. Does not dispose host agents. */
@@ -454,6 +468,7 @@ export class AgentRuntimeDock {
     this.disposed = true
     this.sessionDrivers.clear()
     this.bindings.clear()
+    this.liveHandles.clear()
     this.defaultDriver = undefined
   }
 }
