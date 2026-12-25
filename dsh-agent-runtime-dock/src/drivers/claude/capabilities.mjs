@@ -6,12 +6,18 @@
  * canUseTool, interrupt/cancel/dispose and same-process reattach.
  *
  * M4-L2.1 Host Tool Bridge (H01-H21 + real host_ping smoke PASS) adds the
- * per-turn SDK in-process MCP host tool bridge through ctx.tools.execute with
+ * per-turn SDK in-process MCP host tool server through ctx.tools.execute with
  * DSH ApprovalService as sole approval authority. tools.hostBridge is full;
  * parallelCalls stays false (internal maxParallelToolCalls=1, no parallel tool
- * capability promised), additionalContexts stays false, compatLevel remains
- * L1. Steer/inject, user questions, images/attachments, native MCP/hooks/
- * plugins and cross-process native session restore remain unsupported.
+ * capability promised), additionalContexts stays false.
+ *
+ * M4-L2.2 Model Binding P1-P4 adds DSH-bound Session models, next-turn
+ * selection/switch and effort mapping verified with the official SDK against
+ * a local mock endpoint (no paid call): models.selection=true, models.effort=
+ * true, models.dynamicDirectory=false. compatLevel remains L1 because
+ * userQuestions stays false. Steer/inject, user questions, images/attachments,
+ * native MCP/hooks/plugins and cross-process native session restore remain
+ * unsupported.
  */
 
 export const CLAUDE_DRIVER_ID = 'claude'
@@ -55,9 +61,9 @@ export function claudeCapabilities() {
       attachments: false,
     },
     models: {
-      selection: false,
+      selection: true,
       dynamicDirectory: false,
-      effort: false,
+      effort: true,
     },
     lifecycle: {
       interrupt: true,
