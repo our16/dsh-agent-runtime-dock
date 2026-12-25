@@ -1,6 +1,6 @@
 # M4 · Claude Driver 实施计划（下一次启动直接执行）
 
-> 状态：**M4-L1 已实现并 PASS（2026-12-25）**；本文件保留为实施计划与历史设计依据，实际结果、测试与真实 SDK smoke 证据见 [`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)。C08 Host Tool Bridge、C09 manager 模型绑定、C10 跨进程恢复延后（capabilities 如实声明不支持）。
+> 状态：**M4-L1 已实现并 PASS（2026-12-25）**；**M4-L2.1 Host Tool Bridge 架构审查文档已完成（2026-12-25，待人工批准，未进入实现）**。本文件保留为实施计划与历史设计依据，实际结果、测试与真实 SDK smoke 证据见 [`m4-claude-driver-l1-report.md`](./m4-claude-driver-l1-report.md)；L2.1 的代码证据、SDK 0.3.358 证据、推荐架构、完整接口契约与分阶段实施计划见 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md)。C08 Host Tool Bridge、C09 manager 模型绑定、C10 跨进程恢复尚未实现（capabilities 如实声明不支持）。
 > 日期：2026-12-25。本文件是下一次 Agent 的入口；不必重新做 M3 或 M4 大范围架构调查。
 
 ## 0. 目标与原则
@@ -72,6 +72,7 @@
 - timeout：B2.2.1 的 OpenCode approval timeout 是可复用模式；Claude canUseTool 的 timeout 需单独验证并记录 `approval/decided(cancelled)`；超时绝不能继续执行工具。
 
 ### 3.4 DSH Host Tools（M4 可后置，不阻塞首轮文本闭环）
+> **L2.1 设计已细化（待批准）**：接口契约、SDK 0.3.358 in-process MCP 证据、schema/zod 依赖决策、审批防双审、取消/超时/并发与测试矩阵以 [`m4-l2-host-tool-bridge-design.md`](./m4-l2-host-tool-bridge-design.md) 为准；本节保留为早期实施计划依据，若与 L2.1 设计冲突以后者为准。
 - 从 `ctx.tools.getAll(facade)` 取当前 scope 的 ToolDefinition 快照；用 SDK `createSdkMcpServer`/`tool` 或旧 `dshMcpOptions` 方式暴露原始名/可核实命名；不读未作用域全局表、不改全局工具表。
 - execution 只走 `ctx.tools.execute({calls:[...],agent:facade,signal})`；不在 SDK tool handler 中直接调用 definition；Dsh ApprovalService 是唯一审批。
 - 若 SDK 每个 query 重建 tools，动态变更在 turn 边界重建（verify 是否可不中断）；先做安全边界刷新而非假称热更新。
