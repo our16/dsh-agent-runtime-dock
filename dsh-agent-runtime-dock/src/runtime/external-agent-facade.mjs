@@ -206,10 +206,12 @@ export async function createExternalAgentHandle(options) {
   let session
   try {
     session = loopCtx.sessions.prepare(data, { mode })
-    // Mirror AgentLoop.createFromData(restore): flush the events the Session
-    // constructor buffered before publication (resume marker etc). Without
-    // this flush the first live append starts at N+1 while storage expects N.
-    if (mode === 'restore') await data.flush?.()
+    // Flush the events the Session constructor buffered before publication:
+    // restore appends a resume marker; create-from-existing-data appends
+    // session/end-seed when the last stored event is not already one (e.g.
+    // the link record written by a previous rebind). Without this flush the
+    // first live append starts one seq late (append seq mismatch).
+    await data.flush?.()
   } catch (error) {
     await data.close?.().catch(() => {})
     throw error
