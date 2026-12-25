@@ -9,6 +9,7 @@
 
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -37,6 +38,23 @@ async function allocateFreePort() {
   const port = server.address().port
   await new Promise((resolve) => server.close(() => resolve()))
   return port
+}
+
+function persistentStateDir(dshSessionId) {
+  const home = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
+  const safe = String(dshSessionId).replace(/[^A-Za-z0-9._-]/g, '_')
+  return path.join(home, 'agent-runtime-dock', 'opencode-sessions', safe, 'data')
+}
+
+function copyStateDir(from, to) {
+  if (typeof from !== 'string' || typeof to !== 'string' || !fs.existsSync(from)) return false
+  fs.mkdirSync(path.dirname(to), { recursive: true })
+  const tmp = to + '.tmp-' + process.pid
+  fs.rmSync(tmp, { recursive: true, force: true })
+  fs.cpSync(from, tmp, { recursive: true })
+  fs.rmSync(to, { recursive: true, force: true })
+  fs.renameSync(tmp, to)
+  return true
 }
 
 function toUserMessage(input) {
@@ -93,6 +111,7 @@ class OpenCodeRuntimeContext {
     this.creationMeta = undefined
     this.creationAgentOptions = undefined
     this.projectDirectory = input.projectDirectory
+    this.stateDir = input.stateDir
     this.stream.onEvent = async (event) => {
       if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
         try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
@@ -160,6 +179,13 @@ class OpenCodeRuntimeContext {
     return this
   }
 
+  /** Copy the OpenCode SQLite data dir into the durable per-DSH-session store. */
+  persistState() {
+    const dataDir = this.spec?.env?.XDG_DATA_HOME
+    if (typeof dataDir !== 'string' || this.stateDir === undefined) return false
+    return copyStateDir(dataDir, this.stateDir)
+  }
+
   dispose() {
     if (this.disposingPromise === undefined) this.disposingPromise = this._disposeOnce()
     return this.disposingPromise
@@ -189,6 +215,8 @@ class OpenCodeRuntimeContext {
         new Promise((resolve) => setTimeout(resolve, 5000)),
       ])
     }
+    // Persist OpenCode state before cleanupSpec removes the temp data dir.
+    try { this.persistState() } catch { /* best effort */ }
     // On Windows the SQLite DB / log handles can linger briefly after taskkill.
     for (let attempt = 0; attempt < 10; attempt += 1) {
       try { await this.cleanup?.() } catch { /* best effort */ }
@@ -415,6 +443,7 @@ class OpenCodeSessionRuntime {
         try { await ctx.hostToolBridge.onTurnEnded() } catch { /* discovery failure is recorded on the bridge */ }
       }
       try { ctx.inputStaging?.cleanup?.() } catch { /* best effort */ }
+      try { ctx.persistState?.() } catch { /* best effort */ }
     }
   }
 
@@ -617,12 +646,12 @@ export function createOpenCodeDriver(options = {}) {
   const maxParallelToolCalls = options.maxParallelToolCalls ?? 1
   const approvalTimeoutMs = options.approvalTimeoutMs
 
-  async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions }) {
+  async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions, resume }) {
     const binding = await manager.resolveModelForSession({
       sessionId: dshSessionId,
       runtimeId,
       driverId,
-      mode: 'create',
+      mode: resume === undefined ? 'create' : 'resume',
       ...(managerOptions?.modelSelection === undefined ? {} : { selection: managerOptions.modelSelection }),
     })
     const modelConfig = binding.binding.model
@@ -659,6 +688,25 @@ export function createOpenCodeDriver(options = {}) {
       throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode adapter/version is not verified; refusing to launch', {
         details: { version: detectedVersion, testedVersions: [...OPENCODE_TESTED_VERSIONS] },
       })
+    }
+    if (resume !== undefined) {
+      // Restore the durable OpenCode data dir (SQLite DB) into this launch's
+      // fresh temp data dir before the server opens it.
+      const persisted = persistentStateDir(dshSessionId)
+      const dataDir = spec.env?.XDG_DATA_HOME
+      try {
+        if (typeof dataDir !== 'string' || !fs.existsSync(path.join(persisted, 'opencode.db'))) {
+          throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode native session data is unavailable for this Session', {
+            details: { sessionId: dshSessionId, persistedStateDir: persisted },
+          })
+        }
+        fs.rmSync(dataDir, { recursive: true, force: true })
+        fs.mkdirSync(dataDir, { recursive: true })
+        fs.cpSync(persisted, dataDir, { recursive: true })
+      } catch (error) {
+        await manager.launcher.cleanupSpec(spec)
+        throw error
+      }
     }
     const port = await allocateFreePort()
     const baseUrl = 'http://127.0.0.1:' + port
@@ -714,18 +762,28 @@ export function createOpenCodeDriver(options = {}) {
       await stream.start()
       const modelRef = String(spec.generatedConfig?.model ?? '').split('/')
       const nativeModel = modelRef.length === 2 ? { providerID: modelRef[0], id: modelRef[1] } : undefined
-      const native = await client.createSession({
-        title: 'DSH ' + dshSessionId,
-        ...(nativeModel === undefined ? {} : { model: nativeModel }),
-        metadata: { dshSessionId, driverId },
-      })
-      const nativeSessionId = native.json?.data?.id
-      if (typeof nativeSessionId !== 'string' || !nativeSessionId.startsWith('ses_')) {
-        throw new Error('OpenCode did not create a native session')
+      let nativeSessionId
+      if (resume !== undefined) {
+        const existing = await client.getSession(resume.nativeSessionId)
+        if (existing?.json?.data?.id !== resume.nativeSessionId) {
+          throw new Error('OpenCode native session "' + resume.nativeSessionId + '" was not found after restoring persisted state')
+        }
+        nativeSessionId = resume.nativeSessionId
+      } else {
+        const native = await client.createSession({
+          title: 'DSH ' + dshSessionId,
+          ...(nativeModel === undefined ? {} : { model: nativeModel }),
+          metadata: { dshSessionId, driverId },
+        })
+        nativeSessionId = native.json?.data?.id
+        if (typeof nativeSessionId !== 'string' || !nativeSessionId.startsWith('ses_')) {
+          throw new Error('OpenCode did not create a native session')
+        }
       }
       const context = new OpenCodeRuntimeContext({
         dshSessionId, driverId, runtimeId, spec, child, port, baseUrl, password, client, stream, nativeSessionId,
         projectDirectory: cwd,
+        stateDir: persistentStateDir(dshSessionId),
         modelBinding: modelConfig,
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
@@ -780,9 +838,9 @@ export function createOpenCodeDriver(options = {}) {
         serverPid: context.serverPid,
         port: context.port,
         tempDir: context.spec.tempDir,
-        // Connection contract (stage: in-process detach/reattach). All three
-        // values are derived from the real launch, never fabricated. Cross-
-        // process restore still requires password + data-dir persistence work.
+        // Connection contract. runtimeDataDir is the live launch's temp data
+        // dir; durable SQLite state lives in the per-session stateDir and is
+        // restored by startSessionRuntime(resume) after a process restart.
         runtimeDataDir: context.spec?.env?.XDG_DATA_HOME ?? (context.spec?.tempDir === undefined ? undefined : path.join(context.spec.tempDir, 'data')),
         projectDirectory: context.projectDirectory ?? context.spec?.cwd,
         serverEndpoint: 'http://127.0.0.1:' + String(context.port),
@@ -865,11 +923,88 @@ export function createOpenCodeDriver(options = {}) {
     return { agent: parked.facade, runtime: parked.runtime, link: buildLink(parked), dispose: () => parked.dispose() }
   }
 
+  /** Restore an OpenCode session after a DSH process restart from durable SQLite state. */
+  async function restoreFromPersisted(ownerCtx, options, link) {
+    const sessionId = options.resumeSessionId
+    const nativeSessionId = link?.nativeSessionId
+    if (link === undefined || link === null || link.runtimeKind !== 'opencode' || typeof nativeSessionId !== 'string' || !nativeSessionId.startsWith('ses_')) {
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resume link is missing its native session', {
+        details: { sessionId, linkDriverId: link?.driverId, runtimeKind: link?.runtimeKind },
+      })
+    }
+    if (link.dshSessionId !== undefined && link.dshSessionId !== sessionId) {
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resume link belongs to another Session', {
+        details: { sessionId, linkDshSessionId: link.dshSessionId },
+      })
+    }
+    const meta = { cwd: link.nativeCwd ?? link.extra?.projectDirectory ?? process.cwd() }
+    let context
+    try {
+      context = await startSessionRuntime({
+        dshSessionId: sessionId,
+        meta,
+        agentOptions: options.agentOptions,
+        managerOptions: options,
+        resume: { nativeSessionId },
+      })
+    } catch (error) {
+      if (error instanceof DriverResumeFailedError) throw error
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode server restore failed: ' + String(error?.message ?? error), {
+        cause: error,
+        details: { sessionId, nativeSessionId },
+      })
+    }
+    const runtime = new OpenCodeSessionRuntime(context, { executionTimeoutMs })
+    context.runtime = runtime
+    const restoredLink = buildLink(context)
+    let data
+    try {
+      data = await loopCtx.sessionData.open(sessionId, { mode: 'write', signal: options.signal })
+    } catch (error) {
+      await context.dispose()
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resumed SessionData could not be opened: ' + String(error?.message ?? error), {
+        cause: error, details: { sessionId },
+      })
+    }
+    try {
+      const handle = await createExternalAgentHandle({
+        loopCtx,
+        ownerCtx,
+        sessionId,
+        meta,
+        agentOptions: options.agentOptions,
+        source: 'resume',
+        driverRuntime: runtime,
+        driverId,
+        link: restoredLink,
+        signal: options.signal,
+        data,
+        prepareMode: 'restore',
+        setup: options.setup,
+      })
+      context.dshHandle = handle
+      context.creationMeta = meta
+      context.creationAgentOptions = options.agentOptions
+      context.attachFacade(handle.agent)
+      // Continue the DSH turn numbering: prompt ids embed the turn number and
+      // OpenCode treats a repeated msg_ id as an idempotent duplicate (no run).
+      runtime.turnCounter = handle.agent.session.snapshotEvents().filter((event) => event.type === 'turn/start').length
+      await context.hostToolBridge.start()
+      active.set(sessionId, context)
+      return { ...handle, link: restoredLink, originalHandle: handle }
+    } catch (error) {
+      await Promise.resolve(data?.close?.()).catch(() => {})
+      await context.dispose()
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode session restore failed: ' + String(error?.message ?? error), {
+        cause: error, details: { sessionId, nativeSessionId, code: error?.code },
+      })
+    }
+  }
+
   /**
    * In-process detach: tear down the DSH facade but keep the OpenCode server,
    * SSE stream and native session alive for a later resume() in this process.
-   * Cross-process restore remains unsupported (password and data dir are not
-   * preserved across process lifetimes).
+   * A resume in a new process restores from the durable state dir instead.
    */
   async function detachSession(sessionId) {
     const live = active.get(sessionId)
@@ -911,11 +1046,7 @@ export function createOpenCodeDriver(options = {}) {
         return { agent: live.facade, runtime: live.runtime, link: buildLink(live), dispose: () => live.dispose() }
       }
       const parked = detached.get(sessionId)
-      if (parked === undefined) {
-        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode cross-process native session restore is deferred to M3-C', {
-          details: { sessionId, linkDriverId: context?.link?.driverId },
-        })
-      }
+      if (parked === undefined) return restoreFromPersisted(ownerCtx, options, context?.link)
       // Verify the native session actually exists through the API, never by PID.
       let native
       try {

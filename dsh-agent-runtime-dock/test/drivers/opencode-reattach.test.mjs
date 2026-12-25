@@ -126,3 +126,37 @@ dshTest('OpenCode detach: native session missing (identity mismatch) makes resum
     await host.dispose()
   }
 })
+
+dshTest('OpenCode cross-process-style restore: dispose -> dock.resume restarts the server from durable state and reuses the same native session', async () => {
+  const mock = await createMockLlm({ script: (prompt) => ({ deltas: [prompt.includes('AFTER_RESTORE') ? 'RESTORED_OK' : 'BEFORE_OK'], tools: [] }) })
+  const { host, dock } = await setupHost(mock.url)
+  let handle
+  let resumed
+  try {
+    const sessionId = 'sess-oc-cross-process'
+    dock.selectDriver(sessionId, 'opencode')
+    handle = await host.ctx.agents.create({ sessionId, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    const driver = dock.getDriver('opencode')
+    const nativeSessionId = handle.link.nativeSessionId
+    const stateDir = handle.runtime.ctx.stateDir
+    handle.agent.followup(host.userMessage('BEFORE_RESTORE'))
+    await handle.agent.whenIdle()
+    assert.equal(assistantText(handle.agent), 'BEFORE_OK')
+    assert.ok(typeof stateDir === 'string' && fs.existsSync(path.join(stateDir, 'opencode.db')), 'durable OpenCode state exists after the turn')
+    await handle.dispose()
+    handle = undefined
+    assert.equal(driver.inspect().activeSessions, 0)
+    resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
+    assert.equal(resumed.link.nativeSessionId, nativeSessionId, 'same native OpenCode session restored')
+    assert.ok(resumed.link.extra.serverPid > 0)
+    resumed.agent.followup(host.userMessage('AFTER_RESTORE'))
+    await resumed.agent.whenIdle()
+    assert.equal(assistantText(resumed.agent).includes('RESTORED_OK'), true)
+    assert.equal(dock.getDriver('opencode').inspect().activeSessions, 1)
+  } finally {
+    await resumed?.dispose?.().catch(() => {})
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
