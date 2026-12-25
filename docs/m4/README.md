@@ -14,7 +14,7 @@
 
 - 官方 SDK 精确锁定 `@anthropic-ai/claude-agent-sdk@0.3.358`（内嵌 Claude Code `2.1.358`），`runtimeMode: 'sdk'`，不维护 CLI/SDK 双路径。
 - `src/drivers/claude/` 已实现注册/路由、create/dispose/同进程 reattach、单轮流式文本、Canonical/DSH 投影、错误、interrupt/cancel、DSH ApprovalService 单审批（`canUseTool` 桥）、多 Session 隔离与资源释放。
-- 自动化：Claude 24/24 PASS；全量 `node --test` **173/173 PASS**。
+- 自动化：Claude L1 24/24 PASS；M4-L2.1 P1 新增 12 项（快照/结果投影）；全量 `node --test` **185/185 PASS**。
 - 真实官方 SDK smoke：`experiments/m4-claude/real-smoke.mjs` → PASS，本地证据 `experiments/m4-claude/logs/real-smoke.json`（`**/logs/` 不入库，可重生成）。本机 Claude Code 登录位于 `~/.claude/settings.json` 的 `ANTHROPIC_*` env（非 credentials 文件），smoke 仅把这些本机已有 env 传给 SDK 子进程且不记录；生产默认 `settingSources: []` 保持隔离。
 - Capabilities 如实声明：`tools.hostBridge: 'none'`、`models.selection: false`、`steer/inject: false`、`permissions.userQuestions: false`、`input.images/attachments: false`；`compatLevel` 保持 **L1**。
 

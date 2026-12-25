@@ -1,7 +1,7 @@
 # M4-L2.1 · Claude Host Tool Bridge 架构审查与设计
 
-> **状态：架构审查完成，等待人工批准；未修改生产代码，未进入实现阶段。**
-> 日期：2026-12-25。基线：`main` @ `a1fc063`（M4-L1 已验收 PASS，4 个 L1 commit 保留、未 push）。
+> **状态：架构方案已批准；P1 已实现（2026-12-25：`zod@4.6.7` 直接依赖 + `host-tool-snapshot.mjs` / `host-tool-result.mjs` + 12 项测试，全量 185/185）；P2+ 待实施。** 本文件保留为架构审查、接口契约与分阶段实施依据；审查阶段未修改生产代码。
+> 日期：2026-12-25。审查基线：`main` @ `a1fc063`（M4-L1 已验收 PASS，4 个 L1 commit 已通过 `release/m4-l1-claude-driver` 独立推送）；P1 提交：`ce31d1e`。
 > 运行基线：DSH **0.3.0-rc.5**；`@anthropic-ai/claude-agent-sdk@0.3.358`（内嵌 Claude Code `2.1.358`）；其依赖 `@modelcontextprotocol/sdk@1.32.3`、`zod@4.6.7`（已安装）。
 > 范围：**只设计 L2.1（C08 Host Tool Bridge）**；L2.2 Model Binding、L2.3 Cross-process Native Session Resume、Question Bridge、Image/File、原生 hooks/MCP/plugins、steer/inject 均不在本轮范围。
 
@@ -708,10 +708,10 @@ export class ClaudeHostToolTurn {
 | R13 | 真实 Claude 模型调用 Host Tool 尚未真实验证 | L2.1 当前仅设计；fake SDK + 真实 MCP Client 测试证明协议链路，但不证明真实 Claude Code 子进程的权限/工具发现/超时行为 | 自动化测试覆盖协议与 DSH 权威；真实付费 smoke H21 作为独立可选项等待用户批准；未运行前不宣称真实调用 PASS |
 | R14 | 结果内容超大/文本注入 | DSH content 直接作为 tool result 文本给 Claude；未截断；错误/诊断已脱敏 | 保持与 DSH/OpenCode 一致；不做静默截断；如需上限作为后续技术债；确保诊断不记录结果文本 |
 
-### 待人工批准的决策点
+### 已批准决策与后续待确认项（2026-12-25 更新）
 
-1. **方案选择**：批准 §3 方案 A（SDK in-process MCP + `zod` 直接依赖）还是选择方案 B（loopback HTTP MCP，避免新增直接依赖）？
-2. **能力值**：L2.1 实现并验收后，`tools.hostBridge` 是否设为 `'full'`（`compatLevel` 仍 L1 因 `userQuestions:false`）？`tools.parallelCalls` 按并发测试结果设 `true/false` 是否同意？
-3. **真实 SDK smoke**：是否批准在实现阶段运行一次真实 Claude 模型调用 Host Tool 的 smoke（可能产生付费调用/依赖本机认证）？如批准，是否只做无害 `host_ping` 单轮？
-4. **L1 push**：L1 当前 4 个 commit 仍未 push；用户此前建议“将 L1 作为独立里程碑推送”，但明确过“先不要 push”。是否现在确认 push L1（保持 4 个独立 commit，不 squash），还是继续等待？
-5. **实施启动**：批准本设计后是否立即按 §9 P1 开始实施？在获得批准前不进入实现。
+1. **方案选择**：已批准 §3 方案 A（SDK in-process MCP + `zod@4.6.7` 精确直接依赖）；不采用 loopback HTTP MCP 方案 B。
+2. **能力值（附条件）**：初始保持 `tools.hostBridge: 'none'`、`compatLevel: 'L1'`；H01–H21 全部通过后才允许将 `tools.hostBridge` 设为 `'full'`，`compatLevel` 仍保持 L1。并发初始内部配置 `maxParallelToolCalls = 1`；协议中 `tools.parallelCalls` 为 boolean，只有并发测试证明安全后才允许声明为 `true`。
+3. **真实 SDK smoke**：已批准一次最小真实调用（无害 `host_ping`、单 Session 单 turn），用于验证真实 SDK → MCP → `ctx.tools.execute` → 结果返回、审批唯一性、结果映射、dispose 清理与日志脱敏；不得扩展为批量付费测试。
+4. **L1 push**：已批准并执行；L1 四个 commit 已通过独立发布分支 `release/m4-l1-claude-driver`（`a1fc063`）推送，未混入 L2.1 文档/代码提交。
+5. **实施启动**：已批准按 §9 从 P1 开始分阶段实施；P1 已完成并提交（`ce31d1e`），P2+ 按阶段授权继续，不提前进入 L2.2/L2.3。
