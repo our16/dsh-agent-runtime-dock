@@ -44,9 +44,19 @@ export class ExternalAgentFacade {
     this._disposed = false
     this._activityDone = Promise.resolve()
     this._modelSelection = { ...(this.options.provider && this.options.model ? { provider: this.options.provider, model: this.options.model } : {}) }
-    this.model = {
-      current: () => Object.keys(this._modelSelection).length > 0 ? { ...this._modelSelection } : undefined,
-      select: () => { throw new DriverCapabilityUnsupportedError('External runtime model selection is not supported', { details: { driverId: this.driverId } }) },
+    const modelController = typeof options.modelController === 'function'
+      ? options.modelController(this)
+      : options.modelController
+    if (modelController !== undefined) {
+      if (typeof modelController.current !== 'function' || typeof modelController.select !== 'function') {
+        throw new TypeError('ExternalAgentFacade modelController must provide current() and select()')
+      }
+      this.model = modelController
+    } else {
+      this.model = {
+        current: () => Object.keys(this._modelSelection).length > 0 ? { ...this._modelSelection } : undefined,
+        select: () => { throw new DriverCapabilityUnsupportedError('External runtime model selection is not supported', { details: { driverId: this.driverId } }) },
+      }
     }
     this.inbox = {
       nextTurn: [],
@@ -175,7 +185,7 @@ export async function createExternalAgentHandle(options) {
   const {
     loopCtx, ownerCtx, sessionId, meta, agentOptions = {}, source = 'startup',
     driverRuntime, driverId = 'external', link, signal, data: inputData,
-    prepareMode, setup,
+    prepareMode, setup, modelController,
   } = options
   const mode = prepareMode ?? (inputData === undefined ? 'create' : 'restore')
   const data = inputData ?? await loopCtx.sessionData.create(sessionId, meta, { signal })
@@ -187,7 +197,7 @@ export async function createExternalAgentHandle(options) {
     throw error
   }
   const preparation = SessionPreparation.create(session)
-  const facade = new ExternalAgentFacade({ loopCtx, session, agentOptions, driverRuntime, driverId })
+  const facade = new ExternalAgentFacade({ loopCtx, session, agentOptions, driverRuntime, driverId, modelController })
   const scope = createScope(loopCtx, facade)
   facade.attachScope(scope)
   let detachSession
