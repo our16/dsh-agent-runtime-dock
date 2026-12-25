@@ -95,7 +95,7 @@ export function persistUiConfig(dock, configPath) {
 }
 
 /** Restore the UI-owned default/session selections at plugin startup. */
-export function seedDockFromUiConfig(dock, configPath) {
+export async function seedDockFromUiConfig(dock, configPath) {
   const config = readUiConfig(configPath)
   if (typeof config.defaultDriver === 'string' && config.defaultDriver.length > 0) {
     dock.setDefaultDriver(config.defaultDriver)
@@ -103,6 +103,16 @@ export function seedDockFromUiConfig(dock, configPath) {
   const saved = config.sessionDrivers !== null && typeof config.sessionDrivers === 'object' ? config.sessionDrivers : {}
   for (const [sessionId, driverId] of Object.entries(saved)) {
     if (typeof sessionId !== 'string' || typeof driverId !== 'string') continue
+    // Never restore a selection that conflicts with the persisted link: the
+    // next resume would fail with DRIVER_SWITCH_FORBIDDEN on a session the
+    // user can no longer open.
+    try {
+      const link = await dock.linkStore?.read?.(sessionId)
+      if (link !== undefined && link !== null && typeof link.driverId === 'string' && link.driverId !== driverId) {
+        if (dock.sessionDrivers && typeof dock.sessionDrivers.delete === 'function') dock.sessionDrivers.delete(sessionId)
+        continue
+      }
+    } catch { /* no readable link: keep the tentative selection */ }
     try { dock.selectDriver(sessionId, driverId) } catch { /* stale selection is ignored */ }
   }
 }
@@ -124,15 +134,18 @@ export async function setUiSessionDriver(dock, configPath, sessionId, driverId, 
     assertKnownDriver(dock, driverId)
     const binding = dock.getBinding?.(sessionId) ?? null
     if (binding !== null && binding !== driverId) {
-      // Blank (no turn started) sessions may be rebound by disposing the live
-      // agent and recreating it with the new driver through the host hook.
-      const blank = typeof hooks.isBlank === 'function' ? await hooks.isBlank(sessionId) : false
-      if (!blank || typeof hooks.rebind !== 'function') {
-        const error = codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to driver "${binding}" and cannot switch to "${driverId}" (blank=${String(blank)}, rebind=${typeof hooks.rebind === 'function'})`)
-        error.details = { sessionId, binding, driverId, blank, rebindHook: typeof hooks.rebind === 'function' }
+      // Only the host hook can decide whether this bound session is still
+      // blank (it owns the session event log). A non-blank session is
+      // rejected inside the hook without touching its agent.
+      if (typeof hooks.rebind !== 'function') {
+        const error = codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to driver "${binding}" and cannot switch to "${driverId}" (rebind=undefined)`)
+        error.details = { sessionId, binding, driverId, rebindHook: false }
         throw error
       }
       await hooks.rebind(sessionId, driverId)
+      // The persisted link is now the source of truth. Keeping a sessionDrivers
+      // entry across a restart can conflict with the link if its write was lost.
+      if (dock.sessionDrivers && typeof dock.sessionDrivers.delete === 'function') dock.sessionDrivers.delete(sessionId)
     } else {
       const selected = dock.getSelectedDriver?.(sessionId)
       if (selected !== undefined && selected !== null && selected !== driverId) dock.clearDriverSelection(sessionId)
