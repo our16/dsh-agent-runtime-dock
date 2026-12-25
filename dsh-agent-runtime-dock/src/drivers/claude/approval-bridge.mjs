@@ -116,6 +116,27 @@ export class ClaudeApprovalBridge {
   }
 
   /**
+   * DSH's danger-full-access preset is sandbox=danger-full-access +
+   * approval=never: native DSH tools execute without an approval prompt.
+   * Claude's canUseTool is its only permission boundary, so mirror that
+   * policy here instead of sending the call to an ApprovalService that would
+   * auto-reject under `never` ("Denied by DSH approval").
+   */
+  _isFullAccessSession() {
+    try {
+      const session = this.facade?.session
+      if (session === undefined || session === null || typeof session.snapshotEvents !== 'function') return false
+      let sandbox
+      let approval
+      for (const event of session.snapshotEvents()) {
+        if (event?.type === 'sandbox/mode') sandbox = event.data?.mode
+        else if (event?.type === 'approval/policy') approval = event.data?.policy
+      }
+      return sandbox === 'danger-full-access' && approval === 'never'
+    } catch { return false }
+  }
+
+  /**
    * SDK `canUseTool` callback. Always resolves with a PermissionResult (fail
    * closed); it never lets the SDK continue after a rejected/cancelled/timeout
    * approval.
@@ -139,6 +160,7 @@ export class ClaudeApprovalBridge {
     if (toolName === 'AskUserQuestion' && this.questionBridge !== undefined) {
       return this.questionBridge.ask(input, options)
     }
+    if (this._isFullAccessSession()) return this._allow(input)
     if (this.approval === undefined || typeof this.approval.request !== 'function') {
       return this._deny('DSH ApprovalService is unavailable')
     }
