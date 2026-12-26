@@ -2,6 +2,14 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.2.0 — 2026-12-26
+
+- **标准 Driver 基础接口**：新增 `src/drivers/standard-driver.mjs`（`StandardAgentDriver` / `StandardDriverRuntime` / `STANDARD_DRIVER_METHODS`），统一校验 Driver manifest 并约束 `createAgent` / `resume` / `createFromData` / `dispose` 与运行时 SPI；`ClaudeDriver`、`OpenCodeDriver` 及 `ClaudeSessionRuntime` 继承该标准接口，包入口导出 `./drivers/standard`。
+- **OpenCode Driver 切换为官方嵌入式 SDK**：使用 `@opencode/sdk@2.6.7` 进程内宿主替代每 Session 的 `opencode serve` 子进程 + HTTP/SSE；不再创建本地 HTTP 端口、server 密码或子进程，事件通过 SDK `events.subscribe()` 迭代器接入原有事件适配器，Link 记录 `runtimeMode: 'sdk'` 与 `sdkVersion: '2.6.7'`（不再写 `serverPid`/`port`/`serverEndpoint`）。
+- **保留并适配现有能力**：隔离配置/数据库目录、临时凭证仅在内存配置中瞬时注入（不落盘、不入日志/Link/Binding）、SDK 客户端响应适配层继续支撑审批 / 问题 / Host Tool MCP Bridge、`steer` / `inject` / `interrupt` / `cancel`（保留调用方取消原因）、in-process detach/reattach 与基于 SQLite 持久化的重启恢复。
+- **依赖**：新增 `@opencode/sdk@2.6.7`；其完整依赖树安装体积约 305 MB，含 `effect`、`@opencode/core`、`@opencode/server` 与原生模块可选依赖，Node 24+ 已验证可运行。
+- **测试**：新增标准 Driver 契约测试；更新 OpenCode 测试以适配嵌入式 SDK（无 server 进程、SDK updateSession、事件流断开模拟）；OpenCode 54/54、Claude 144/144、相关管理/插件测试通过。
+
 ## 1.1.1 — 2026-12-26
 
 - **修复空白会话切换 Driver 失败后消息卡在“发送中”**：`createFromData` 在 Driver 预检失败或返回非法 handle 时防御性关闭 `SessionData` 写句柄；失败重绑回滚到原 Driver 时透传 `setup` 并正确恢复 Driver 选择，不再因 `SessionAlreadyOwnedError` 留下无 live Agent 的孤立会话。
