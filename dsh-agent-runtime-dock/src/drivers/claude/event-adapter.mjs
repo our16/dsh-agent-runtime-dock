@@ -169,6 +169,7 @@ export function mapClaudeSdkMessage(message, state = {}) {
           return [wrap('agent.message.delta', {
             itemId: state.currentMessageId ?? message.uuid ?? null,
             delta: String(delta.text ?? ''),
+            blockIndex: index,
             turn,
             step,
           })]
@@ -177,6 +178,7 @@ export function mapClaudeSdkMessage(message, state = {}) {
           return [wrap('agent.reasoning.delta', {
             itemId: state.currentMessageId ?? message.uuid ?? null,
             delta: String(delta.thinking ?? ''),
+            blockIndex: index,
             turn,
             step,
           })]
@@ -370,7 +372,7 @@ export class ClaudeDshEventProjection {
     this.attemptCounter = 0
     this.revision = 0
     this.stream = undefined
-    this.pendingTexts = []
+    this.pendingBlocks = []
     this.recorded = []
   }
 
@@ -418,10 +420,12 @@ export class ClaudeDshEventProjection {
     return stream
   }
 
-  _pushDelta(delta, turn, step) {
+  _pushDelta(delta, turn, step, kind = 'text', blockIndex = 0) {
     if (typeof delta !== 'string' || delta.length === 0) return
     const stream = this._startStream(turn, step)
-    const chunk = { type: 'text-delta', index: 0, text: delta }
+    const chunk = kind === 'reasoning'
+      ? { type: 'reasoning-delta', index: blockIndex, text: delta }
+      : { type: 'text-delta', index: blockIndex, text: delta }
     const timed = stream.accumulator.push({ time: Date.now(), chunk })
     stream.assembler.push(timed.chunk)
     stream.emit({
@@ -432,11 +436,19 @@ export class ClaudeDshEventProjection {
 
   /** Commit one DSH assistant/message at the end of the turn. */
   _commitStream(turn, step) {
-    if (this.pendingTexts.length === 0 && this.stream === undefined) return
+    if (this.pendingBlocks.length === 0 && this.stream === undefined) return
     const stream = this._startStream(turn, step)
-    if (this.pendingTexts.length > 0 && stream.index === 0) this._pushDelta(this.pendingTexts.join(''), turn, step)
+    if (this.pendingBlocks.length > 0 && stream.index === 0) {
+      this.pendingBlocks.forEach((block, index) => this._pushDelta(block.text, turn, step, block.type, index))
+    }
+    const content = []
+    for (const block of stream.assembler.blocks()) {
+      if ((block.type === 'text' || block.type === 'reasoning') && typeof block.text === 'string' && block.text.length > 0) {
+        content.push({ type: block.type, text: block.text })
+      }
+    }
     const message = createAssistantMessage({
-      content: [{ type: 'text', text: stream.assembler.blocks().map((block) => block.text ?? '').join('') }],
+      content,
       source: { provider: this.provider, model: this.model },
     })
     const event = this.session.append('assistant/message', {
@@ -450,7 +462,7 @@ export class ClaudeDshEventProjection {
       index: stream.index, outcome: { kind: 'committed', eventType: 'assistant/message', seq: event.seq },
     })
     this.stream = undefined
-    this.pendingTexts = []
+    this.pendingBlocks = []
   }
 
   apply(canonical) {
@@ -474,19 +486,26 @@ export class ClaudeDshEventProjection {
         this.session.append('step/start', { turn: this.turn, step: this.step })
         return
       case 'agent.message.delta':
-        this._pushDelta(payload.delta, this.turn, this.step)
+        this._pushDelta(payload.delta, this.turn, this.step, 'text', Number.isSafeInteger(payload.blockIndex) ? payload.blockIndex : 0)
         return
       case 'agent.message.completed': {
-        const text = Array.isArray(payload.content)
-          ? payload.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('')
-          : ''
-        if (text.length > 0) this.pendingTexts.push(text)
+        for (const block of (Array.isArray(payload.content) ? payload.content : [])) {
+          if ((block?.type === 'text' || block?.type === 'reasoning') && typeof block.text === 'string' && block.text.length > 0) {
+            this.pendingBlocks.push({ type: block.type, text: block.text })
+          }
+        }
         return
       }
       case 'agent.reasoning.delta':
-      case 'agent.reasoning.completed':
-        // Reasoning stays canonical-only in L1; it is not merged into assistant text.
+        this._pushDelta(payload.delta, this.turn, this.step, 'reasoning', Number.isSafeInteger(payload.blockIndex) ? payload.blockIndex : 0)
         return
+      case 'agent.reasoning.completed': {
+        const text = Array.isArray(payload.content)
+          ? payload.content.filter((block) => typeof block?.text === 'string').map((block) => block.text).join('')
+          : ''
+        if (text.length > 0) this.pendingBlocks.push({ type: 'reasoning', text })
+        return
+      }
       case 'tool.arguments.delta':
       case 'tool.started':
       case 'tool.completed':
