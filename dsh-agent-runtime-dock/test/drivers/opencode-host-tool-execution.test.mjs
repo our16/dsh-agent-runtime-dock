@@ -12,6 +12,14 @@ const dshTools = await import('@deepseek-ai/dsh-tools')
 const available = hasDshPackages() && hasOpenCode()
 const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH packages or OpenCode 2.6.7 unavailable' }, fn)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function waitFor(predicate, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await sleep(20)
+  }
+  return predicate()
+}
 
 async function setupHost(mockUrl, options = {}) {
   const host = await createTestHost()
@@ -340,16 +348,15 @@ dshTest('B2.3.3 real live: assistant/message + tool/call appear while the host t
       : { deltas: ['Working...'], tools: [{ id: 'toolu_live_1', name: 'dsh_b233_live', input: { text: 'live' } }] },
   })
   const { host, dock } = await setupHost(mock.url)
+  const gate = Promise.withResolvers()
   let handle; let unreg
   try {
-    const gate = Promise.withResolvers()
     const t = defineTool('b233_live', { execute: async (args) => { await gate.promise; return { ok: true, echo: args?.text ?? '', name: 'b233_live' } } })
     unreg = host.ctx.tools.register(t.definition)
     handle = await createSession(host, dock, 'b233-live-card')
     handle.agent.followup(host.userMessage('B233_LIVE run the host tool'))
-    const deadline = Date.now() + 10000
-    while (t.calls.length === 0 && Date.now() < deadline) await sleep(20)
-    assert.equal(t.calls.length, 1, 'host tool body started')
+    assert.equal(await waitFor(() => t.calls.length === 1), true, 'host tool body started')
+    assert.equal(await waitFor(() => eventsOf(handle.agent, 'tool/call').length === 1), true, 'tool/call is appended before the turn ends')
     const mid = eventsOf(handle.agent, 'tool/call')
     assert.equal(mid.length, 1, 'tool/call is appended before the turn ends')
     assert.equal(mid[0].data.name, 'dsh_b233_live')
@@ -371,6 +378,7 @@ dshTest('B2.3.3 real live: assistant/message + tool/call appear while the host t
     }, new Set(all.map((event) => event.type).filter((type) => !type.startsWith('plugin:')))))
   } finally {
     try { unreg?.() } catch { /* ignore */ }
+    gate.resolve()
     await handle?.dispose?.().catch(() => {})
     await mock.close()
     await host.dispose()
