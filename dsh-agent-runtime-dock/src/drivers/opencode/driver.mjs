@@ -20,6 +20,13 @@ import { StandardAgentDriver, StandardDriverRuntime } from '../standard-driver.m
 import { openCodeManifest, OPENCODE_DRIVER_ID, OPENCODE_RUNTIME_ID, OPENCODE_TESTED_VERSIONS } from './capabilities.mjs'
 import { openCodeError } from './errors.mjs'
 import { OPENCODE_SDK_VERSION, OpenCodeSdkClient, OpenCodeSdkEventStream, loadOpenCodeSdk } from './sdk-client.mjs'
+import {
+  OpenCodeModelSelectionController,
+  initialOpenCodeModelSelection,
+  normalizeOpenCodeSelection,
+  openCodeSelectionMatchesBinding,
+  summarizeOpenCodeModelBinding,
+} from './model-selection.mjs'
 import { DshEventProjection, OpenCodeEventAdapter } from './event-adapter.mjs'
 import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 import { HostToolBridge } from './host-tool-bridge.mjs'
@@ -88,18 +95,37 @@ class OpenCodeRuntimeContext {
     this.projectDirectory = input.projectDirectory
     this.stateDir = input.stateDir
     this.dataDir = input.dataDir ?? input.spec?.env?.XDG_DATA_HOME
+    this.manager = input.manager
+    this.runtimeVersion = input.runtimeVersion ?? this.sdkVersion
+    this.link = undefined
     this.exitedPromise = Promise.race([
       new Promise(() => {}),
       this.disposePromise.then(() => undefined),
     ])
-    this.stream.onEvent = async (event) => {
-      if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
-        try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
-        try { await this.runtime?.settleHostToolsBeforeTurnEnd?.(event?.type) } catch { /* contained */ }
-      }
-      if (this.adapter !== undefined) this.adapter.ingest(event)
-      else this.bufferedEvents.push(event)
+    this.stream.onEvent = (event) => this.handleNativeEvent(event)
+  }
+
+  async handleNativeEvent(event) {
+    if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
+      try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
+      try { await this.runtime?.settleHostToolsBeforeTurnEnd?.(event?.type) } catch { /* contained */ }
     }
+    if (this.adapter !== undefined) this.adapter.ingest(event)
+    else this.bufferedEvents.push(event)
+  }
+
+  _createHostToolBridge(client) {
+    return new HostToolBridge({
+      context: this.context,
+      facade: this.facade,
+      client,
+      adapter: this.adapter,
+      dshSessionId: this.dshSessionId,
+      nativeSessionId: this.nativeSessionId,
+      isTurnActive: () => this.runtime?.activeTurnId !== null && this.runtime?.activeTurnId !== undefined,
+      getTurnId: () => this.runtime?.activeTurnId ?? null,
+      maxParallelToolCalls: this.maxParallelToolCalls,
+    })
   }
 
   attachFacade(facade) {
@@ -141,17 +167,7 @@ class OpenCodeRuntimeContext {
       nativeSessionId: this.nativeSessionId,
       timeoutMs: this.approvalTimeoutMs,
     })
-    this.hostToolBridge = new HostToolBridge({
-      context: this.context,
-      facade,
-      client: this.client,
-      adapter: this.adapter,
-      dshSessionId: this.dshSessionId,
-      nativeSessionId: this.nativeSessionId,
-      isTurnActive: () => this.runtime?.activeTurnId !== null && this.runtime?.activeTurnId !== undefined,
-      getTurnId: () => this.runtime?.activeTurnId ?? null,
-      maxParallelToolCalls: this.maxParallelToolCalls,
-    })
+    this.hostToolBridge = this._createHostToolBridge(this.client)
     const buffered = this.bufferedEvents
     this.bufferedEvents = []
     for (const event of buffered) this.adapter.ingest(event)
@@ -346,15 +362,227 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
   }
 
   /**
-   * Standard per-turn model preflight hook. The SDK migration preserves the
-   * current frozen Session binding; future session-level switching validates
-   * and commits here before any prompt is admitted.
+   * Standard per-turn model preflight hook. A recorded DSH `model/selection`
+   * is validated and committed before this turn can issue a prompt; failures
+   * leave the previous host/binding untouched.
    */
   async prepareTurn(context = {}) {
     if (this.ctx.disposing || this.ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
-    return {
-      modelBinding: this.ctx.modelBinding,
-      ...(context.effectiveSelection === undefined ? {} : { effectiveSelection: context.effectiveSelection }),
+    const selection = context.effectiveSelection
+    if (selection === undefined || openCodeSelectionMatchesBinding(this.ctx.modelBinding, selection)) {
+      return { modelBinding: this.ctx.modelBinding }
+    }
+    await this._switchModel(selection)
+    return { modelBinding: this.ctx.modelBinding, switched: true }
+  }
+
+  /**
+   * Switch the embedded SDK host to a new DSH model binding. All validation,
+   * credential resolution, native host creation and native session model
+   * switch are prepared against a fresh isolated copy before the DSH binding
+   * is committed; any failure releases new resources and leaves the old host
+   * and binding untouched.
+   */
+  async _switchModel(selection) {
+    const ctx = this.ctx
+    const manager = ctx.manager
+    if (manager === null || typeof manager !== 'object'
+      || typeof manager.resolver?.resolveCurrent !== 'function'
+      || typeof manager.adapters?.checkCompatibility !== 'function'
+      || typeof manager.switchSessionModel !== 'function') {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'DSH Model Resolver is unavailable for OpenCode model switching')
+    }
+    let targetConfig
+    try {
+      targetConfig = await manager.resolver.resolveCurrent(selection)
+    } catch (error) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model switch could not resolve DSH model config: ' + String(error?.message ?? error), { cause: error })
+    }
+    if (targetConfig === null || typeof targetConfig !== 'object'
+      || typeof targetConfig.providerId !== 'string' || typeof targetConfig.modelId !== 'string') {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model switch resolved an invalid DSH model config')
+    }
+    let compatibility
+    try {
+      compatibility = manager.adapters.checkCompatibility(ctx.runtimeId, targetConfig, { runtimeVersion: ctx.runtimeVersion })
+    } catch (error) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model adapter compatibility check failed: ' + String(error?.message ?? error), { cause: error })
+    }
+    if (!compatibility || compatibility.compatible !== true || compatibility.adapterVerified === false) {
+      const reasons = Array.isArray(compatibility?.reasons) ? compatibility.reasons.map((item) => item?.code ?? 'CHECK_FAILED') : []
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `DSH model ${targetConfig.providerId}/${targetConfig.modelId} is not compatible with the OpenCode runtime`, {
+        details: { providerId: targetConfig.providerId, modelId: targetConfig.modelId, reasons, unverifiedReason: compatibility?.unverifiedReason },
+      })
+    }
+    const secretRef = targetConfig.credentials?.secretRef
+    if (typeof secretRef !== 'string' || secretRef.length === 0) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `DSH credential reference is missing for ${targetConfig.providerId}/${targetConfig.modelId}`, {
+        details: { providerId: targetConfig.providerId, modelId: targetConfig.modelId },
+      })
+    }
+    let secretValue
+    try {
+      secretValue = await manager.resolver.resolveSecret(secretRef)
+    } catch (error) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `DSH credential could not be resolved for ${targetConfig.providerId}/${targetConfig.modelId}`, {
+        cause: error, details: { secretRef },
+      })
+    }
+    if (typeof secretValue !== 'string' || secretValue.length === 0) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `DSH credential is not configured for ${targetConfig.providerId}/${targetConfig.modelId}`, {
+        details: { secretRef },
+      })
+    }
+    const launchModelConfig = {
+      ...targetConfig,
+      credentials: { ...targetConfig.credentials, configured: true },
+    }
+    let spec
+    try {
+      const detail = await manager.detectRuntime(ctx.runtimeId)
+      spec = await manager.prepareLaunch(ctx.runtimeId, {
+        detail,
+        modelConfig: launchModelConfig,
+        secretValue,
+        extraArgs: [],
+        cwd: ctx.projectDirectory,
+      })
+    } catch (error) {
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'Could not prepare OpenCode model switch launch: ' + String(error?.message ?? error), { cause: error })
+    }
+    if (spec.compatibility?.adapterVerified !== true) {
+      manager.launcher.cleanupSpec(spec)
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model adapter/version is not verified; refusing to switch')
+    }
+    let sdkConfig
+    try {
+      sdkConfig = manager.adapters.buildSdkConfig(ctx.runtimeId, launchModelConfig, {
+        secretValue,
+        runtimeVersion: ctx.runtimeVersion,
+        allowUnverified: manager.allowUnverifiedAdapters === true,
+      })
+    } catch (error) {
+      manager.launcher.cleanupSpec(spec)
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'Could not prepare OpenCode SDK model config: ' + String(error?.message ?? error), { cause: error })
+    }
+    const modelRef = String(sdkConfig.modelRef ?? spec.generatedConfig?.model ?? '').split('/')
+    if (modelRef.length !== 2) {
+      manager.launcher.cleanupSpec(spec)
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode SDK model config did not name a provider/model route')
+    }
+    const nativeModel = { providerID: modelRef[0], id: modelRef[1] }
+    const secrets = spec.secrets ?? []
+    if (spec.env !== null && typeof spec.env === 'object') {
+      for (const [key, value] of Object.entries(spec.env)) {
+        if (secrets.some((secret) => typeof secret === 'string' && secret.length > 0 && value === secret)) delete spec.env[key]
+      }
+    }
+    const dataDir = spec.env?.XDG_DATA_HOME
+    const configDir = spec.env?.OPENCODE_CONFIG_DIR
+    if (typeof dataDir !== 'string' || typeof configDir !== 'string') {
+      manager.launcher.cleanupSpec(spec)
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model switch launch is missing isolated runtime directories')
+    }
+    let sdk
+    let client
+    let stream
+    let newHostToolBridge
+    try {
+      // Clone the current live SQLite state into the fresh isolated data dir so
+      // the new host opens the same native session and keeps transcript history.
+      fs.rmSync(dataDir, { recursive: true, force: true })
+      fs.mkdirSync(dataDir, { recursive: true })
+      if (typeof ctx.dataDir === 'string' && fs.existsSync(ctx.dataDir)) {
+        fs.cpSync(ctx.dataDir, dataDir, { recursive: true })
+      }
+      const openCode = await loadOpenCodeSdk()
+      sdk = await openCode.create({
+        config: { content: sdkConfig.content, directory: configDir, project: false, claude: false },
+        database: { path: path.join(dataDir, 'opencode.db') },
+        models: { fetch: false },
+        fs: { filewatcher: false, fff: false },
+        events: { persist: true },
+        instructions: { claude: false },
+        log: { level: 'none' },
+      })
+      sdkConfig.content = ''
+      client = new OpenCodeSdkClient({ sdk, cwd: ctx.projectDirectory, version: OPENCODE_SDK_VERSION, secrets })
+      const existing = await client.getSession(ctx.nativeSessionId)
+      if (existing?.json?.data?.id !== ctx.nativeSessionId) {
+        throw new Error('OpenCode native session "' + ctx.nativeSessionId + '" was not found in switched SDK host')
+      }
+      await client.switchModel(ctx.nativeSessionId, nativeModel)
+      stream = new OpenCodeSdkEventStream({ sdk })
+      await stream.start()
+      if (ctx.hostToolBridge !== undefined && ctx.facade !== undefined) {
+        newHostToolBridge = ctx._createHostToolBridge(client)
+        await newHostToolBridge.start()
+      }
+      let committed
+      try {
+        committed = await manager.switchSessionModel({
+          sessionId: ctx.dshSessionId,
+          runtimeId: ctx.runtimeId,
+          driverId: ctx.driverId,
+          selection,
+          currentConfig: targetConfig,
+          reason: 'session-model-selection',
+        })
+      } catch (error) {
+        throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode Model Binding could not be switched: ' + String(error?.message ?? error), { cause: error })
+      }
+      const newBinding = committed?.binding?.model ?? launchModelConfig
+      const old = {
+        spec: ctx.spec,
+        sdk: ctx.sdk,
+        client: ctx.client,
+        stream: ctx.stream,
+        hostToolBridge: ctx.hostToolBridge,
+      }
+      // Existing host is idle at preflight; retire it only after commit.
+      try { await old.hostToolBridge?.dispose?.() } catch { /* best effort */ }
+      try { await old.stream?.stop?.() } catch { /* best effort */ }
+      try { old.client?.close?.() } catch { /* ignore */ }
+      try { await old.sdk?.close?.() } catch { /* best effort */ }
+      ctx.spec = spec
+      ctx.sdk = sdk
+      ctx.client = client
+      ctx.stream = stream
+      ctx.secrets = secrets
+      ctx.dataDir = dataDir
+      ctx.modelBinding = newBinding
+      ctx.cleanup = () => manager.launcher.cleanupSpec(ctx.spec)
+      if (ctx.approvalBridge !== undefined) {
+        ctx.approvalBridge.client = client
+        ctx.approvalBridge.stream = stream
+      }
+      if (ctx.questionBridge !== undefined) {
+        ctx.questionBridge.client = client
+        ctx.questionBridge.stream = stream
+      }
+      ctx.hostToolBridge = newHostToolBridge
+      if (ctx.projection !== undefined) {
+        ctx.projection.provider = newBinding.providerId
+        ctx.projection.model = newBinding.modelId
+        ctx.projection.secrets = secrets
+      }
+      const summary = summarizeOpenCodeModelBinding(newBinding)
+      if (ctx.link?.extra !== undefined) {
+        if (summary === undefined) delete ctx.link.extra.modelBinding
+        else ctx.link.extra.modelBinding = summary
+        ctx.link.extra.tempDir = spec.tempDir
+        ctx.link.extra.runtimeDataDir = dataDir
+      }
+      stream.onEvent = (event) => ctx.handleNativeEvent(event)
+      manager.launcher.cleanupSpec(old.spec)
+    } catch (error) {
+      try { await newHostToolBridge?.dispose?.() } catch { /* best effort */ }
+      try { await stream?.stop?.() } catch { /* best effort */ }
+      try { client?.close?.() } catch { /* ignore */ }
+      try { await sdk?.close?.() } catch { /* best effort */ }
+      manager.launcher.cleanupSpec(spec)
+      if (error?.code?.startsWith?.('OPENCODE_')) throw error
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model switch failed: ' + String(error?.message ?? error), { cause: error })
     }
   }
 
@@ -363,11 +591,6 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
     if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
     if (this.activeTurnId !== null || this.turnStarting) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'An active turn already exists for this session')
-    await this.prepareTurn({
-      turn: this.turnCounter + 1,
-      signal: this.disposeController.signal,
-      effectiveSelection: ctx.facade?.model?.current?.(),
-    })
     // Flush any deferred Host Tool discovery before marking a turn active: reconnect
     // is forbidden while a turn (and its in-flight tool calls) is running.
     this.turnStarting = true
@@ -397,6 +620,11 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     const id = 'msg_dsh_' + ctx.dshSessionId + '_' + turn
     let timer
     try {
+      await this.prepareTurn({
+        turn,
+        signal: this.disposeController.signal,
+        effectiveSelection: ctx.facade?.model?.current?.(),
+      })
       await ctx.client.prompt(ctx.nativeSessionId, {
         id,
         text: converted.text,
@@ -420,7 +648,7 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
       else if (error?.code === 'OPENCODE_SSE_DISCONNECTED') reason = { kind: 'aborted', reason: { kind: 'user' } }
       else reason = { kind: 'error', error: { message: String(error?.message ?? error), code: 'UNKNOWN' } }
       await this._closeTurnAsync(reason)
-      if (!ctx.disposing && !ctx.disposed && error?.code !== 'OPENCODE_SSE_DISCONNECTED' && error?.code !== 'OPENCODE_DISPOSED') {
+      if (!ctx.disposing && !ctx.disposed && error?.code !== 'OPENCODE_SSE_DISCONNECTED' && error?.code !== 'OPENCODE_DISPOSED' && error?.code !== 'OPENCODE_MODEL_BINDING_FAILED') {
         void this.interrupt().catch(() => {})
       }
       throw error?.code?.startsWith?.('OPENCODE_') ? error
@@ -618,6 +846,7 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
       activeTurnId: this.activeTurnId,
       pendingInputs: this.pendingInputs.size,
       canonicalCount: this.ctx.adapter?.canonicalEvents.length ?? 0,
+      modelBinding: summarizeOpenCodeModelBinding(this.ctx.modelBinding) ?? null,
       approvals: this.ctx.approvalBridge?.snapshot(),
       hostTools: this.ctx.hostToolBridge?.snapshot(),
     }
@@ -642,7 +871,8 @@ function buildOpenCodeDriver(options = {}) {
   const approvalTimeoutMs = options.approvalTimeoutMs
 
   async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions, resume }) {
-    const selection = managerOptions?.modelSelection === undefined ? {} : { selection: managerOptions.modelSelection }
+    const explicitSelection = managerOptions?.modelSelection ?? normalizeOpenCodeSelection(agentOptions)
+    const selection = explicitSelection === undefined ? {} : { selection: explicitSelection }
     let binding
     if (resume === undefined) {
       binding = await manager.resolveModelForSession({ sessionId: dshSessionId, runtimeId, driverId, mode: 'create', ...selection })
@@ -775,6 +1005,9 @@ function buildOpenCodeDriver(options = {}) {
           throw new Error('OpenCode native session "' + resume.nativeSessionId + '" was not found after restoring persisted state')
         }
         nativeSessionId = resume.nativeSessionId
+        // The persisted native session may still name an older model from its
+        // SQLite row; align it with the DSH Session binding before prompting.
+        if (nativeModel !== undefined) await client.switchModel(nativeSessionId, nativeModel)
       } else {
         const native = await client.createSession({
           title: 'DSH ' + dshSessionId,
@@ -789,10 +1022,12 @@ function buildOpenCodeDriver(options = {}) {
       const context = new OpenCodeRuntimeContext({
         dshSessionId, driverId, runtimeId, spec, sdk, client, stream, nativeSessionId,
         sdkVersion: OPENCODE_SDK_VERSION,
+        runtimeVersion: detectedVersion,
         dataDir,
         projectDirectory: cwd,
         stateDir: stateDirFor(dshSessionId),
         modelBinding: modelConfig,
+        manager,
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
         approvalService: loopCtx.approval,
@@ -800,6 +1035,7 @@ function buildOpenCodeDriver(options = {}) {
         maxParallelToolCalls,
         context: loopCtx,
       })
+      context.cleanup = () => manager.launcher.cleanupSpec(context.spec)
       context.stream.onStatus = (status, reason) => {
         if (status === 'disconnected' && !context.disposing && !context.disposed) {
           void Promise.resolve(context.approvalBridge?.settleAll('cancelled', { disconnected: true }))
@@ -865,6 +1101,7 @@ function buildOpenCodeDriver(options = {}) {
     const runtime = new OpenCodeSessionRuntime(context, { executionTimeoutMs })
     context.runtime = runtime
     const link = buildLink(context)
+    context.link = link
     try {
       const handle = await createExternalAgentHandle({
         loopCtx,
@@ -879,6 +1116,10 @@ function buildOpenCodeDriver(options = {}) {
         signal: options.signal,
         data: inputData,
         prepareMode: inputData === undefined ? 'create' : 'create',
+        modelController: (facade) => new OpenCodeModelSelectionController({
+          facade,
+          initialSelection: initialOpenCodeModelSelection(context.modelBinding),
+        }),
       })
       context.dshHandle = handle
       context.creationMeta = meta
@@ -902,6 +1143,8 @@ function buildOpenCodeDriver(options = {}) {
   /** Re-publish a live DSH facade over a detached in-process OpenCode runtime. */
   async function reattachDetached(ownerCtx, parked, inputData, options) {
     const sessionId = parked.dshSessionId
+    const link = buildLink(parked)
+    parked.link = link
     let handle
     try {
       handle = await createExternalAgentHandle({
@@ -913,10 +1156,14 @@ function buildOpenCodeDriver(options = {}) {
         source: 'resume',
         driverRuntime: parked.runtime,
         driverId,
-        link: buildLink(parked),
+        link,
         signal: options?.signal,
         data: inputData,
         prepareMode: 'restore',
+        modelController: (facade) => new OpenCodeModelSelectionController({
+          facade,
+          initialSelection: initialOpenCodeModelSelection(parked.modelBinding),
+        }),
       })
       parked.dshHandle = handle
       parked.attachFacade(handle.agent)
@@ -1000,6 +1247,7 @@ function buildOpenCodeDriver(options = {}) {
     const runtime = new OpenCodeSessionRuntime(context, { executionTimeoutMs })
     context.runtime = runtime
     const restoredLink = buildLink(context)
+    context.link = restoredLink
     try {
       const handle = await createExternalAgentHandle({
         loopCtx,
@@ -1015,6 +1263,10 @@ function buildOpenCodeDriver(options = {}) {
         data,
         prepareMode: 'restore',
         setup: options.setup,
+        modelController: (facade) => new OpenCodeModelSelectionController({
+          facade,
+          initialSelection: initialOpenCodeModelSelection(context.modelBinding),
+        }),
       })
       context.dshHandle = handle
       context.creationMeta = meta

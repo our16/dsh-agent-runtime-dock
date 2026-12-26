@@ -287,8 +287,11 @@ Native、Claude、OpenCode 使用同一组契约测试（无法真实运行的 R
   - `ClaudeDriver` / `OpenCodeDriver` 继承 `StandardAgentDriver`，`ClaudeSessionRuntime` / OpenCode 会话运行时继承 `StandardDriverRuntime`，并提供 `prepareTurn()` 钩子；
   - OpenCode Driver 切换为嵌入式 `@opencode/sdk@2.6.7` 实现：无子进程、无 HTTP listener、无 SSE socket；`OpenCodeSdkClient` / `OpenCodeSdkEventStream` 适配现有审批、问题、Host Tool MCP Bridge 与事件投影；Link 增加 `runtimeMode:'sdk'`、`sdkVersion:'2.6.7'`；
   - 新增标准 Driver 契约测试与 OpenCode SDK 适配回归测试。
+- **已补充验证（后续改动）**：
+  - OpenCode `modelController` 与显式 `model.select` 下一 turn 切换已实现：通过隔离 SDK 宿主重建、SQLite 状态克隆与 `session.switchModel` 生效，`capabilities.models.selection: true`；
+  - 失败切换在绑定提交前完成校验并清理新宿主，旧 Host / Binding 保持不变；
+  - `reasoningEffort` 在 OpenCode 侧仍 fail-closed（`capabilities.models.effort: false`）。
 - **仍待后续实现**：
   - `ExternalAgentFacade` 的完整官方 `inbox`/`runMaintenance`/live `options` 表面；
   - `ModelBindingService` preview/commit 与共享模型控制器（默认模型跟随）；
-  - OpenCode `modelController` 与基于 `session.switchModel` / SDK 宿主重建的动态模型切换（`capabilities.models.selection` 仍为 `false`，fail-closed）；
-  - `reasoningEffort` 到 OpenCode `variant` 的隔离 Spike 与映射验证（`capabilities.models.effort` 仍为 `false`）。
+  - `reasoningEffort` 到 OpenCode `variant` 的隔离 Spike 与映射验证。
