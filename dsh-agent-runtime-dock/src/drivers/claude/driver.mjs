@@ -40,7 +40,9 @@ import {
 } from './model-binding.mjs'
 import { ClaudeModelSelectionController, initialClaudeModelSelection } from './model-selection.mjs'
 
-const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
+// Long multi-tool turns (tests, builds, package publishing) legitimately run
+// for many minutes; callers can still pin a shorter claude.executionTimeoutMs.
+const DEFAULT_EXECUTION_TIMEOUT_MS = 30 * 60_000
 
 /** All per-Session Runtime resources are owned by this context, never globals. */
 class ClaudeRuntimeContext {

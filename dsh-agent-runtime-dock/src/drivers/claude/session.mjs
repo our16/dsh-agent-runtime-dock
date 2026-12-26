@@ -15,7 +15,7 @@ import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
 import { convertCanonicalInputToClaudeBlocks, toCanonicalUserMessage } from './input-adapter.mjs'
 import { summarizeClaudeModelBinding } from './model-binding.mjs'
 
-const DEFAULT_EXECUTION_TIMEOUT_MS = 120_000
+const DEFAULT_EXECUTION_TIMEOUT_MS = 30 * 60_000
 const DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS = 15_000
 const PUMP_SETTLE_TIMEOUT_MS = 1500
 const CANCEL_SETTLE_TIMEOUT_MS = 2000

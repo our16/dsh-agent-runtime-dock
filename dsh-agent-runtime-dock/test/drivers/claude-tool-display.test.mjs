@@ -13,10 +13,19 @@ const format = hasDshPackages() ? await import('@deepseek-ai/dsh-session-format-
 
 const available = hasDshPackages()
 const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH packages not available' }, fn)
+async function waitFor(predicate, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  return predicate()
+}
 
 dshTest('Claude tool use projects DSH-valid tool/call + tool/result cards with command arguments and output', async () => {
   const host = await createTestHost()
   await installClaudeTestModelServices(host)
+  const toolGate = Promise.withResolvers()
   const sdk = createFakeClaudeSdk({
     autoRespond: false,
     onCall: async (call) => {
@@ -28,6 +37,7 @@ dshTest('Claude tool use projects DSH-valid tool/call + tool/result cards with c
         { type: 'text', text: 'Checking the repo.' },
         { type: 'tool_use', id: 'toolu_display_1', name: 'Bash', input: { command: 'echo hi' } },
       ], { stopReason: 'tool_use' })
+      await toolGate.promise
       call.pushUserToolResult({ toolUseId: 'toolu_display_1', content: 'hi\n', isError: false })
       call.streamText('All done.')
       call.pushAssistant('All done.')
@@ -46,6 +56,13 @@ dshTest('Claude tool use projects DSH-valid tool/call + tool/result cards with c
     dock.selectDriver('sess-claude-tool-display', 'claude')
     handle = await host.ctx.agents.create({ sessionId: 'sess-claude-tool-display', meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
     handle.agent.followup(host.userMessage('run echo hi'))
+    assert.ok(await waitFor(() => handle.agent.session.snapshotEvents().some((event) => event.type === 'tool/call')), 'tool/call appears while the turn is still running')
+    const midEvents = handle.agent.session.snapshotEvents()
+    assert.ok(midEvents.some((event) => event.type === 'assistant/message'))
+    assert.equal(midEvents.some((event) => event.type === 'tool/result'), false, 'result not yet arrived')
+    assert.equal(midEvents.some((event) => event.type === 'turn/end'), false, 'turn is still live')
+    assert.equal(midEvents.some((event) => event.type === 'step/end'), false, 'current step still open')
+    toolGate.resolve()
     await handle.agent.whenIdle()
     const events = handle.agent.session.snapshotEvents()
     const calls = events.filter((event) => event.type === 'tool/call')
@@ -59,10 +76,15 @@ dshTest('Claude tool use projects DSH-valid tool/call + tool/result cards with c
     assert.equal(results[0].data.message.role, 'tool')
     assert.equal(results[0].data.message.isError, false)
     assert.match(JSON.stringify(results[0].data.message.content), /hi/)
-    const assistant = events.filter((event) => event.type === 'assistant/message').at(-1)
+    const assistant = events.find((event) => event.type === 'assistant/message'
+      && event.data.message.content.some((block) => block.type === 'tool-call'))
+    assert.ok(assistant, 'the assistant message for the tool-call response advertises its tool-call block')
     assert.ok(assistant.data.message.content.some((block) => block.type === 'tool-call'
       && block.id === 'claude_toolu_display_1' && block.name === 'Bash' && block.arguments === calls[0].data.arguments))
     assert.ok(assistant.seq < calls[0].seq && calls[0].seq < results[0].seq)
+    assert.equal(events.filter((event) => event.type === 'assistant/message').length, 2, 'one assistant message per SDK response/DSH step')
+    const stepStarts = events.filter((event) => event.type === 'step/start')
+    assert.deepEqual(stepStarts.map((event) => event.data.step), [1, 2], 'each SDK assistant response gets its own DSH step')
     const stepEnd = events.find((event) => event.type === 'step/end')
     assert.ok(results[0].seq < stepEnd.seq)
     const knownEventTypes = new Set(events.map((event) => event.type).filter((type) => !type.startsWith('plugin:')))

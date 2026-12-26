@@ -28,7 +28,7 @@ import { OpenCodeQuestionBridge } from './question-bridge.mjs'
 import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-adapter.mjs'
 
 const STARTUP_TIMEOUT_MS = 20_000
-const EXECUTION_TIMEOUT_MS = 120_000
+const EXECUTION_TIMEOUT_MS = 30 * 60_000
 const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'])
 const MAX_STARTUP_LOG = 16_384
 
