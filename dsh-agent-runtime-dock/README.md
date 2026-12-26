@@ -4,7 +4,7 @@
 
 DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
-> 当前版本：**1.4.0**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.4.0 验收报告](../docs/1.4/acceptance-report.md)。
+> 当前版本：**1.5.0**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.0 验收报告](../docs/1.5/acceptance-report.md)。
 
 ## 当前支持
 
@@ -26,6 +26,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 - **官方 `Agent` 完整表面（1.4.0）**：`ExternalAgentFacade` 提供持久 `inbox`（由 `agent/inbox/spliced` 折叠、与宿主官方投影一致、跨重启保留）、`followup/steer/inject/send` 路由、`cancel(..., { keepInbox })`、`whenIdle`、`runMaintenance` 与只读实时 `options`；Claude/OpenCode 均声明 `lifecycle.maintenance: true`。
 - **OpenCode 能力（1.4.0）**：同一 provider / endpoint / 凭证 / package 且目标模型已预置时，切换复用当前嵌入式宿主（不重建宿主、不复制 SQLite），其它情况安全重建；`reasoningEffort` 的 `low/high/max` 映射到 `model.variants`（`models.effort: true`），其它值 fail-closed；原生工具 / 原生审批支持 callId 关联（`permissions.callIdCorrelation: true`，兼容等级 L2）。
 - **新会话选择驱动（1.4.0）**：`RuntimeModelResolver` 在既有来源无 endpoint 时 best-effort 读取已安装 `@earendil-works/pi-ai` catalog 的 per-model endpoint（如 `opencode-go/deepseek-v4.1-flash@high`）；OpenCode 支持 `opencode-go` 与协议选择。选择失败时 UI API 返回可操作中文 `hint`，Settings 与会话驱动 chip 显示可见、可关闭的提示，而非只有 `⚠`。
+- **驱动切换与模型选择修复（1.5.0）**：Claude Code 使用 `opencode-go/*` 模型时自动经 OpenCode Go 的 Anthropic Messages 网关（OpenCode 官方文档：Console 为 Go 模型转译）；仅 Claude 启动视图映射，DSH provider/model/参数/凭证引用与 Binding 快照不变；网关环境注入 `ANTHROPIC_AUTH_TOKEN` 并把 `ANTHROPIC_MODEL` 与 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 设为所选 Go 模型。空白会话切换驱动成功（或失败回滚并重建 Session）后客户端重载一次，重建 DSH projection store，模型选择器不再停留在旧模型；失败提示经 `sessionStorage` 跨重载保留。驱动/core 选择器（chip、菜单、Settings 默认驱动与驱动卡片/会话列表）显示内联品牌图标：`dsh`=DeepSeek 蓝色鲸鱼、`claude`=Claude 星芒、`opencode`=OpenCode mark。
 - **临时 / 状态目录 GC（1.4.0）**：启动时仅清理带插件所有权标记、超过 TTL 且 owner 进程已退出的临时目录，以及过期 `*.tmp-<pid>` / 未被引用的空 state 目录；不删有效会话目录、未标记目录或非插件目录。`state-gc.mjs` 另提供受控 `cleanupSessionState()`（DSH Session 不存在且无 live handle 才删除）。
 - **管理与诊断**：DSH 设置页 `Agent Runtime` 可选择默认驱动并查看驱动信息；独立管理控制台展示 Runtime 状态、CLI 版本范围与已验证版本，版本超出范围时明确提示“此版本不适配”。诊断字段：`runtime.snapshot()` 的 `ignoredPendingSelection`、恢复返回的 `credentialRefresh`、OpenCode `hostCatalog` 与 Link/snapshot 的 `configFingerprint`、UI 错误 `hint`（均不含 secret）。
 - **安全边界**：模型 / provider / endpoint / 凭证不写入 Runtime 配置；凭证不进入 argv、普通文件、日志或 session link。
@@ -35,7 +36,8 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 - Pi Driver 尚未实现。
 - 真实认证探针未实现：认证默认显示未知；运行测试只做启动 / 版本探针，不发送模型 API 请求。真实 Provider smoke 仍需显式临时凭据，无凭据时标记 BLOCKED（不伪造 PASS）；O5/O6/O9 证据来自本地 mock LLM / MCP。
 - Host Tool 仅支持 text-only 结果；不支持并行 host tool 调用（`parallelCalls: false`）与 `additionalContexts`。OpenCode 的 `callIdCorrelation` 仅覆盖原生工具 / 原生审批；MCP Host Tool 无原生 callId，保留 `ocCallId: null` / `ocCallIdBinding: 'unavailable'` 与独立 `dshCallId`（不按 name/FIFO 配对）。
-- Claude Code 只支持 Anthropic Messages 协议端点；DSH 当前模型为 OpenAI 协议（如 `opencode-go/deepseek-v4.1-flash`）时选 Claude 会 fail-closed 并给出提示（回滚 native 后仍可发送）；可改用 OpenCode / dsh 或 Anthropic 协议模型。
+- Claude Code 需要可用的 Anthropic Messages 端点：`deepseek-official` 等 Anthropic 端点模型可直接使用；`opencode-go/*` 官方端点（`opencode.ai/inference/go/*`）由 Claude 适配器自动改走 OpenCode Go 的 Anthropic 网关（沿用 DSH 的 provider/model/参数/凭证）。`reasoningEffort` 仍由 DSH 传入，但上游网关对部分模型可能忽略 `output_config.effort`（如 `deepseek-v4.1-flash`，见 anomalyco/opencode#60530）。`opencode-go` 使用自定义非官方 endpoint 或其它仅 OpenAI/Google 的 provider 时仍 fail-closed（`CHECK_ENDPOINT`）并回滚 native；真实 OpenCode Go 网关调用未在本版本用付费凭据自动验证。
+- 切换驱动依赖一次整页重载来刷新 DSH 客户端模型投影（DSH 在 Session 被移除时会删除该 Session 的 projection store，而模型选择器仍持有旧投影）；DSH 草稿本身跨重载保留，回滚失败提示由插件 `sessionStorage` 恢复。
 - OpenCode `reasoningEffort` 仅开放已实测的 `low/high/max`；`off/minimal/medium/xhigh` 等 fail-closed；真实上游 Provider 是否接受对应字段未做付费验证。
 - O5 多模型复用仅限同 provider / endpoint / 凭证 / package 且目标模型已预置；跨 provider、未预置模型或凭证变化仍重建宿主。O7 显式刷新仅管理 API，无 UI/HTTP 入口。
 - GC 不会自动删除历史生产残留目录；`cleanupSessionState()` 尚未接入 DSH 会话删除事件（当前作为导出 API 显式使用）；`node:test` 下启动 GC 默认关闭。`wake()` 在 rc.5 宿主不存在，facade 不定义。
@@ -73,7 +75,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 ## 文档与许可
 
 - [版本变更记录](../docs/CHANGELOG.md)（历史版本与详细验证报告统一放在 `docs/`）
-- [1.4.0 验收报告](../docs/1.4/acceptance-report.md)（含 Spike 结论与验证记录）
+- [1.5.0 验收报告](../docs/1.5/acceptance-report.md)（含驱动选择修复、图标验证与发布记录）
 - [Agent Driver 接口标准](../docs/protocol/agent-driver-interface.md) / [事件映射标准](../docs/protocol/agent-event-mapping.md) / [标准 Agent Driver 接口定义](../docs/10-standard-agent-driver-interface.md)
 - [架构与 M2 文档索引](../docs/m2/README.md)
 - [M3 OpenCode 验收报告](../docs/m3/m3-acceptance-report.md)

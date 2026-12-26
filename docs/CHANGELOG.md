@@ -2,6 +2,24 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.5.0 — 2026-12-26
+
+1.5 为向后兼容的驱动选择修复与体验版本：解决 1.4.0 中「opencode-go 模型切到 Claude Code 提示不支持」与「切换驱动后 DSH 模型选择器卡在旧模型」两个问题，并为 core（驱动）选择器增加品牌图标。验收与发布结果见 [`1.5/acceptance-report.md`](./1.5/acceptance-report.md)。
+
+### 修复
+
+- **Claude Code 支持 OpenCode Go 模型（Anthropic 网关路由）**：Claude 模型适配器对 `opencode-go` 官方网关端点（`https://opencode.ai/inference/go/*`）自动改走 OpenCode Go 的 Anthropic Messages 网关 `https://opencode.ai/inference/go/anthropic`（OpenCode 官方 Claude Code 文档：Console 会为原生不是 Anthropic 协议的 Go 模型做协议转译）。DSH 的 provider/model/参数/凭据引用仍由 Model Resolver 与 Session Model Binding 解析并提供；Binding 快照继续保存 DSH 原始模型配置（endpoint 仍为 `.../go/openai/v1`），恢复与 `secretRef` 刷新按同一身份比较。Claude 启动环境在该网关下仅注入 `ANTHROPIC_AUTH_TOKEN`（不写 `ANTHROPIC_API_KEY`），并将 `ANTHROPIC_MODEL` 与 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 设为所选 Go 模型，避免 Claude Code 的 haiku/后台任务使用 Anthropic 模型 id。用户自定义的非 `opencode.ai/inference/go/*` endpoint 与其他 provider 仍 fail-closed（`CHECK_ENDPOINT`）；UI 错误提示同步说明。上游已知限制：OpenCode Go Anthropic 网关对部分模型（如 `deepseek-v4.1-flash`）会忽略 `output_config.effort`（anomalyco/opencode#60530），Claude 的 effort 可能不生效但请求可完成；未使用真实付费凭据做线上验证。
+- **切换驱动后模型选择器卡在旧模型**：根因是空白会话 rebind 会 dispose 旧 Agent 并对同一 Session `createFromData`，DSH 客户端 `handleSessionRemoved` 因而删除该 Session 的 projection store，而 `ModelDirectory` 仍持有旧的 `modelSelection` projection face；host 后续追加的 `model/selection` 已写入日志但选择器 UI 收不到。客户端现于真实驱动切换成功后延迟约 250 ms 自动 `window.location.reload()`，重建 projection store 与模型选择器。失败的 rebind 若已回滚并重建 Session，同样重载，并把原错误/中文提示暂存 `sessionStorage` 在重载后恢复（可关闭；不串用其他 Session 的提示）。同驱动 no-op、未触发重建的失败、默认驱动变更不重载；DSH 草稿本身跨重载持久化。服务端回滚错误新增 `details.sessionRecreated: true` 标记供客户端判断。
+- **core（驱动）选择器图标**：`client.js` 内联 Simple Icons 品牌图标（无运行时网络请求、无新依赖）：`dsh`/native → DeepSeek 蓝色鲸鱼（`#4D6BFE`），`claude` → Claude 星芒（`#D97757`），`opencode` → OpenCode mark（`currentColor`）。展示于会话驱动 chip、驱动下拉菜单、Settings 默认驱动选择器、已注册驱动卡片与会话选择列表；图标 `aria-hidden`，保留锁定图标、文本标签、箭头与错误提示。
+- **错误提示更新**：Claude 端点不兼容提示改为说明 `opencode-go` 官方端点会自动走 Anthropic 网关，只有自定义 baseURL 或其他非 Anthropic 端点才失败。
+
+### 测试与文档
+
+- 新增 `test/drivers/claude-opencode-go-e2e.test.mjs`（真实 DSH 宿主 + 真实 pi-ai 目录 + fake Claude SDK）：`opencode-go/deepseek-v4.1-flash@high` 空白会话经 UI API 切到 Claude 成功；fake SDK 收到 `ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic`、`ANTHROPIC_AUTH_TOKEN`、模型别名、`effort=high` 与 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`；mock turn 完成；默认 resume 通过；空白会话 `claude → native` 往返后 host `model.select` 与 projection 更新。
+- 新增 `test/client-icons.test.mjs`（11 项）：品牌图标、reload 时序/守卫、成功/失败/回滚/同驱动 no-op/默认驱动变更，以及错误提示跨重载恢复与关闭。
+- 更新 `test/management/model.test.mjs`、`test/management/ui-api.test.mjs`、`test/drivers/opencode-piai-e2e.test.mjs`：OpenCode Go 网关兼容性、SDK env、自定义端点仍 fail-closed、回滚 `sessionRecreated` 标记与提示文案。
+- 全量 **433/433 pass（0 fail、0 skip，约 38 s，Node 24.22.3）**；README 与 `docs/1.5/acceptance-report.md` 同步至 1.5.0。
+
 ## 1.4.0 — 2026-12-26
 
 1.4 为向后兼容的恢复语义、Facade 契约与 OpenCode 能力加固版本；1.3.0 记录保留在下文。完整验收证据与最终测试数字见 [`1.4/acceptance-report.md`](./1.4/acceptance-report.md)，Spike 结论见 [`1.4/spikes/`](./1.4/spikes/)。
