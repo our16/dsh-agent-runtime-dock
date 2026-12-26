@@ -1,0 +1,952 @@
+{
+  "generatedAt": "2026-12-26T13:06:35.622Z",
+  "sdkVersion": "2.6.7",
+  "observedToolNames": [
+    "edit",
+    "glob",
+    "grep",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "webfetch",
+    "websearch",
+    "write",
+    "execute",
+    "o9probe_echo_probe"
+  ],
+  "native": {
+    "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+    "terminal": "session.execution.interrupted",
+    "events": {
+      "inputStarted": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "id": "call_o9_native_1",
+          "name": "shell"
+        },
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "id": "call_o9_native_2",
+          "name": "shell"
+        }
+      ],
+      "inputEnded": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "id": "call_o9_native_1",
+          "text": "{\"command\":\"echo O9_NATIVE_OK\"}"
+        },
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "id": "call_o9_native_2",
+          "text": "{\"command\":\"echo O9_NATIVE_SECOND\"}"
+        }
+      ],
+      "called": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "id": "call_o9_native_1",
+          "input": {
+            "command": "echo O9_NATIVE_OK"
+          },
+          "executed": false
+        },
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "id": "call_o9_native_2",
+          "input": {
+            "command": "echo O9_NATIVE_SECOND"
+          },
+          "executed": false
+        }
+      ],
+      "success": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "id": "call_o9_native_1",
+          "content": [
+            {
+              "type": "text",
+              "text": "O9_NATIVE_OK\r\n"
+            }
+          ],
+          "metadata": {
+            "status": "completed",
+            "truncated": false,
+            "exit": 0
+          },
+          "executed": false
+        }
+      ],
+      "failed": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "id": "call_o9_native_2",
+          "error": {
+            "type": "aborted",
+            "message": "The user declined this tool call"
+          },
+          "executed": false
+        }
+      ],
+      "permissionAsked": [
+        {
+          "id": "per_2b275d549001hb4ycLh7ieCQeU",
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "action": "shell",
+          "resources": [
+            "echo O9_NATIVE_OK"
+          ],
+          "save": [
+            "echo *"
+          ],
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+            "id": "call_o9_native_1"
+          }
+        },
+        {
+          "id": "per_2b275d625001SdWIgqPsxwOjGA",
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "action": "shell",
+          "resources": [
+            "echo O9_NATIVE_SECOND"
+          ],
+          "save": [
+            "echo *"
+          ],
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+            "id": "call_o9_native_2"
+          }
+        }
+      ],
+      "permissionReplied": [
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "requestID": "per_2b275d549001hb4ycLh7ieCQeU",
+          "reply": "once"
+        },
+        {
+          "sessionID": "ses_d4d8a2dacffersrU28pqtZGGUL",
+          "requestID": "per_2b275d625001SdWIgqPsxwOjGA",
+          "reply": "reject"
+        }
+      ],
+      "eventTypes": [
+        "session.inbox.enqueued",
+        "session.execution.started",
+        "session.instructions.updated",
+        "session.inbox.delivered",
+        "session.step.started",
+        "session.step.first-token",
+        "session.text.started",
+        "session.text.delta",
+        "session.tool.input.started",
+        "session.tool.input.ended",
+        "session.tool.called",
+        "session.text.ended",
+        "session.step.streamed",
+        "permission.asked",
+        "permission.replied",
+        "session.tool.progress",
+        "session.tool.success",
+        "session.step.ended",
+        "session.usage.updated",
+        "session.step.started",
+        "session.step.first-token",
+        "session.text.started",
+        "session.text.delta",
+        "session.tool.input.started",
+        "session.tool.input.ended",
+        "session.tool.called",
+        "session.text.ended",
+        "session.step.streamed",
+        "permission.asked",
+        "permission.replied",
+        "session.tool.failed",
+        "session.step.failed",
+        "session.usage.updated",
+        "session.execution.interrupted"
+      ]
+    },
+    "state": {
+      "replies": [
+        {
+          "permissionID": "per_2b275d549001hb4ycLh7ieCQeU",
+          "decision": "once"
+        },
+        {
+          "permissionID": "per_2b275d625001SdWIgqPsxwOjGA",
+          "decision": "reject"
+        }
+      ],
+      "toolNames": [],
+      "permits": [
+        {
+          "permissionID": "per_2b275d549001hb4ycLh7ieCQeU",
+          "action": "shell",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+            "id": "call_o9_native_1"
+          },
+          "resources": [
+            "echo O9_NATIVE_OK"
+          ]
+        },
+        {
+          "permissionID": "per_2b275d625001SdWIgqPsxwOjGA",
+          "action": "shell",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+            "id": "call_o9_native_2"
+          },
+          "resources": [
+            "echo O9_NATIVE_SECOND"
+          ]
+        }
+      ],
+      "calls": 0
+    },
+    "messages": [
+      {
+        "id": "msg_2b275d62b001Mj2gWnJOurBecC",
+        "time": {
+          "created": 1798290396715
+        },
+        "type": "idle",
+        "outcome": "interrupted"
+      },
+      {
+        "id": "msg_2b275d600001gtRedsj7Gbe1OO",
+        "time": {
+          "created": 1798290396674,
+          "firstToken": 1798290396680,
+          "streamed": 1798290396686,
+          "completed": 1798290396713
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "P0_OK"
+          },
+          {
+            "type": "tool",
+            "id": "call_o9_native_2",
+            "name": "shell",
+            "executed": false,
+            "state": {
+              "status": "error",
+              "input": {
+                "command": "echo O9_NATIVE_SECOND"
+              },
+              "error": {
+                "type": "aborted",
+                "message": "The user declined this tool call"
+              }
+            },
+            "time": {
+              "created": 1798290396681,
+              "ran": 1798290396684,
+              "completed": 1798290396711
+            }
+          }
+        ],
+        "finish": "error",
+        "rawFinish": "tool_calls",
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        },
+        "error": {
+          "type": "aborted",
+          "message": "Step interrupted"
+        }
+      },
+      {
+        "id": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+        "time": {
+          "created": 1798290396434,
+          "firstToken": 1798290396450,
+          "streamed": 1798290396464,
+          "completed": 1798290396664
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "P0_OK"
+          },
+          {
+            "type": "tool",
+            "id": "call_o9_native_1",
+            "name": "shell",
+            "executed": false,
+            "state": {
+              "status": "completed",
+              "input": {
+                "command": "echo O9_NATIVE_OK"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "O9_NATIVE_OK\r\n"
+                }
+              ],
+              "metadata": {
+                "status": "completed",
+                "truncated": false,
+                "exit": 0
+              }
+            },
+            "time": {
+              "created": 1798290396456,
+              "ran": 1798290396462,
+              "completed": 1798290396662
+            }
+          }
+        ],
+        "finish": "tool-calls",
+        "rawFinish": "tool_calls",
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      },
+      {
+        "id": "msg_2b275d356001D2cSJCWSNCvrmL",
+        "time": {
+          "created": 1798290396403
+        },
+        "text": "O9_NATIVE_PROBE",
+        "type": "user"
+      }
+    ],
+    "messagesMention": {
+      "call1": true,
+      "call2": true
+    },
+    "sessionInfo": {
+      "id": "ses_d4d8a2dacffersrU28pqtZGGUL",
+      "projectID": "db358b7eef844c4f35f6ee2e3d4f46de8b65b593",
+      "model": {
+        "id": "deepseek-v4.1-flash",
+        "providerID": "dsh-opencode-go",
+        "variant": "high"
+      },
+      "cost": 0,
+      "tokens": {
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      },
+      "outcome": "interrupted",
+      "time": {
+        "created": 1798290395736,
+        "updated": 1798290396713,
+        "busy": 1798290396388,
+        "idle": 1798290396715
+      },
+      "title": "o9-native",
+      "subpath": "../../../../../../MONGEZ~1/AppData/Local/Temp/dsh-o9-spike-pT2sHy/native-config",
+      "location": {
+        "directory": "C:\\Users\\MONGEZ~1\\AppData\\Local\\Temp\\dsh-o9-spike-pT2sHy\\native-config"
+      }
+    }
+  },
+  "mcp": {
+    "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+    "terminal": "session.execution.succeeded",
+    "events": {
+      "inputStarted": [
+        {
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "assistantMessageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+          "id": "call_o9_mcp_1",
+          "name": "o9probe_echo_probe"
+        }
+      ],
+      "inputEnded": [
+        {
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "assistantMessageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+          "id": "call_o9_mcp_1",
+          "text": "{\"text\":\"O9_MCP_HELLO\"}"
+        }
+      ],
+      "called": [
+        {
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "assistantMessageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+          "id": "call_o9_mcp_1",
+          "input": {
+            "text": "O9_MCP_HELLO"
+          },
+          "executed": false
+        }
+      ],
+      "success": [
+        {
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "assistantMessageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+          "id": "call_o9_mcp_1",
+          "content": [
+            {
+              "type": "text",
+              "text": "O9_MCP_ECHO:O9_MCP_HELLO"
+            }
+          ],
+          "metadata": {
+            "truncated": false
+          },
+          "executed": false
+        }
+      ],
+      "failed": [],
+      "permissionAsked": [
+        {
+          "id": "per_2b275de56001CkhTCQGIFGrN8Y",
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "action": "o9probe_echo_probe",
+          "resources": [
+            "*"
+          ],
+          "save": [
+            "*"
+          ],
+          "metadata": {
+            "input": {
+              "text": "O9_MCP_HELLO"
+            }
+          },
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+            "id": "call_o9_mcp_1"
+          }
+        }
+      ],
+      "permissionReplied": [
+        {
+          "sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp",
+          "requestID": "per_2b275de56001CkhTCQGIFGrN8Y",
+          "reply": "once"
+        }
+      ],
+      "eventTypes": [
+        "session.inbox.enqueued",
+        "session.execution.started",
+        "session.instructions.updated",
+        "session.inbox.delivered",
+        "session.step.started",
+        "session.step.first-token",
+        "session.text.started",
+        "session.text.delta",
+        "session.tool.input.started",
+        "session.tool.input.ended",
+        "session.tool.called",
+        "session.text.ended",
+        "session.step.streamed",
+        "permission.asked",
+        "permission.replied",
+        "session.tool.success",
+        "session.step.ended",
+        "session.usage.updated",
+        "session.step.started",
+        "session.step.first-token",
+        "session.text.started",
+        "session.text.delta",
+        "session.text.ended",
+        "session.step.streamed",
+        "session.step.ended",
+        "session.usage.updated",
+        "session.execution.succeeded"
+      ]
+    },
+    "state": {
+      "permits": [
+        {
+          "permissionID": "per_2b275de56001CkhTCQGIFGrN8Y",
+          "action": "o9probe_echo_probe",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+            "id": "call_o9_mcp_1"
+          },
+          "resources": [
+            "*"
+          ],
+          "metadata": {
+            "input": {
+              "text": "O9_MCP_HELLO"
+            }
+          }
+        }
+      ],
+      "replies": [
+        {
+          "permissionID": "per_2b275de56001CkhTCQGIFGrN8Y",
+          "decision": "once"
+        }
+      ],
+      "toolNames": []
+    },
+    "messages": [
+      {
+        "id": "msg_2b275de7a001xIoXcXF1hifgpq",
+        "time": {
+          "created": 1798290398842
+        },
+        "type": "idle",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "msg_2b275de66001FXb0Mefq8FxVr0",
+        "time": {
+          "created": 1798290398824,
+          "firstToken": 1798290398833,
+          "streamed": 1798290398837,
+          "completed": 1798290398838
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "O9_MCP_DONE"
+          }
+        ],
+        "finish": "stop",
+        "rawFinish": "stop",
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      },
+      {
+        "id": "msg_2b275de43001MAnWZYw5NWOwAN",
+        "time": {
+          "created": 1798290398789,
+          "firstToken": 1798290398797,
+          "streamed": 1798290398803,
+          "completed": 1798290398813
+        },
+        "type": "assistant",
+        "agent": "build",
+        "model": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "P0_OK"
+          },
+          {
+            "type": "tool",
+            "id": "call_o9_mcp_1",
+            "name": "o9probe_echo_probe",
+            "executed": false,
+            "state": {
+              "status": "completed",
+              "input": {
+                "text": "O9_MCP_HELLO"
+              },
+              "content": [
+                {
+                  "type": "text",
+                  "text": "O9_MCP_ECHO:O9_MCP_HELLO"
+                }
+              ],
+              "metadata": {
+                "truncated": false
+              }
+            },
+            "time": {
+              "created": 1798290398799,
+              "ran": 1798290398801,
+              "completed": 1798290398812
+            }
+          }
+        ],
+        "finish": "tool-calls",
+        "rawFinish": "tool_calls",
+        "cost": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cache": {
+            "read": 0,
+            "write": 0
+          }
+        }
+      },
+      {
+        "id": "msg_2b275dc8a00131VFelPs4HaJq1",
+        "time": {
+          "created": 1798290398784
+        },
+        "text": "O9_MCP_PROBE",
+        "type": "user"
+      }
+    ],
+    "messagesMention": {
+      "callId": true
+    },
+    "mcpEntries": [
+      {
+        "at": 1798290398757,
+        "kind": "connected"
+      },
+      {
+        "at": 1798290398810,
+        "kind": "tools/call",
+        "request": {
+          "method": "tools/call",
+          "params": {
+            "_meta": {
+              "progressToken": 2,
+              "ai.opencode/sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp"
+            },
+            "name": "echo_probe",
+            "arguments": {
+              "text": "O9_MCP_HELLO"
+            }
+          }
+        },
+        "extra": {
+          "requestId": 2,
+          "_meta": {
+            "progressToken": 2,
+            "ai.opencode/sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp"
+          }
+        }
+      }
+    ],
+    "mcpLogRaw": "{\"at\":1798290398757,\"kind\":\"connected\"}\n{\"at\":1798290398810,\"kind\":\"tools/call\",\"request\":{\"method\":\"tools/call\",\"params\":{\"_meta\":{\"progressToken\":2,\"ai.opencode/sessionID\":\"ses_d4d8a23b0ffezRF7VZIvGkIzYp\"},\"name\":\"echo_probe\",\"arguments\":{\"text\":\"O9_MCP_HELLO\"}}},\"extra\":{\"requestId\":2,\"_meta\":{\"progressToken\":2,\"ai.opencode/sessionID\":\"ses_d4d8a23b0ffezRF7VZIvGkIzYp\"}}}\n"
+  },
+  "observedRequests": [
+    {
+      "model": "deepseek-v4.1-flash",
+      "tools": [
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write",
+        "execute"
+      ],
+      "hasToolResult": false
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "tools": [
+        "edit",
+        "glob",
+        "grep",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write",
+        "execute"
+      ],
+      "hasToolResult": true
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "tools": [
+        "edit",
+        "glob",
+        "grep",
+        "o9probe_echo_probe",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write",
+        "execute"
+      ],
+      "hasToolResult": false
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "tools": [
+        "edit",
+        "glob",
+        "grep",
+        "o9probe_echo_probe",
+        "question",
+        "read",
+        "shell",
+        "skill",
+        "subagent",
+        "webfetch",
+        "websearch",
+        "write",
+        "execute"
+      ],
+      "hasToolResult": true
+    }
+  ],
+  "checks": [
+    {
+      "name": "native.input.started.carries-provider-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "id": "call_o9_native_1",
+          "name": "shell",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6"
+        },
+        {
+          "id": "call_o9_native_2",
+          "name": "shell",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO"
+        }
+      ]
+    },
+    {
+      "name": "native.called.id-matches-provider-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "id": "call_o9_native_1",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "executed": false
+        },
+        {
+          "id": "call_o9_native_2",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "executed": false
+        }
+      ]
+    },
+    {
+      "name": "native.success.id-matches-provider-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "id": "call_o9_native_1",
+          "assistantMessageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "executed": false
+        }
+      ]
+    },
+    {
+      "name": "native.failed.id-matches-provider-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "id": "call_o9_native_2",
+          "assistantMessageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+          "error": {
+            "type": "aborted",
+            "message": "The user declined this tool call"
+          }
+        }
+      ]
+    },
+    {
+      "name": "native.permission.source.id-matches-provider-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "permissionID": "per_2b275d549001hb4ycLh7ieCQeU",
+          "action": "shell",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d50d001G2DFZCbnCg5Lr6",
+            "id": "call_o9_native_1"
+          }
+        },
+        {
+          "permissionID": "per_2b275d625001SdWIgqPsxwOjGA",
+          "action": "shell",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275d600001gtRedsj7Gbe1OO",
+            "id": "call_o9_native_2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "native.message-id-stable-per-assistant-message",
+      "ok": true,
+      "detail": {
+        "assistantMessageIDs": [
+          "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "msg_2b275d600001gtRedsj7Gbe1OO"
+        ],
+        "inputMessageIDs": [
+          "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "msg_2b275d600001gtRedsj7Gbe1OO"
+        ],
+        "permissionMessageIDs": [
+          "msg_2b275d50d001G2DFZCbnCg5Lr6",
+          "msg_2b275d600001gtRedsj7Gbe1OO"
+        ]
+      }
+    },
+    {
+      "name": "native.transcript-mentions-call-ids",
+      "ok": true,
+      "detail": {
+        "call1": true,
+        "call2": true
+      }
+    },
+    {
+      "name": "mcp.permission.asked.source.id-is-native-call-id",
+      "ok": true,
+      "detail": [
+        {
+          "permissionID": "per_2b275de56001CkhTCQGIFGrN8Y",
+          "action": "o9probe_echo_probe",
+          "source": {
+            "type": "tool",
+            "messageID": "msg_2b275de43001MAnWZYw5NWOwAN",
+            "id": "call_o9_mcp_1"
+          },
+          "metadata": {
+            "input": {
+              "text": "O9_MCP_HELLO"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mcp.native-tool-events-carry-call-id",
+      "ok": true,
+      "detail": {
+        "input": [
+          {
+            "id": "call_o9_mcp_1",
+            "name": "o9probe_echo_probe"
+          }
+        ],
+        "called": [
+          "call_o9_mcp_1"
+        ],
+        "success": [
+          "call_o9_mcp_1"
+        ]
+      }
+    },
+    {
+      "name": "mcp.tools-call-payload-has-no-native-call-id",
+      "ok": true,
+      "detail": {
+        "mcpCallCount": 1,
+        "containsNativeId": false,
+        "payload": [
+          {
+            "params": {
+              "_meta": {
+                "progressToken": 2,
+                "ai.opencode/sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp"
+              },
+              "name": "echo_probe",
+              "arguments": {
+                "text": "O9_MCP_HELLO"
+              }
+            },
+            "extra": {
+              "requestId": 2,
+              "_meta": {
+                "progressToken": 2,
+                "ai.opencode/sessionID": "ses_d4d8a23b0ffezRF7VZIvGkIzYp"
+              }
+            }
+          }
+        ],
+        "logBytes": 376
+      }
+    },
+    {
+      "name": "mcp.tools-call-params-shape",
+      "ok": true,
+      "detail": {
+        "name": "echo_probe",
+        "arguments": {
+          "text": "O9_MCP_HELLO"
+        },
+        "metaKeys": [
+          "progressToken",
+          "ai.opencode/sessionID"
+        ]
+      }
+    }
+  ],
+  "ok": true
+}

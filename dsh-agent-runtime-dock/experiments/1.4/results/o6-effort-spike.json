@@ -1,0 +1,248 @@
+{
+  "generatedAt": "2026-12-26T12:58:11.281Z",
+  "sdkVersion": "2.6.7",
+  "checks": [
+    {
+      "name": "openai.create.variant-high.request.reasoning_effort",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "high",
+        "model": "deepseek-v4.1-flash",
+        "turn": "session.execution.succeeded",
+        "createdModel": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        }
+      }
+    },
+    {
+      "name": "openai.switchModel.variant-max.request.reasoning_effort",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "max",
+        "sessionModel": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "max"
+        },
+        "turn": "session.execution.succeeded"
+      }
+    },
+    {
+      "name": "openai.switchModel.variant-low.request.reasoning_effort",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "low",
+        "turn": "session.execution.succeeded"
+      }
+    },
+    {
+      "name": "openai.switchModel.invalid-variant.does-not-validate-at-switch",
+      "ok": true,
+      "detail": {
+        "switchError": null,
+        "sessionModel": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "ultra"
+        }
+      }
+    },
+    {
+      "name": "openai.prompt.invalid-variant.fails-closed",
+      "ok": true,
+      "detail": {
+        "terminal": "session.execution.failed",
+        "error": "{\"sessionID\":\"ses_d4d91dfc5ffeGdMjlMVCypZR4o\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Variant unavailable for dsh-opencode-go/deepseek-v4.1-flash: ultra\"}}"
+      }
+    },
+    {
+      "name": "openai.prompt.invalid-variant.no-provider-request",
+      "ok": true,
+      "detail": {
+        "requests": 3
+      }
+    },
+    {
+      "name": "openai.switchModel.restore-valid-variant",
+      "ok": true,
+      "detail": {
+        "id": "deepseek-v4.1-flash",
+        "providerID": "dsh-opencode-go",
+        "variant": "max"
+      }
+    },
+    {
+      "name": "openai.reopen.variant-persisted-in-session",
+      "ok": true,
+      "detail": {
+        "id": "deepseek-v4.1-flash",
+        "providerID": "dsh-opencode-go",
+        "variant": "max"
+      }
+    },
+    {
+      "name": "openai.reopen.prompt-uses-persisted-variant",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "max",
+        "turn": "session.execution.succeeded"
+      }
+    },
+    {
+      "name": "openai.resume.switchModel-without-variant.info",
+      "ok": true,
+      "detail": {
+        "sessionModel": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "default"
+        },
+        "request": {}
+      }
+    },
+    {
+      "name": "openai.variant.body.reasoning_effort",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "name": "openai.no-variant.request-has-no-effort",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "name": "openai.capabilities.reasoning.auto-variant",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "high",
+        "createdModel": {
+          "id": "deepseek-v4.1-flash",
+          "providerID": "dsh-opencode-go",
+          "variant": "high"
+        }
+      }
+    },
+    {
+      "name": "anthropic.create.variant-high.request.effort",
+      "ok": true,
+      "detail": {
+        "effort": "high",
+        "model": "deepseek-v4.1-flash",
+        "turn": "session.execution.succeeded"
+      }
+    },
+    {
+      "name": "anthropic.switchModel.variant-max.request.effort",
+      "ok": true,
+      "detail": {
+        "effort": "max",
+        "output_config": {
+          "effort": "max"
+        }
+      }
+    }
+  ],
+  "openAi": {
+    "sessionID": "ses_d4d91dfc5ffeGdMjlMVCypZR4o",
+    "createdModel": {
+      "id": "deepseek-v4.1-flash",
+      "providerID": "dsh-opencode-go",
+      "variant": "high"
+    },
+    "firstRequest": {
+      "url": "/v1/chat/completions",
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high",
+      "bodyKeys": [
+        "model",
+        "messages",
+        "tools",
+        "stream",
+        "stream_options",
+        "max_completion_tokens",
+        "reasoning_effort"
+      ]
+    },
+    "afterSwitchModel": {
+      "id": "deepseek-v4.1-flash",
+      "providerID": "dsh-opencode-go",
+      "variant": "max"
+    },
+    "secondRequest": {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "max"
+    },
+    "lowRequest": {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "low"
+    },
+    "invalidVariant": {
+      "switchError": null,
+      "sessionModel": {
+        "id": "deepseek-v4.1-flash",
+        "providerID": "dsh-opencode-go",
+        "variant": "ultra"
+      },
+      "terminal": "session.execution.failed",
+      "terminalData": {
+        "sessionID": "ses_d4d91dfc5ffeGdMjlMVCypZR4o",
+        "error": {
+          "type": "provider.no-route",
+          "message": "Variant unavailable for dsh-opencode-go/deepseek-v4.1-flash: ultra"
+        }
+      }
+    },
+    "reopenedModel": {
+      "id": "deepseek-v4.1-flash",
+      "providerID": "dsh-opencode-go",
+      "variant": "max"
+    },
+    "reopenRequest": {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "max"
+    },
+    "afterSwitchWithoutVariant": {
+      "id": "deepseek-v4.1-flash",
+      "providerID": "dsh-opencode-go",
+      "variant": "default"
+    },
+    "noVariantRequest": {
+      "model": "deepseek-v4.1-flash"
+    },
+    "bodyVariantRequest": {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    "noVariantSelectedRequest": {
+      "model": "deepseek-v4.1-flash"
+    }
+  },
+  "anthropic": {
+    "firstRequest": {
+      "url": "/anthropic/messages",
+      "model": "deepseek-v4.1-flash",
+      "effort": "high",
+      "output_config": {
+        "effort": "high"
+      }
+    },
+    "secondRequest": {
+      "model": "deepseek-v4.1-flash",
+      "effort": "max",
+      "output_config": {
+        "effort": "max"
+      }
+    }
+  },
+  "autoVariants": {
+    "request": {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    }
+  },
+  "ok": true
+}

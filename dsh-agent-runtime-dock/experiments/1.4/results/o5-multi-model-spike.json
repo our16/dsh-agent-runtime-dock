@@ -1,0 +1,290 @@
+{
+  "generatedAt": "2026-12-26T13:00:13.844Z",
+  "sdkVersion": "2.6.7",
+  "iterations": 5,
+  "reuse": {
+    "hostCreations": 1,
+    "sqliteCopies": 0,
+    "switchModelCalls": 2,
+    "prompts": 3,
+    "medianTotalMs": 302.91,
+    "medianHostCreateMs": 32.99,
+    "medianSqliteCopyMs": 0,
+    "totalMsRuns": [
+      314.88,
+      302.91,
+      287.98,
+      283.54,
+      303.46
+    ]
+  },
+  "rebuildBaseline": {
+    "hostCreations": 3,
+    "sqliteCopies": 2,
+    "switchModelCalls": 2,
+    "prompts": 3,
+    "medianTotalMs": 735.29,
+    "medianHostCreateMs": 75.47,
+    "medianSqliteCopyMs": 6.57,
+    "totalMsRuns": [
+      771.79,
+      735.29,
+      729.24,
+      722.12,
+      774.09
+    ]
+  },
+  "requestsAfterWarmup": [
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    },
+    {
+      "model": "deepseek-v4.1-pro",
+      "reasoning_effort": "max"
+    },
+    {
+      "model": "deepseek-v4.1-flash",
+      "reasoning_effort": "high"
+    }
+  ],
+  "checks": [
+    {
+      "name": "reuse.first-model-a",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "name": "reuse.switch-to-model-b-request-model",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-pro",
+        "sessionModel": {
+          "id": "deepseek-v4.1-pro",
+          "providerID": "dsh-opencode-go",
+          "variant": "max"
+        }
+      }
+    },
+    {
+      "name": "reuse.switch-to-model-b-variant-max",
+      "ok": true,
+      "detail": {
+        "reasoning_effort": "max"
+      }
+    },
+    {
+      "name": "reuse.model-b-sees-prior-history",
+      "ok": true,
+      "detail": {
+        "includesFirstPrompt": true,
+        "messageRoles": [
+          "system",
+          "user",
+          "assistant",
+          "user"
+        ]
+      }
+    },
+    {
+      "name": "reuse.switch-back-to-model-a-request-model",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "name": "reuse.model-a-sees-model-b-history",
+      "ok": true,
+      "detail": {
+        "includesSecondPrompt": true
+      }
+    },
+    {
+      "name": "rebuild.first-model-a",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-flash"
+      }
+    },
+    {
+      "name": "rebuild.model-b-request-model",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-pro",
+        "reasoning_effort": "max"
+      }
+    },
+    {
+      "name": "rebuild.model-a-request-model",
+      "ok": true,
+      "detail": {
+        "model": "deepseek-v4.1-flash",
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "name": "reuse.counts.one-host-zero-copies",
+      "ok": true,
+      "detail": {
+        "hostCreations": 1,
+        "sqliteCopies": 0,
+        "switchModelCalls": 2,
+        "prompts": 3,
+        "medianTotalMs": 302.91,
+        "medianHostCreateMs": 32.99,
+        "medianSqliteCopyMs": 0,
+        "totalMsRuns": [
+          314.88,
+          302.91,
+          287.98,
+          283.54,
+          303.46
+        ]
+      }
+    },
+    {
+      "name": "rebuild.counts.three-hosts-two-copies",
+      "ok": true,
+      "detail": {
+        "hostCreations": 3,
+        "sqliteCopies": 2,
+        "switchModelCalls": 2,
+        "prompts": 3,
+        "medianTotalMs": 735.29,
+        "medianHostCreateMs": 75.47,
+        "medianSqliteCopyMs": 6.57,
+        "totalMsRuns": [
+          771.79,
+          735.29,
+          729.24,
+          722.12,
+          774.09
+        ]
+      }
+    },
+    {
+      "name": "perf.recorded",
+      "ok": true,
+      "detail": {
+        "reuseMedianTotalMs": 302.91,
+        "rebuildMedianTotalMs": 735.29,
+        "deltaMs": 432.38,
+        "note": "local embedded mock; prompt latency dominates; no strict threshold"
+      }
+    }
+  ],
+  "ok": true
+}
