@@ -421,10 +421,30 @@ test('RuntimeModelResolver: pi-ai per-model endpoint/protocol/efforts fallback a
   assert.equal(JSON.stringify(resolved).includes('sk-'), false)
   assert.match(resolved.source.revision, /^r[0-9a-f]{16}$/)
 
-  // Protocol-incompatible Claude stays fail-closed; OpenCode accepts the resolved model.
+  // Claude Code reaches OpenCode Go's Chat-Completions-native model through the
+  // provider's documented Anthropic Messages gateway (Console translates);
+  // OpenCode keeps the resolved OpenAI-compatible route.
   const claude = registry.checkCompatibility('claude', resolved)
-  assert.equal(claude.compatible, false)
-  assert.ok(claude.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  assert.equal(claude.compatible, true, JSON.stringify(claude))
+  assert.equal(claude.checks.find((check) => check.id === 'endpoint')?.ok, true)
+  assert.deepEqual(claude.unsupportedParameters, [])
+  const claudeSdk = registry.buildSdkConfig('claude', resolved, { secretValue: 'sk-test-gateway' })
+  assert.equal(claudeSdk.model, 'deepseek-v4.1-flash')
+  assert.equal(claudeSdk.env.ANTHROPIC_BASE_URL, 'https://opencode.ai/inference/go/anthropic')
+  assert.equal(claudeSdk.env.ANTHROPIC_AUTH_TOKEN, 'sk-test-gateway')
+  assert.equal(claudeSdk.env.ANTHROPIC_API_KEY, undefined)
+  assert.equal(claudeSdk.env.ANTHROPIC_MODEL, 'deepseek-v4.1-flash')
+  assert.equal(claudeSdk.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'deepseek-v4.1-flash')
+  assert.equal(claudeSdk.env.ANTHROPIC_DEFAULT_SONNET_MODEL, 'deepseek-v4.1-flash')
+  assert.equal(claudeSdk.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'deepseek-v4.1-flash')
+  assert.equal(claudeSdk.effort, 'high')
+  const claudeLaunch = registry.buildLaunchConfig('claude', resolved, { secretValue: 'sk-test-gateway' })
+  assert.equal(claudeLaunch.env.ANTHROPIC_BASE_URL, 'https://opencode.ai/inference/go/anthropic')
+  assert.deepEqual(claudeLaunch.args, ['--model', 'deepseek-v4.1-flash', '--effort', 'high'])
+  // The adapter maps only its launch view; the DSH config snapshot is untouched
+  // (binding identity/credential refresh still compare the DSH endpoint).
+  assert.equal(resolved.endpoint, 'https://opencode.ai/inference/go/openai/v1')
+  assert.equal(resolved.metadata.protocol, 'openai-completions')
   const opencode = registry.checkCompatibility('opencode', resolved, { runtimeVersion: '2.6.7' })
   assert.equal(opencode.compatible, true, JSON.stringify(opencode))
   assert.deepEqual(opencode.unsupportedParameters, [])
@@ -445,6 +465,14 @@ test('RuntimeModelResolver: pi-ai per-model endpoint/protocol/efforts fallback a
   const overridden = await new RuntimeModelResolver({ source, piAiCatalog: catalog }).resolveCurrent()
   assert.equal(overridden.endpoint, 'http://127.0.0.1:4321/v1')
   assert.equal(overridden.metadata.protocol, 'openai-completions')
+  // A user-supplied non-OpenCode endpoint is not routed to the Anthropic
+  // gateway: Claude stays fail-closed there and for every other provider.
+  const overriddenClaude = registry.checkCompatibility('claude', overridden)
+  assert.equal(overriddenClaude.compatible, false)
+  assert.ok(overriddenClaude.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  const foreignProvider = registry.checkCompatibility('claude', { ...resolved, providerId: 'custom-provider' })
+  assert.equal(foreignProvider.compatible, false)
+  assert.ok(foreignProvider.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
 
   // Anthropic-protocol opencode-go models resolve the /anthropic endpoint and pass both adapters.
   state.settings = [{ ns: 'llm-pi-ai', revision: 9, value: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY' } } } }]
@@ -454,6 +482,10 @@ test('RuntimeModelResolver: pi-ai per-model endpoint/protocol/efforts fallback a
   assert.equal(anthropic.endpoint, 'https://opencode.ai/inference/go/anthropic')
   assert.equal(anthropic.metadata.protocol, 'anthropic-messages')
   assert.equal(registry.checkCompatibility('claude', anthropic).compatible, true)
+  const animeSdk = registry.buildSdkConfig('claude', anthropic, { secretValue: 'sk-minimax' })
+  assert.equal(animeSdk.env.ANTHROPIC_BASE_URL, 'https://opencode.ai/inference/go/anthropic')
+  assert.equal(animeSdk.env.ANTHROPIC_AUTH_TOKEN, 'sk-minimax')
+  assert.equal(animeSdk.env.ANTHROPIC_API_KEY, undefined)
   assert.equal(registry.checkCompatibility('opencode', anthropic, { runtimeVersion: '2.6.7' }).compatible, true)
 })
 

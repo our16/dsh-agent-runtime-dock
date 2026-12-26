@@ -220,6 +220,11 @@ export async function apply(ctx, config = {}) {
           setup: record.setup,
         })
       } catch (error) {
+        // DSH's client removes its per-session projection store when a Session
+        // is disposed; after a successful rollback the recreated Session needs
+        // a fresh client projection store too (otherwise the model picker stays
+        // on the pre-switch model). Report that only a reload can refresh it.
+        let rollbackRecreated = false
         // The factory owns `data`, but close defensively in case a driver
         // rejected in preflight before closing it; otherwise the rollback open
         // below fails with SessionAlreadyOwnedError and strands the session.
@@ -235,9 +240,16 @@ export async function apply(ctx, config = {}) {
             agentOptions: record.agentOptions,
             setup: record.setup,
           })
+          rollbackRecreated = ctx.agents?.get?.(sessionId) !== undefined
         } catch { /* original error wins */ }
         if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
         else dock.sessionDrivers.set(sessionId, previousSelection)
+        if (error !== null && typeof error === 'object') {
+          try {
+            const existingDetails = error.details !== null && typeof error.details === 'object' ? error.details : {}
+            error.details = { ...existingDetails, sessionId, driverId, sessionRecreated: rollbackRecreated }
+          } catch { /* diagnostics flag is best-effort; the original error wins */ }
+        }
         throw error
       }
     }

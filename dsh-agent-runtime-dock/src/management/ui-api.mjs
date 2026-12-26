@@ -359,7 +359,7 @@ export function buildUiApiErrorHint(error) {
       if (hasReason('CHECK_PROVIDER')) {
         return `当前 DSH 模型 ${label} 的 Provider 不受 Claude Code 支持。请到 DSH 模型选择器改用 Anthropic Messages 协议模型（如 deepseek-official，或 opencode-go 的 minimax-m3 等 /anthropic 端点模型），或改选 OpenCode / dsh 驱动后重试。`
       }
-      return `当前 DSH 模型 ${label}${detail} 与 Claude Code 不兼容：Claude Code 只支持 Anthropic Messages 协议端点。请到 DSH 模型选择器改用 Anthropic 协议模型（如 deepseek-official 的模型，或 opencode-go 的 minimax-m3 等 /anthropic 端点模型），或改选 OpenCode / dsh 驱动后重试。`
+      return `当前 DSH 模型 ${label}${detail} 无法由 Claude Code 按 Anthropic Messages 协议访问。deepseek-official 等 Anthropic 端点模型可直接使用；opencode-go 的官方端点会自动经 OpenCode Go 的 Anthropic 网关（Console 协议转译），无需改用其他模型；若 opencode-go 配置了自定义 baseURL，请移除后重试。也可改选 OpenCode / dsh 驱动后重试。`
     }
     if (hasReason('CHECK_ENDPOINT') && facts.endpoint === undefined) {
       return `无法为当前 DSH 模型 ${label} 解析可用的 endpoint${protocolLabel === undefined ? '' : `（协议：${protocolLabel}）`}。请检查 DSH 中该 Provider 的 endpoint/baseURL 配置，或到 DSH 模型选择器改用其他模型；也可改选 dsh 驱动后重试。`

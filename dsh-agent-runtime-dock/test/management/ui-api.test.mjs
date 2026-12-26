@@ -246,7 +246,7 @@ test('ui-api: hint builder explains model incompatibility, endpoint, parameters,
     },
   )
   const claudeHint = buildUiApiErrorHint(claudeIncompatible)
-  for (const token of ['Claude Code', 'Anthropic', 'deepseek-official', 'opencode-go', 'minimax-m3', '不兼容', 'dsh']) {
+  for (const token of ['Claude Code', 'Anthropic', 'deepseek-official', 'opencode-go', 'Anthropic 网关', '自定义 baseURL', 'dsh']) {
     assert.ok(claudeHint.includes(token), 'missing Claude hint token ' + token + ': ' + claudeHint)
   }
 

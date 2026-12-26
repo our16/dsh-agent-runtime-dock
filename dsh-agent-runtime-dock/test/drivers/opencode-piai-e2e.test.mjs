@@ -186,7 +186,7 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@high rebinds 
   }
 })
 
-e2eTest('E2E O11: rebind to Claude fails closed with a readable hint and rolls back to a working native session', async () => {
+e2eTest('E2E O11: rebind to Claude fails closed for a custom non-Go endpoint, reports the rollback and restores a working native session', async () => {
   const mock = await createOpenAiMock()
   let ctx
   try {
@@ -202,6 +202,9 @@ e2eTest('E2E O11: rebind to Claude fails closed with a readable hint and rolls b
     assert.equal(failed.body.error.details.causeCode, 'MODEL_INCOMPATIBLE')
     assert.ok(failed.body.error.details.reasons.includes('CHECK_ENDPOINT'))
     assert.equal(failed.body.error.details.hint, failed.body.error.hint)
+    assert.equal(failed.body.error.details.sessionRecreated, true, 'rollback recreates the Session; the client reloads to rebuild its projection')
+    assert.equal(failed.body.error.details.sessionId, sessionId)
+    assert.equal(failed.body.error.details.driverId, 'claude')
     for (const token of ['Claude Code', 'Anthropic', 'deepseek-official', 'opencode-go', 'dsh']) {
       assert.ok(failed.body.error.hint.includes(token), 'missing hint token ' + token + ': ' + failed.body.error.hint)
     }

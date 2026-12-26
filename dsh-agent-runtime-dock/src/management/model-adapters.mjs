@@ -180,13 +180,69 @@ function claudeEndpointCheck(endpoint) {
   }
 }
 
+/**
+ * OpenCode Go's Anthropic Messages gateway. Go's documented Claude Code setup
+ * points Claude at this base URL and lets Console translate models whose
+ * native route is Chat Completions or Google ("use any paid or Go model").
+ * A DSH `opencode-go/*` selection keeps its provider, model id, credential
+ * reference and parameters; only the wire route Claude Code speaks changes.
+ */
+export const CLAUDE_OPENCODE_GO_ANTHROPIC_ENDPOINT = 'https://opencode.ai/inference/go/anthropic'
+
+/** Resolve Claude's effective OpenCode Go route from a DSH-resolved config, or undefined when it is not one. */
+function claudeOpenCodeGoEndpoint(config) {
+  if (!isPlainObject(config) || config.providerId !== 'opencode-go') return undefined
+  const url = parseEndpoint(config.endpoint)
+  if (url === undefined || url.hostname.toLowerCase() !== 'opencode.ai') return undefined
+  if (!url.pathname.startsWith('/inference/go/')) return undefined
+  return CLAUDE_OPENCODE_GO_ANTHROPIC_ENDPOINT
+}
+
+/**
+ * Driver-specific route view for Claude Code. Other providers keep their DSH
+ * endpoint untouched and stay subject to the strict Anthropic endpoint check.
+ */
+function claudeEffectiveConfig(config) {
+  const endpoint = claudeOpenCodeGoEndpoint(config)
+  if (endpoint === undefined) return config
+  const current = typeof config.endpoint === 'string' ? config.endpoint.replace(/\/+$/, '') : ''
+  const protocol = config.metadata?.protocol
+  return {
+    ...config,
+    endpoint,
+    metadata: {
+      ...(config.metadata ?? {}),
+      protocol: 'anthropic-messages',
+      ...(protocol !== undefined && protocol !== 'anthropic-messages' ? { nativeProtocol: protocol } : {}),
+      ...(current === endpoint ? {} : { routeTranslation: 'opencode-go-anthropic-gateway' }),
+    },
+  }
+}
+
+/** Whether a Claude launch is routed through OpenCode Go's Anthropic gateway. */
+function isClaudeOpenCodeGoGateway(config) {
+  return config?.providerId === 'opencode-go'
+    && typeof config.endpoint === 'string'
+    && config.endpoint.replace(/\/+$/, '') === CLAUDE_OPENCODE_GO_ANTHROPIC_ENDPOINT
+}
+
 function buildClaudeModelEnv(config, options = {}) {
+  const gateway = isClaudeOpenCodeGoGateway(config)
   return {
     ANTHROPIC_BASE_URL: config.endpoint,
-    ...(options.secretValue === undefined ? {} : {
-      ANTHROPIC_AUTH_TOKEN: options.secretValue,
-      ANTHROPIC_API_KEY: options.secretValue,
-    }),
+    ...(options.secretValue === undefined ? {} : gateway
+      // OpenCode's Claude Code guide asks for ANTHROPIC_AUTH_TOKEN (a bearer
+      // token), not ANTHROPIC_API_KEY. DeepSeek/Anthropic keep both as before.
+      ? { ANTHROPIC_AUTH_TOKEN: options.secretValue }
+      : { ANTHROPIC_AUTH_TOKEN: options.secretValue, ANTHROPIC_API_KEY: options.secretValue }),
+    ...(gateway ? {
+      // Claude Code's alias lookups (background/haiku tasks, /model aliases)
+      // must also resolve to a Go model instead of an Anthropic model id.
+      ANTHROPIC_MODEL: config.modelId,
+      ANTHROPIC_DEFAULT_OPUS_MODEL: config.modelId,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: config.modelId,
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: config.modelId,
+    } : {}),
     ...(config.parameters?.maxTokens === undefined ? {} : { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(config.parameters.maxTokens) }),
   }
 }
@@ -240,17 +296,19 @@ export const claudeModelAdapter = {
     note: 'Child-only environment variables; no secret is placed in argv, temp files or logs.',
   },
   checkCompatibility(config, options) {
-    return claudeReasoningCompatibility(config, checkBase(claudeModelAdapter, config, options))
+    const effective = claudeEffectiveConfig(config)
+    return claudeReasoningCompatibility(effective, checkBase(claudeModelAdapter, effective, options))
   },
   buildLaunchConfig(config, options = {}) {
-    const compatibility = claudeModelAdapter.checkCompatibility(config, options)
+    const effective = claudeEffectiveConfig(config)
+    const compatibility = claudeModelAdapter.checkCompatibility(effective, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
-    const env = buildClaudeModelEnv(config, options)
-    const effort = config.parameters?.reasoningEffort
-    const args = ['--model', config.modelId]
+    const env = buildClaudeModelEnv(effective, options)
+    const effort = effective.parameters?.reasoningEffort
+    const args = ['--model', effective.modelId]
     if (effort === 'off') args.push('--thinking=disabled')
     else if (CLAUDE_SDK_EFFORTS.includes(effort)) args.push('--effort', effort)
-    const params = summarizeParameters(claudeModelAdapter, config)
+    const params = summarizeParameters(claudeModelAdapter, effective)
     return {
       args,
       env,
@@ -268,13 +326,14 @@ export const claudeModelAdapter = {
    * argv); credentials/endpoint/maxTokens are child-process env values only.
    */
   buildSdkConfig(config, options = {}) {
-    const compatibility = claudeModelAdapter.checkCompatibility(config, options)
+    const effective = claudeEffectiveConfig(config)
+    const compatibility = claudeModelAdapter.checkCompatibility(effective, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'Claude Code adapter is not compatible with this model config', { compatibility })
-    const env = buildClaudeModelEnv(config, options)
-    const reasoning = claudeSdkReasoningOptions(config.parameters?.reasoningEffort)
-    const params = summarizeParameters(claudeModelAdapter, config)
+    const env = buildClaudeModelEnv(effective, options)
+    const reasoning = claudeSdkReasoningOptions(effective.parameters?.reasoningEffort)
+    const params = summarizeParameters(claudeModelAdapter, effective)
     return {
-      model: config.modelId,
+      model: effective.modelId,
       env,
       ...(reasoning?.effort === undefined ? {} : { effort: reasoning.effort }),
       ...(reasoning?.thinking === undefined ? {} : { thinking: reasoning.thinking }),
@@ -290,7 +349,7 @@ export const claudeModelAdapter = {
       runtimeModes: ['sdk', 'cli'], supportedProviders: [...this.supportedProviders], acceptsCustomProviders: true,
       requiresEndpoint: true, requiresCredential: true, credentialInjection: { ...this.credentialInjection },
       parameters: JSON.parse(JSON.stringify(this.parameters)), capabilities: { ...this.capabilities },
-      endpointRule: 'Anthropic Messages-compatible endpoint (/anthropic, /v1/messages or api.anthropic.com)',
+      endpointRule: 'Anthropic Messages-compatible endpoint (/anthropic, /v1/messages or api.anthropic.com); opencode-go routes via its documented Anthropic gateway',
     }
   },
 }
