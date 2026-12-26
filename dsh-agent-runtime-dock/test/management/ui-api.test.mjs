@@ -201,3 +201,36 @@ test('ui-api: bound non-blank session still rejects; hook failure surfaces and d
   assert.equal(dock.getBinding('started'), 'native')
   assert.equal(dock.getSelectedDriver('started'), undefined)
 })
+
+test('ui-api: cold historical sessions stay locked and reject driver selection before their link is loaded', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  // A cold historical session has no in-memory binding yet, but the host
+  // blankness hook reports it is not blank (it has started turns).
+  const cold = buildUiState(dock, 'history-1', { blank: false, knownBlank: true })
+  assert.equal(cold.session.bindingDriver, null)
+  assert.equal(cold.session.locked, true)
+
+  const blank = buildUiState(dock, 'blank-1', { blank: true, knownBlank: true })
+  assert.equal(blank.session.locked, false)
+
+  const handler = createAgentRuntimeDockUiApi({
+    dock,
+    configPath,
+    isBlank: async () => false,
+    rebind: async () => { throw new Error('rebind must not run for a cold non-blank session') },
+  })
+  const state = await invoke(handler, { url: UI_API_PREFIX + '/state?sessionId=history-1' })
+  assert.equal(state.status, 200)
+  assert.equal(state.body.session.locked, true)
+
+  const refused = await invoke(handler, {
+    method: 'POST',
+    url: UI_API_PREFIX + '/session-driver',
+    body: { sessionId: 'history-1', driverId: 'claude' },
+  })
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.error.code, 'DRIVER_SWITCH_FORBIDDEN')
+  assert.equal(dock.getSelectedDriver('history-1'), undefined)
+  assert.equal(readUiConfig(configPath).sessionDrivers, undefined)
+})

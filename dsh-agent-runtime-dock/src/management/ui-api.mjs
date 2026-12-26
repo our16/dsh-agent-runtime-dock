@@ -81,13 +81,18 @@ export function buildUiState(dock, sessionId, options = {}) {
     const selected = dock.getSelectedDriver?.(sessionId) ?? null
     const binding = dock.getBinding?.(sessionId) ?? null
     const blank = options.blank === true
+    // When a host hook supplied the blankness of the durable event log, a
+    // non-blank (historical) session stays locked even though its persisted
+    // link has not been loaded into `bindings` yet. Otherwise the chip would
+    // wrongly appear switchable for every cold historical session.
+    const knownBlank = options.knownBlank === true
     session = {
       id: sessionId,
       selectedDriver: selected,
       bindingDriver: binding,
       effectiveDriver: binding ?? selected ?? defaultDriver ?? null,
       blank,
-      locked: binding !== null && binding !== undefined && !blank,
+      locked: knownBlank ? !blank : (binding !== null && binding !== undefined && !blank),
     }
   }
   return { drivers, defaultDriver, sessionDrivers, session }
@@ -171,6 +176,15 @@ export async function setUiSessionDriver(dock, configPath, sessionId, driverId, 
       // entry across a restart can conflict with the link if its write was lost.
       if (dock.sessionDrivers && typeof dock.sessionDrivers.delete === 'function') dock.sessionDrivers.delete(sessionId)
     } else {
+      // An unbound historical session must not accept a driver selection:
+      // its persisted link is only loaded on resume, and a stale selection
+      // would either misroute resume or make the chip lie. Without a host
+      // blankness hook (pure unit callers) keep the legacy permissive path.
+      if (typeof hooks.isBlank === 'function' && (await hooks.isBlank(sessionId)) !== true) {
+        const error = codedError('DRIVER_SWITCH_FORBIDDEN', `Session "${sessionId}" is not blank and cannot switch to "${driverId}"`)
+        error.details = { sessionId, driverId, blank: false }
+        throw error
+      }
       const selected = dock.getSelectedDriver?.(sessionId)
       if (selected !== undefined && selected !== null && selected !== driverId) dock.clearDriverSelection(sessionId)
       dock.selectDriver(sessionId, driverId)
@@ -211,7 +225,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind 
     if (typeof isBlank === 'function' && typeof sessionId === 'string' && sessionId.length > 0) {
       try { blank = (await isBlank(sessionId)) === true } catch { blank = false }
     }
-    return buildUiState(dock, sessionId, { blank })
+    return buildUiState(dock, sessionId, { blank, knownBlank: typeof isBlank === 'function' })
   }
   return async function handleUiRequest(req, res) {
     try {
