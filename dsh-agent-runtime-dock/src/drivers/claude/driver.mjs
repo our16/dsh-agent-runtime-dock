@@ -582,6 +582,10 @@ export function createClaudeDriver(options = {}) {
       })
       data = undefined // handle owns the restored SessionData now
       context.attachFacade(handle.agent)
+      // Continue DSH turn numbering: DSH validates that the next turn/start
+      // opens nextTurn, while a fresh runtime would reset its counter to 0 and
+      // emit turn:1 again after resume (corrupting the session log).
+      runtime.turnCounter = handle.agent.session.snapshotEvents().filter((event) => event.type === 'turn/start').length
       const flushed = await manager?.flushModelBinding?.(handle.agent)
       if (flushed !== true) {
         throw claudeError(
