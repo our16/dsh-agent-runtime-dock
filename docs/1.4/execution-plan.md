@@ -1,6 +1,6 @@
 # 1.4 优化计划评审与执行计划
 
-> 状态：实现与文档同步完成，待 lead 最终全量回归、打包与发布收尾（2026-12-26）；更新见 §6 执行记录与 [`acceptance-report.md`](./acceptance-report.md)。
+> 状态：实现、文档、全量回归（420/420 pass）、打包、Git 提交/推送、tag 与 GitHub Release 已完成（2026-12-26）；npm publish 因本机认证不可用 BLOCKED（E401/E404），待用户提供发布认证。更新见 §6 执行记录与 [`acceptance-report.md`](./acceptance-report.md)。
 > 设计输入：`docs/11-1.4-optimization-design.md`（v0.1 草案）。
 > 目标版本：`dsh-agent-runtime-dock@1.4.0`；基线 HEAD `393b0df`（1.3.0 + 协议文档）；全量测试基线 **356 / 356 pass, 0 skip**（约 65s）。
 > 执行模式：无人值守多 Agent 并行（共享任务板 task-1..task-4 起步），由 lead 统一审查、合并、回归、提交与发布。
@@ -98,4 +98,4 @@ P2（收尾）  F. 文档同步（docs/10、protocol、README）  [docs-release]
 | 2026-12-26 21:xx | task-5 落地 O9（`callIdCorrelation: true`、`models.effort: true` → L2）并实现 O5 多模型复用（host catalog、`_switchModelInPlace`、`opencode-model-reuse.test.mjs`）。 |
 | 2026-12-26 21:xx | task-6 完成文档同步与版本号：`docs/10`、`docs/protocol/{agent-driver-interface,agent-event-mapping}.md`、四份 README、`docs/CHANGELOG.md` 1.4.0、`package.json`/`package-lock.json` 1.4.0、`docs/1.4/acceptance-report.md` 草稿；未 commit/push/tag/publish。 |
 | 21:4x | task-5（O5/O9）complete：`opencode-model-reuse.test.mjs` 5/5、opencode-* 69/69、management 70/70、全量 **420/420 pass（0 fail/0 skip，37.05s）**；lead 独立复跑全量 **420 tests / 420 pass / 0 fail / 0 skip（36.78s）**。 |
-| 待 lead | 最终 `node --test` 确认、`npm pack --dry-run`、diff 复核、commit/push/tag/Release；npm publish 视认证（当前 whoami 401，可能 BLOCKED）；回填验收报告 TODO 与发布结果。 |
+| 21:4x–21:5x | lead 最终全量 **420/420 pass（36.82s）**、`npm pack --dry-run` 复核；提交 `2592ca7`（实现/测试）、`0218f57`（文档）、`cbcc17f`（发布）；push main、tag `v1.4.0`、GitHub Release（附 tgz，sha256 `86f8eaeb…aefd188`）；npm publish 尝试 → **BLOCKED（whoami 401 / publish E404）**，registry latest 仍 1.2.0；已回填验收报告 §6。 |

@@ -47,7 +47,7 @@
 ### 文档与测试
 
 - 同步 `docs/10-standard-agent-driver-interface.md`、`docs/protocol/agent-driver-interface.md`、`docs/protocol/agent-event-mapping.md` 的恢复语义、Binding-first、inbox/事件、显式刷新、OpenCode 复用/effort/callId 能力矩阵与诊断字段；新增 `docs/1.4/acceptance-report.md` 与 Spike 报告（`docs/1.4/spikes/`）；README 更新至 1.4.0。
-- 新增/更新回归：`model-switch.test.mjs`、`state-gc.test.mjs`、`model-selection-controller.test.mjs`、`claude-model-recovery.test.mjs`、`opencode-model-recovery.test.mjs`、`opencode-piai-e2e.test.mjs`、`external-agent-facade-contract.test.mjs`、`external-agent-facade-inbox.test.mjs`、`external-agent-facade-opencode-routing.test.mjs`、`opencode-approval.test.mjs` 等；全量测试结果详见 `docs/1.4/acceptance-report.md`（发布提交前由 lead 填入最终数字）。
+- 新增/更新回归：`model-switch.test.mjs`、`state-gc.test.mjs`、`model-selection-controller.test.mjs`、`claude-model-recovery.test.mjs`、`opencode-model-recovery.test.mjs`、`opencode-piai-e2e.test.mjs`、`external-agent-facade-contract.test.mjs`、`external-agent-facade-inbox.test.mjs`、`external-agent-facade-opencode-routing.test.mjs`、`opencode-approval.test.mjs` 等；全量 **420/420 pass（0 fail、0 skip，约 37s）**，详见 `docs/1.4/acceptance-report.md`。
 ## 1.3.0 — 2026-12-26
 
 - **OpenCode 会话级模型切换**：实现 `OpenCodeModelSelectionController` 与 `agent.model.current/select`，`select` 只持久化 `model/selection`，下一 turn 在 `prepareTurn()` 中经 Model Resolver / Adapter / 凭证预检后生效；首次创建支持显式 `agentOptions` 模型选择。

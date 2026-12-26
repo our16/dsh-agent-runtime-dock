@@ -1,4 +1,4 @@
-# 1.4.0 验收报告（草稿，待 lead 最终确认）
+# 1.4.0 验收报告（最终）
 
 > **版本**：`dsh-agent-runtime-dock@1.4.0`（工作区版本号已更新；**发布状态以 §6 为准**）
 > **日期**：2026-12-26
@@ -40,7 +40,7 @@
 - 版本号已同步：`package.json` **1.4.0**、`package-lock.json` 顶层与 `packages[""].version` **1.4.0**、`docs/CHANGELOG.md` 新增 `## 1.4.0 — 2026-12-26`（保留 1.3.0）。
 - **lead 最终确认（2026-12-26）**：复跑 `npm pack --dry-run --json` exit 0；`dsh-agent-runtime-dock@1.4.0`，**76 files**，`size` **230247** bytes / `unpackedSize` **966024** bytes，`shasum` `c81d5fd7b53e7160fc92c22ef6c6ec25e35c3b86`；新增模块 `src/management/model-switch.mjs`、`state-gc.mjs`、`src/runtime/durable-inbox.mjs` 均在包内；无 `test/`、`experiments/`、`package-lock.json`、`.tgz`、tmpdir 或密钥。实际 `npm pack` 生成的 `dsh-agent-runtime-dock-1.4.0.tgz` 作为 GitHub Release 资产上传（见 §6）。
 
-**发布状态**：截至本报告起草，1.4.0 尚未 commit / push / tag / npm publish / GitHub Release（由 lead 统一执行）；npm registry `latest` 仍为 1.2.0，1.3.0 已提交未发布；`npm whoami` 当前 401，**npm publish 可能 BLOCKED**，不得写成已发布成功。详见 §6。
+**发布状态（2026-12-26 最终）**：1.4.0 已 commit（`cbcc17f`）/ push `main` / annotated tag `v1.4.0` / GitHub Release [`v1.4.0`](https://github.com/our16/dsh-agent-runtime-dock/releases/tag/v1.4.0)（附 `dsh-agent-runtime-dock-1.4.0.tgz`，sha256 `86f8eaeb…aefd188`）。**npm publish BLOCKED**：`npm whoami` 401，`npm publish --registry=https://registry.npmjs.org/ --access public` 返回 `E404 Not Found`（无发布权限/认证不可用）；npm registry `latest` 仍为 **1.2.0**；1.3.0 亦未发布。未绕过、未泄露 token。详见 §6。
 
 ---
 
@@ -224,9 +224,14 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 ### 6.1 发布状态（草稿时；由 lead 最终更新）
 
 - 版本号：`package.json` / `package-lock.json` 已为 **1.4.0**；`docs/CHANGELOG.md` 已新增 1.4.0（保留 1.3.0 记录）。
-- **未执行**：本任务（docs-release，task-6）**未** commit / push / tag / npm publish / GitHub Release。
-- 发布前已知状态：npm registry `latest` = **1.2.0**；1.3.0 已在 git 历史但未发布；`npm whoami` 当前 **401**，`npm publish` 可能需要用户提供可用认证，若本机无认证则记为 **BLOCKED**（不绕过、不泄露 token）。
-- **TODO（lead 最终填写）**：最终 commit SHA、tag `v1.4.0`、push/Release 结果、npm publish 结果（成功版本或 BLOCKED 原因）、`npm view ... version dist-tags` 验证输出。
+- **已执行（lead，2026-12-26）**：
+  - Git 提交：`cbcc17f` `chore(release): dsh-agent-runtime-dock 1.4.0`（前序：`bc56387` 评审与执行计划、`ee9d2fd` Spike、`2592ca7` 实现与测试、`0218f57` 文档同步）；`git push origin main` 成功（`393b0df..cbcc17f`）。
+  - Tag：`v1.4.0`（annotated，指向 `cbcc17f`），`git push origin v1.4.0` 成功；`ls-remote` 验证 main=`cbcc17f`、tag=`v1.4.0`。
+  - GitHub Release：[`v1.4.0`](https://github.com/our16/dsh-agent-runtime-dock/releases/tag/v1.4.0)，title `dsh-agent-runtime-dock 1.4.0`，非 draft/prerelease；资产 `dsh-agent-runtime-dock-1.4.0.tgz`（230247 bytes，sha256 `86f8eaeb9046744a72aaa1d228fedf0cd932d3152a6b3a2f285dd1109aefd188`）。
+  - `npm pack` 实际生成 `dsh-agent-runtime-dock-1.4.0.tgz` 作为 Release 资产；`npm pack --dry-run` 76 files，sha512 integrity 与预检一致。
+  - **npm publish：BLOCKED（未发布）**。`npm whoami --registry=https://registry.npmjs.org/` → `E401 Unauthorized`；`npm publish --registry=https://registry.npmjs.org/ --access public` → `E404 Not Found - PUT https://registry.npmjs.org/dsh-agent-runtime-dock`（当前本机 `.npmrc` 认证无该包发布权限）。未重试、未绕过、未打印 token。
+  - 发布后 registry 验证：`npm view dsh-agent-runtime-dock version dist-tags --registry=https://registry.npmjs.org/` → `version = '1.2.0'`，`dist-tags = { alpha: '1.0.0-alpha.1', latest: '1.2.0' }`（1.4.0 尚未进入 npm；需用户提供有效 npm 发布认证后执行 publish 或触发 CI）。
+- **待用户/后续**：配置可用 npm 发布 token 后发布 1.4.0（或使用 GitHub Release 资产 / 本地 link）；发布后验证 `npm view` 与安装。
 
 ### 6.2 执行记录（时间线）
 
@@ -237,11 +242,14 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 | 21:xx | task-1 O11 完成；task-2 O1/O2/O4/O7 完成；task-3 O3 完成；中间全量 **412/412 pass**（lead 记录）。 |
 | 21:1x–21:2x | task-5 O9 落地（callIdCorrelation/effort/L2）并实现 O5 多模型复用（`opencode-model-reuse.test.mjs` 等）。 |
 | 21:1x–21:4x | task-6 文档同步：docs/10、protocol 两份、README 四份、CHANGELOG、版本号、acceptance-report（本文件）与 execution-plan 记录。 |
-| 待 lead | 最终全量回归、`npm pack --dry-run`、diff 复核、commit/push/tag/Release、npm publish（视认证）；回填本报告 TODO 与发布结果。 |
+| 21:4x | lead 最终全量 **420/420 pass（36.82s）**、`npm pack --dry-run` 复核；提交 `2592ca7` 实现/测试、`0218f57` 文档、`cbcc17f` 发布；push main、tag `v1.4.0`、GitHub Release + tgz 资产；npm publish 尝试 → **BLOCKED（E404/401）**；回填本报告。 |
 
 ### 6.3 后续/人工事项
 
-- 回填本报告 §1/§4.1/§4.5/§6.1 的 TODO 为真实数字与发布结果（不得把计划写成已完成）。
+- 本报告 §1/§4.1/§4.5/§6.1 已由 lead 回填真实数字与发布结果。
+- **npm 发布**：需用户提供对 `dsh-agent-runtime-dock` 有发布权限的 npm 认证后执行 `npm publish --registry=https://registry.npmjs.org/ --access public`（本机现有认证 E401/E404）；不要写入仓库或日志。
+- 生产 DSH 重启后：启动 GC 会清理 stateRoot 下过期且 pid 已退出的 `*.tmp-*` 目录；无所有权标记的历史 `%TEMP%\dsh-oc-*` 目录与 `ui-config.json` 中 `diag-plugin-rebind-*` 残留**不会**被自动清理（按安全边界保留，可在用户确认后人工清理）；重启以加载 1.4.0 插件代码/客户端。
+- 真实 Provider smoke（O5/O6/O9/1.4 选择链路）仍 BLOCKED，需显式临时凭据后另做验收。
 - 历史生产残留目录的清理：本次不自动删除；如需清理，按 `docs/1.4/execution-plan.md` R8 由用户/后续任务在隔离审阅后执行。
 - 真实 Provider smoke（Claude / OpenCode 真实 API、真实上游 effort 字段、多模型路由）：待显式临时凭据后单独执行。
 
@@ -280,6 +288,6 @@ Set-Location D:\project\dsh-agent-loop\dsh-agent-runtime-dock
 | 角色 | 结论 | 备注 |
 |---|---|---|
 | 实现（各 task owner） | 通过（自测/子集） | 见 §2/§4.3 与各 task 完成汇报 |
-| 文档同步（docs-release） | 完成 | 本报告为草稿；待 lead 回填测试/打包/发布结果 |
-| 独立复核 / 全量回归（verifier / lead） | **待填写** | `N/N` 全量、pack 结果、diff 审查 |
-| 发布（lead） | **待填写** | commit/tag/Release/npm publish 或 BLOCKED 原因 |
+| 文档同步（docs-release） | 完成 | 文档/README/CHANGELOG/版本号与报告草稿；lead 已回填最终测试/打包/发布结果 |
+| 独立复核 / 全量回归（lead） | **通过** | `node --test` **420/420 pass，0 fail，0 skip**，36.82s（lead 最终复跑）；`npm pack --dry-run` 76 files / 230247 bytes / unpacked 966024；`git diff --check` 通过；diff 复核无越界/无临时文件/无密钥 |
+| 发布（lead） | **部分完成（npm BLOCKED）** | commit `cbcc17f`、push main、tag `v1.4.0`、GitHub Release + tgz 资产完成；npm publish E401/E404 → BLOCKED（待用户提供发布认证）；详见 §6.1 |
