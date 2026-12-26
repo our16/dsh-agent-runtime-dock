@@ -2,6 +2,21 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.5.1 — 2026-12-26
+
+1.5.1 为 1.5.0 的交互修复与性能补丁：移除切换驱动后的整页重载（不再出现 “Loading plugins...” 整体 loading），并预热 OpenCode 嵌入式 SDK 导入以缩短首次切换到 OpenCode 的等待。验收见 [`1.5.1/acceptance-report.md`](./1.5.1/acceptance-report.md)。
+
+### 修复
+
+- **驱动切换不再整页重载**：用 DSH 客户端 projection store 保留方案替代 1.5.0 的 `window.location.reload()`。在 `session-driver` POST 前标记本次 Session；仅对由插件 rebind 触发的 `SessionManager.handleSessionRemoved` 保留旧 projection store（其余移除行为不变），重建后 Session 的 baseline / control frames 落回同一 store，`ModelDirectory` 等既有 projection face 原地更新。模型选择器仍正常刷新，但不再出现 “Harness / Loading plugins...” 全页加载。
+- 特征检测失败（DSH 客户端内部结构不含 `sessions.manager.projectionStores` / `handleSessionRemoved`）时，自动回退到 1.5.0 的 guarded reload + `sessionStorage` 错误提示恢复；非空白会话拒绝、同驱动 no-op、默认驱动变更仍不重载。客户端 `inject` 增加 `sessions`（仅用于该保留守卫）。
+- **OpenCode 首次切换提速**：插件启动后默认延迟 800 ms 在后台预热 `@opencode/sdk` 动态导入（只加载模块，不创建 host/DB/临时目录；`node:test` 默认关闭，可用 `openCode.prewarm` / `openCode.prewarmDelayMs` 配置）。`loadOpenCodeSdk()` 失败后可重试，不再永久缓存 rejected promise。隔离实测（真实 DSH 宿主 + 真实嵌入式 OpenCode 2.6.7，mock LLM 不请求）：首次 `native → opencode` **2885 ms → 602 ms（预热后）**，后续 **246–290 ms**；`@opencode/sdk` 冷导入约 2158 ms。
+
+### 测试与文档
+
+- `test/client-icons.test.mjs` 增至 14 项：新增 projection store 保留、既有 face 更新、非标记移除仍删除、回滚标记场景不重载、内部结构缺失时回退 reload；`test/management/console-ui.test.mjs` 更新客户端 inject 为 `['slots', 'sessions']`。
+- 全量 **436/436 pass（0 fail、0 skip、约 37.4 s，Node 24.22.3）**；新增 `docs/1.5.1/acceptance-report.md`；README、docs/10 与协议文档同步 1.5.1。
+
 ## 1.5.0 — 2026-12-26
 
 1.5 为向后兼容的驱动选择修复与体验版本：解决 1.4.0 中「opencode-go 模型切到 Claude Code 提示不支持」与「切换驱动后 DSH 模型选择器卡在旧模型」两个问题，并为 core（驱动）选择器增加品牌图标。验收与发布结果见 [`1.5/acceptance-report.md`](./1.5/acceptance-report.md)。

@@ -1,6 +1,6 @@
 # Agent Driver 标准设计接口定义
 
-> **状态**：v1.2（2026-12-26），对齐 `dsh-agent-runtime-dock@1.5.0`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 恢复语义、Binding-first、Facade 官方契约、OpenCode effort/复用/callId 与能力矩阵已同步）。
+> **状态**：v1.3（2026-12-26），对齐 `dsh-agent-runtime-dock@1.5.1`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 恢复语义、Binding-first、Facade 官方契约、OpenCode effort/复用/callId 与能力矩阵已同步）。
 > **适用范围**：所有接入 DSH（DeepSeek Harness）的外部 Runtime Driver（当前为 Claude、OpenCode；Native 由 Dock 路由到官方 AgentLoop Factory）。
 > **配套文件**：`docs/protocol/agent-event-mapping.md`（事件映射标准表）。
 > **相关来源**：`docs/10-standard-agent-driver-interface.md`、`docs/schemas/agent-driver.d.ts`、`docs/schemas/agent-events.d.ts`、`src/drivers/standard-driver.mjs`、`src/runtime/external-agent-facade.mjs`、`src/protocol.mjs`。
@@ -551,7 +551,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 
 ---
 
-## 11. 当前实现状态（`dsh-agent-runtime-dock@1.5.0`，2026-12-26）
+## 11. 当前实现状态（`dsh-agent-runtime-dock@1.5.1`，2026-12-26）
 
 ### 11.1 已实现并验证
 
@@ -590,7 +590,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 9. **兼容等级**：Claude L2、OpenCode L2；未做 L3 认证（需 native 全量能力与 L3 一致性套件）。
 10. **facade 已知限制**：steer/inject 的投递模式是进程内元数据；重启后恢复的 parked next-step 项在非自身 primary 的 turn 中默认按 inject 交付；next-step 就绪判断依赖 `runtime.snapshot()`：提供 `activeTurnId` 时须等于当前 turn（同时提供 `queryActive` 时须非 `false`），未提供这两个字段的 fake 视为就绪；最多等待 10s。
 
-### 11.3 当前能力矩阵（1.5.0）
+### 11.3 当前能力矩阵（1.5.1）
 
 | 能力 | Claude | OpenCode |
 |---|---|---|
@@ -606,10 +606,11 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 | `extension.hostToolBridge` / `hooks` / `mcpServers` / `plugins` | `full/partial/partial/partial` | `full/none/none/none` |
 | `native.uiActivityProjection` | `true` | `true` |
 
-### 11.4 1.5.0 增量
+### 11.4 1.5.x 增量
 
 - Claude 模型适配器将 `opencode-go` 官方网关端点（`opencode.ai/inference/go/*`）映射到 OpenCode Go 的 Anthropic Messages 网关（`https://opencode.ai/inference/go/anthropic`），模型/参数/凭证引用与 Binding 快照仍来自 DSH；网关 env 使用 `ANTHROPIC_AUTH_TOKEN` 与 Go 模型别名。自定义非 Go endpoint 与其他 provider 仍 `CHECK_ENDPOINT` fail-closed（`test/drivers/claude-opencode-go-e2e.test.mjs`、`test/management/model.test.mjs`）。
-- 驱动切换（成功，或失败回滚重建 Session）后客户端重载以重建 DSH 客户端模型投影；host 回滚错误记录 `details.sessionRecreated`；错误提示跨重载恢复（`test/client-icons.test.mjs`）。
+- 1.5.1 起驱动切换不再整页重载：客户端仅在插件 rebind 触发的 Session 移除时保留 per-session projection store（特征检测 DSH rc.5 `sessions.manager.projectionStores` / `handleSessionRemoved`），重建后既有 projection face 原地更新；内部结构不符时回退到整页重载 + `sessionStorage` 错误提示恢复。host 回滚错误保留 `details.sessionRecreated`（`test/client-icons.test.mjs`）。
+- 1.5.1 起插件启动后约 800 ms 后台预热 `@opencode/sdk` 动态导入（仅模块；`node:test` 默认关闭，`openCode.prewarm` / `openCode.prewarmDelayMs` 可配置）；`loadOpenCodeSdk()` 失败可重试。隔离实测首次 `native → opencode` 2885 ms → 602 ms，热切换 246–290 ms。
 - core 选择器图标：dsh=DeepSeek 蓝鲸 `#4D6BFE`、claude=`#D97757`、opencode=`currentColor`；`client.js` 内联，无运行时网络。
 
 ---

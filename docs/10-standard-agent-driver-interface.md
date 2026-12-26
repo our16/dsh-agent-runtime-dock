@@ -319,7 +319,7 @@ Native、Claude、OpenCode 使用同一组契约测试（无法真实运行的 R
 
 ---
 
-## 8. 已落地状态与剩余边界（1.5.0，2026-12-26）
+## 8. 已落地状态与剩余边界（1.5.1，2026-12-26）
 
 ### 8.1 1.4.0 增量（已实现并验证）
 
@@ -353,9 +353,10 @@ Native、Claude、OpenCode 使用同一组契约测试（无法真实运行的 R
 - O8 启动 GC 不会自动删除历史生产遗留目录；受控 `cleanupSessionState` 尚未接入 DSH 会话删除事件（当前作为导出 API 由调用方显式使用）；空 state 目录清理需未被 DSH Session/live handle 引用。
 - 兼容等级：Claude L2、OpenCode L2（均未做 L3 认证）。
 
-### 8.4 1.5.0 增量（已实现并验证）
+### 8.4 1.5.x 增量（已实现并验证）
 
 - **Claude ↔ OpenCode Go 路由**：`claudeModelAdapter` 在 `checkCompatibility` / `buildLaunchConfig` / `buildSdkConfig` 内将 `opencode-go` 官方端点（`opencode.ai/inference/go/*`）映射为 OpenCode Go 的 Anthropic Messages 网关 `https://opencode.ai/inference/go/anthropic`（OpenCode 官方 Claude Code 文档：Console 为 Go 模型转译）；DSH provider/model/参数/凭证引用与 Binding 快照保持原样；网关 env 使用 `ANTHROPIC_AUTH_TOKEN` 与模型别名（`ANTHROPIC_MODEL`、`ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL`）。非 `opencode.ai/inference/go/*` 的自定义 endpoint 与其他 provider 仍 `CHECK_ENDPOINT` fail-closed。测试：`test/management/model.test.mjs`、`test/drivers/claude-opencode-go-e2e.test.mjs`。
-- **驱动切换后的 DSH 客户端模型投影重建**：DSH 客户端在 Session 被移除时删除 projection store，`ModelDirectory` 持有旧 `modelSelection` face；客户端在真实驱动切换成功或回滚重建 Session 后延迟约 250 ms 重载页面；回滚失败提示经 `sessionStorage` 跨重载恢复。host 回滚错误新增 `details.sessionRecreated`；测试 `test/client-icons.test.mjs`、`test/drivers/opencode-piai-e2e.test.mjs`。
+- **驱动切换后的 DSH 客户端模型投影（1.5.1 更新）**：DSH 客户端在 Session 被移除时删除 per-session projection store，`ModelDirectory` 持有旧 `modelSelection` face。1.5.1 起客户端在 `session-driver` POST 前标记 Session，仅对本插件 rebind 触发的 `SessionManager.handleSessionRemoved` 保留该 store（特征检测 `sessions.manager.projectionStores` / `handleSessionRemoved`；其他移除不变），重建后的 baseline/control frames 写回同一 store，既有 projection face 原地更新，**不再整页重载**。内部结构不符时回退到 1.5.0 的 guarded reload + `sessionStorage` 提示恢复；host 回滚错误保留 `details.sessionRecreated`。测试 `test/client-icons.test.mjs`、`test/drivers/opencode-piai-e2e.test.mjs`。
+- **OpenCode SDK 预热（1.5.1）**：`plugin.mjs` 启动后默认延迟 800 ms 在后台调用 `loadOpenCodeSdk()`（仅模块导入，不创建 host/DB/临时目录；`node:test` 默认关闭，`openCode.prewarm` / `openCode.prewarmDelayMs` 可配置）；`loadOpenCodeSdk()` 导入失败后重置缓存可重试。隔离实测首次 `native → opencode` 2885 ms → 602 ms，热切换 246–290 ms。
 - **core 选择器图标**：`client.js` 内联 Simple Icons 品牌 mark（dsh=DeepSeek `#4D6BFE`、claude=`#D97757`、opencode=`currentColor`），用于 chip、菜单、默认驱动选择器与 Settings 卡片；无运行时网络/新依赖。
-- 版本 `1.5.0`；全量 **433/433 pass**。详见 `docs/1.5/acceptance-report.md`。
+- 版本 `1.5.1`；全量 **436/436 pass**。详见 `docs/1.5.1/acceptance-report.md`（1.5.0 记录见 `docs/1.5/acceptance-report.md`）。
