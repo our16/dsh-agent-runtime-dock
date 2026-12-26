@@ -11,7 +11,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **Native Driver**：代理捕获到的官方 factory，完整保留 DSH 原生 Loop 行为（默认，不受影响）。
 - **外部 Driver**：让外部 Runtime 拥有自己的**原生 Agent Loop**、原生会话、工具与模型请求：OpenCode 2.6.7 通过 `opencode serve` 运行原生 Loop；Claude Code 2.1.358 通过官方 Claude Agent SDK（每 DSH turn 一次 `query()`）运行。DSH 保留外层 Session 身份、持久化事件日志与 UI 投影。
 - **一个 Session 只有一个 Loop**：外部会话不调用官方 DSH AgentLoop，杜绝第二次模型请求。
-- **OpenCode 的模型由 DSH 统一提供**：模型/Provider/Endpoint 由 `Model Resolver` → `Session Model Binding` → 版本门控的 `Model Adapter` 解析，仅注入隔离子进程环境；凭证不进入 argv、配置文件、日志或 Link。Claude Driver L1 当前使用本机 Claude Code 官方认证；Claude 的 DSH 模型绑定属于 M4-L2.2（尚未实现）。
+- **OpenCode 的模型由 DSH 统一提供**：模型/Provider/Endpoint 由 `Model Resolver` → `Session Model Binding` → 版本门控的 `Model Adapter` 解析，仅注入隔离子进程环境；凭证不进入 argv、配置文件、日志或 Link。Claude Driver 自 M4-L2.2 起支持 DSH 模型绑定（2026-12-26 验收通过）：凭证按需经 DSH `resolveSecret` 解析，仅注入每 turn 的 SDK 子进程环境。
 - **每个 DSH Session 一个私有 Runtime**：`opencode serve` 绑定 loopback 随机端口，拥有独立临时配置/数据/DB/缓存和 SSE 事件流，Server 密码仅存于内存；Claude Driver 每个 DSH Session 一个 Claude runtime context，每 turn 新建一次 SDK `query()`。
 
 ## 架构图
@@ -61,7 +61,10 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **M4 Claude Driver L1 — PASS（2026-12-25）**：官方 `@anthropic-ai/claude-agent-sdk@0.3.358` 精确锁定（`runtimeMode: 'sdk'`，内嵌 Claude Code 2.1.358）；已实现注册/路由、create/dispose + 同进程 reattach、单轮流式文本 + Canonical/DSH 投影、错误、interrupt/cancel/超时、`canUseTool` → DSH `ApprovalService` 单审批权威、多 Session 隔离，以及**真实官方 SDK smoke PASS**（不使用 fake）。Claude 自动化 24/24；L1 时全量 **173/173**。延后并如实声明：C08 Host Tool Bridge（`tools.hostBridge: 'none'`）、C09 manager 模型绑定、C10 跨进程恢复、`steer`/`inject`、Question/Image/File。报告：[`docs/m4/m4-claude-driver-l1-report.md`](./docs/m4/m4-claude-driver-l1-report.md)。
 - **M4-L2.1 Host Tool Bridge — PASS（2026-12-25）**：每 turn 不可变 DSH 工具快照 → 官方 `createSdkMcpServer` in-process MCP → 快照绑定 handler/scheduler → `ctx.tools.execute`（无 log/toolStep，默认 `maxParallelToolCalls: 1`）→ text-only 结果投影；host wire name guard 防双审批且 DSH `ApprovalService` 仍为唯一审批权威；取消/超时/dispose 先 drain quiescence 并关闭 MCP server，再 `turn/end`。H01–H21 全部通过；L2.1 专项 **61/61**；全量 **234/234**。P4 真实官方 SDK `host_ping` smoke（单次付费调用，真实模型 `deepseek-v4-flash`，Claude Code 2.1.358）：host 工具调用并执行 1 次，结果 `HOST_PING_OK:M4-L2.1-SMOKE`，审批事件 0，`canUseTool` 未触发，turn completed，Bridge/Session 清理完成。能力声明：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`、`compatLevel: 'L1'`。报告：[`docs/m4/m4-l2-host-tool-smoke-report.md`](./docs/m4/m4-l2-host-tool-smoke-report.md)、[`docs/m4/m4-l2-host-tool-acceptance-report.md`](./docs/m4/m4-l2-host-tool-acceptance-report.md)。
 
-**下一步：M4-L2.2 / M4-L2.3** — 模型绑定（`models.selection`）与跨进程原生 Session 恢复仍保持独立里程碑（入口 [`docs/m4/README.md`](./docs/m4/README.md)；计划 [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)）。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
+- **M4-L2.2 Model Binding — PASS，已验收（2026-12-26）**：Session create 时绑定 DSH 模型（`version:1` 快照）、`modelId → SDK options.model`、每 turn 按需解析凭证并注入 SDK 子进程 env 且脱敏、配置不可用/不兼容时 fail-closed、按 Session 选择模型并在下一 turn 生效、reasoningEffort 映射（`low/medium/high/xhigh/max`，`off → thinking.disabled`）。能力声明：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`、`compatLevel: 'L1'`；全量 **257/257**。报告：[`docs/m4/m4-l2-model-binding-acceptance-report.md`](./docs/m4/m4-l2-model-binding-acceptance-report.md)。
+- **M4-L2.3 Cross-process Native Session Resume — 已实现，待人工验收**：校验持久化 SessionLink 与 `model-binding`，经 `loopCtx.sessionData.open` 恢复，`resolveModelForSession({ mode:'resume' })` 保留绑定，恢复后首个 turn 使用 SDK `resume: nativeSessionId`，失败显式 `DRIVER_RESUME_FAILED`；真实 OS 进程重启仍为 UNVERIFIED。报告：[`docs/m4/m4-l2-cross-process-resume-report.md`](./docs/m4/m4-l2-cross-process-resume-report.md)。
+
+**下一步：M4-L2.3 验收**，随后按 [`docs/m4/README.md`](./docs/m4/README.md) 继续其余能力（计划 [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)）。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
 ## 环境要求
 

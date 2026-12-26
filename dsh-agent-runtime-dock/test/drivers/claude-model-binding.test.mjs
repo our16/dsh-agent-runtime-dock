@@ -191,7 +191,7 @@ dshTest('MB01 create binds DSH model, maps SDK model/env, flushes versioned bind
     assert.equal(options.env.ANTHROPIC_API_KEY, CLAUDE_TEST_MODEL_SECRET)
     assert.equal(options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '4096')
     assert.equal(options.env[markerKey], 'keep-me')
-    const pathKey = process.env.Path !== undefined ? 'Path' : 'PATH'
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path')
     assert.equal(options.env[pathKey], process.env[pathKey])
     assert.equal(JSON.stringify(handle.link).includes(CLAUDE_TEST_MODEL_SECRET), false)
     assert.equal(JSON.stringify(handle.runtime.snapshot()).includes(CLAUDE_TEST_MODEL_SECRET), false)
