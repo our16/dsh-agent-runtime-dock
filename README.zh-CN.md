@@ -2,7 +2,7 @@
 
 中文 | [English](./README.md)
 
-> **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK；L1 与 M4-L2.1 Host Tool Bridge 均已验收 PASS：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`compatLevel: 'L1'`）。
+> **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [1.4.0 验收报告](./docs/1.4/acceptance-report.md)。
 
 ## 项目简介
 
@@ -50,6 +50,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 ## 当前进度
 
+- **1.4.0 — 加固版本（2026-12-26）**：恢复语义收紧为只认最近一次成功提交的 Model Binding（历史未提交/失败选择不再重放；同进程重试保留）；Binding-first 恢复在 DSH 默认配置不可用/变化时仍可用，且仅在 `secretRef` 变化时刷新凭证引用；共享模型切换事务（`model-switch.mjs`）；完整官方 `Agent` 表面（持久 inbox、`runMaintenance`、`cancel({keepInbox})`、只读实时 `options`、`lifecycle.maintenance: true`）；OpenCode 多模型宿主复用（O5）、`reasoningEffort` → variant `low/high/max`（O6）、原生 `callIdCorrelation` → **L2**（MCP Host Tool 的 `ocCallId` 仍不可用，O9）；显式 Binding 刷新 API（O7）；启动所有权标记 GC（O8）；新会话选择修复 pi-ai per-model endpoint + 可见可操作错误提示（O11）。测试数字与发布状态见 [1.4.0 验收报告](./docs/1.4/acceptance-report.md)。
 - **M1**：Factory Capture + Native Driver + 唯一 AgentFactory 路由（独立 Profile 140/140 断言）。
 - **M2**：Runtime Management API、CLI 发现、DSH Model Resolver / Adapters / Binding、Runtime Launcher、独立控制台（73+ 自动化测试）。
 - **M3-A**：OpenCode CLI v2.6.7 实机验证（59/59；真实 DeepSeek + 本地 mock + 清理）。
@@ -66,7 +67,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **M4-L2.2 Model Binding — PASS，已验收（2026-12-26）**：Session create 时绑定 DSH 模型（`version:1` 快照）、`modelId → SDK options.model`、每 turn 按需解析凭证并注入 SDK 子进程 env 且脱敏、配置不可用/不兼容时 fail-closed、按 Session 选择模型并在下一 turn 生效、reasoningEffort 映射（`low/medium/high/xhigh/max`，`off → thinking.disabled`）。能力声明：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`、`compatLevel: 'L1'`；全量 **257/257**。报告：[`docs/m4/m4-l2-model-binding-acceptance-report.md`](./docs/m4/m4-l2-model-binding-acceptance-report.md)。
 - **M4-L2.3 Cross-process Native Session Resume — 已实现，待人工验收**：校验持久化 SessionLink 与 `model-binding`，经 `loopCtx.sessionData.open` 恢复，`resolveModelForSession({ mode:'resume' })` 保留绑定，恢复后首个 turn 使用 SDK `resume: nativeSessionId`，失败显式 `DRIVER_RESUME_FAILED`；真实 OS 进程重启仍为 UNVERIFIED。报告：[`docs/m4/m4-l2-cross-process-resume-report.md`](./docs/m4/m4-l2-cross-process-resume-report.md)。
 
-**下一步：M4-L2.3 验收**，随后按 [`docs/m4/README.md`](./docs/m4/README.md) 继续其余能力（计划 [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)）。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
+**1.4.0 文档**：[验收报告](./docs/1.4/acceptance-report.md)、[1.4 设计](./docs/11-1.4-optimization-design.md)、[1.4 执行计划](./docs/1.4/execution-plan.md)。下方历史里程碑条目保留为版本记录；当前能力与限制以 1.4.0 验收报告与包 README 为准。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
 ## 环境要求
 

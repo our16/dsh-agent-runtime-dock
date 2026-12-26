@@ -1,6 +1,6 @@
 # 1.4 优化计划评审与执行计划
 
-> 状态：已评审，执行中（2026-12-26）。
+> 状态：实现与文档同步完成，待 lead 最终全量回归、打包与发布收尾（2026-12-26）；更新见 §6 执行记录与 [`acceptance-report.md`](./acceptance-report.md)。
 > 设计输入：`docs/11-1.4-optimization-design.md`（v0.1 草案）。
 > 目标版本：`dsh-agent-runtime-dock@1.4.0`；基线 HEAD `393b0df`（1.3.0 + 协议文档）；全量测试基线 **356 / 356 pass, 0 skip**（约 65s）。
 > 执行模式：无人值守多 Agent 并行（共享任务板 task-1..task-4 起步），由 lead 统一审查、合并、回归、提交与发布。
@@ -93,4 +93,9 @@ P2（收尾）  F. 文档同步（docs/10、protocol、README）  [docs-release]
 |---|---|
 | 2026-12-26 20:xx | 读取并评审 docs/11；确认 HEAD 393b0df / 基线 356 pass；定位 O11 根因（pi-ai endpoint 缺失、OpenCode effort 参数、UI 提示不可见）。 |
 | 2026-12-26 20:xx | 创建 task-1..task-4，启动 selection-fix / model-core / facade-inbox / opencode-spikes 四个并行 Agent。 |
-| （后续） | Spike 结论、各任务完成、全量回归、发布结果持续补充。 |
+| 2026-12-26 20:xx–21:xx | Spike 完成：O6 GO（15/15）、O5 GO（12/12）、O9 GO 限定（11/11）；结论写入 `docs/1.4/spikes/` 与 `experiments/1.4/`；O8 GC 实现 + `test/management/state-gc.test.mjs`。 |
+| 2026-12-26 21:xx | task-1（O11）、task-2（O1/O2/O4/O7）、task-3（O3）完成：pi-ai endpoint/协议与 UI hints、恢复语义与 Binding-first、共享 `model-switch.mjs`、Facade 持久 inbox/maintenance/live options；lead 记录中间全量 **412/412 pass**。 |
+| 2026-12-26 21:xx | task-5 落地 O9（`callIdCorrelation: true`、`models.effort: true` → L2）并实现 O5 多模型复用（host catalog、`_switchModelInPlace`、`opencode-model-reuse.test.mjs`）。 |
+| 2026-12-26 21:xx | task-6 完成文档同步与版本号：`docs/10`、`docs/protocol/{agent-driver-interface,agent-event-mapping}.md`、四份 README、`docs/CHANGELOG.md` 1.4.0、`package.json`/`package-lock.json` 1.4.0、`docs/1.4/acceptance-report.md` 草稿；未 commit/push/tag/publish。 |
+| 21:4x | task-5（O5/O9）complete：`opencode-model-reuse.test.mjs` 5/5、opencode-* 69/69、management 70/70、全量 **420/420 pass（0 fail/0 skip，37.05s）**；lead 独立复跑全量 **420 tests / 420 pass / 0 fail / 0 skip（36.78s）**。 |
+| 待 lead | 最终 `node --test` 确认、`npm pack --dry-run`、diff 复核、commit/push/tag/Release；npm publish 视认证（当前 whoami 401，可能 BLOCKED）；回填验收报告 TODO 与发布结果。 |

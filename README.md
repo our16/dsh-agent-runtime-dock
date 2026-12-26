@@ -2,7 +2,7 @@
 
 [中文](./README.zh-CN.md) | English
 
-> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK; L1 accepted, M4-L2.1 Host Tool Bridge PASS — `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `compatLevel: 'L1'`).
+> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK). Both external drivers are now **L2** (`tools.hostBridge: 'full'`, `tools.parallelCalls: false`); see the [1.4.0 acceptance report](./docs/1.4/acceptance-report.md) for current capabilities, limitations and verification.
 
 ## Introduction
 
@@ -50,6 +50,7 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 
 ## Status
 
+- **1.4.0 — hardening release (2026-12-26)**: restore semantics narrowed to the latest successfully committed Model Binding (uncommitted/failed historical selections are no longer replayed; in-process retries are kept); Binding-first resume survives unavailable/changed DSH defaults and refreshes only a rotated `secretRef`; shared model switch transaction (`model-switch.mjs`); complete official `Agent` surface (durable inbox, `runMaintenance`, `cancel({keepInbox})`, live read-only `options`, `lifecycle.maintenance: true`); OpenCode multi-model host reuse (O5), `reasoningEffort` → variant `low/high/max` (O6), native `callIdCorrelation` → **L2** with MCP Host Tool `ocCallId` still unavailable (O9); explicit Binding refresh API (O7); startup ownership-marker GC (O8); new-session driver selection fixes for pi-ai per-model endpoints plus visible actionable error hints (O11). Test totals and release status: [1.4.0 acceptance report](./docs/1.4/acceptance-report.md).
 - **M1**: Factory Capture + Native Driver + single AgentFactory routing (140/140 profile assertions).
 - **M2**: Runtime Management API, CLI Discovery, DSH Model Resolver / Adapters / Binding, Runtime Launcher, standalone console (73+ automated tests).
 - **M3-A**: OpenCode CLI v2.6.7 real-machine verification (59/59; real DeepSeek + local mock + cleanup).
@@ -66,7 +67,7 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 - **M4-L2.2 Model Binding — PASS, accepted (2026-12-26)**: DSH model binding at Session create (`version:1` snapshot), `modelId → SDK options.model`, per-turn secret resolution into SDK child env with redaction, fail-closed on unavailable/incompatible config, per-Session model selection applied on the next turn, and reasoningEffort mapping (`low/medium/high/xhigh/max`, `off → thinking.disabled`). Capabilities: `models.selection: true`, `models.effort: true`, `models.dynamicDirectory: false`, `compatLevel: 'L1'`; full suite **257/257**. Report: [`docs/m4/m4-l2-model-binding-acceptance-report.md`](./docs/m4/m4-l2-model-binding-acceptance-report.md).
 - **M4-L2.3 Cross-process Native Session Resume — implemented, awaiting manual acceptance**: persisted SessionLink + `model-binding` validation, restore via `loopCtx.sessionData.open`, `resolveModelForSession({ mode:'resume' })`, first resumed turn uses SDK `resume: nativeSessionId`, fail-closed `DRIVER_RESUME_FAILED`; real OS-level restart remains UNVERIFIED. Report: [`docs/m4/m4-l2-cross-process-resume-report.md`](./docs/m4/m4-l2-cross-process-resume-report.md).
 
-**Next: M4-L2.3 acceptance**, then the remaining capabilities listed in [`docs/m4/README.md`](./docs/m4/README.md) (plan [`docs/m4/m4-claude-driver-implementation-plan.md`](./docs/m4/m4-claude-driver-implementation-plan.md)). Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
+**1.4.0 docs**: [acceptance report](./docs/1.4/acceptance-report.md), [1.4 design](./docs/11-1.4-optimization-design.md), [1.4 execution plan](./docs/1.4/execution-plan.md). Historical milestone entries below are kept as release history; current capabilities and limitations are in the 1.4.0 report and the package README. Roadmap: [`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md).
 
 ## Requirements
 

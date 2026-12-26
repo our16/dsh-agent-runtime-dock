@@ -4,6 +4,8 @@
 
 A DeepSeek Harness (DSH) 0.3 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
+> Current version: **1.4.0**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [1.4.0 acceptance report](../docs/1.4/acceptance-report.md) for verification and known limitations.
+
 ## Currently supported
 
 **Host version**: DeepSeek Harness 0.3.x, requiring `@deepseek-ai/dsh-agent-loop` **`>=0.3.0-rc.5 <0.4.0-0`**. Out-of-range or undetectable host versions fail closed; the plugin does not load and registers no services, drivers or factory.
@@ -20,15 +22,24 @@ A DeepSeek Harness (DSH) 0.3 Agent Runtime plugin: choose **DSH Native**, **Clau
 - **Per-session routing**: one Agent Loop per session; the default driver is used for new sessions, blank sessions can switch, and sessions lock once a turn starts.
 - **Claude Driver**: streaming text / reasoning / tool cards, Host Tool Bridge, approval and question bridges, image / file input, steer / inject, DSH model and reasoning-effort binding; config-gated hooks / MCP / plugins are partially supported.
 - **OpenCode Driver**: one private embedded `@opencode/sdk` host per DSH session (no child process, local port or HTTP SSE), isolated DSH model and credential injection, approval and question bridges, Host Tool Bridge, image / file input, steer / interrupt; Claude and OpenCode drivers both inherit the shared `StandardAgentDriver` base interface.
-- **Management and diagnostics**: the DSH `Agent Runtime` settings page selects the default driver and shows driver details; the optional standalone console shows runtime status, CLI support ranges and verified versions, and explicitly warns “此版本不适配” when a version is out of range.
+- **Restore semantics and model switching (1.4.0)**: restored sessions use the **latest successfully committed Model Binding**; an in-process `model.select` takes effect immediately and a failed switch can be retried on the next turn; uncommitted or failed historical `model/selection` records are not replayed across restarts and the session does not follow DSH default-model changes. Existing sessions keep restoring even when the current DSH default config is unavailable or changed (Binding-first; only the credential `secretRef` is refreshed, and only when the model identity is unchanged). Explicit config refresh is available via `manager.refreshSessionModelBinding()` (management API only; no UI/HTTP entry yet).
+- **Complete official `Agent` surface (1.4.0)**: `ExternalAgentFacade` now provides a durable `inbox` (folded from `agent/inbox/spliced`, consistent with the host inbox projection, surviving restart), `followup/steer/inject/send` routing, `cancel(..., { keepInbox })`, `whenIdle`, `runMaintenance` and a read-only live `options` view; both Claude and OpenCode declare `lifecycle.maintenance: true`.
+- **OpenCode capabilities (1.4.0)**: when the target model shares the current provider / endpoint / credential / package and was preloaded in the host catalog, a model switch reuses the existing embedded host (no host rebuild, no SQLite copy); otherwise it falls back to the safe rebuild path. `reasoningEffort` `low/high/max` map to `model.variants` (`models.effort: true`); other values fail closed. Native tool calls / native approvals correlate call IDs (`permissions.callIdCorrelation: true`, compat level **L2**).
+- **New-session driver selection (1.4.0)**: `RuntimeModelResolver` falls back to the installed `@earendil-works/pi-ai` catalog for per-model endpoints (e.g. `opencode-go/deepseek-v4.1-flash@high`) when existing sources have none; the OpenCode adapter supports `opencode-go` and protocol selection. Failed selections now return an actionable Chinese `hint` from the UI API and show a visible, dismissible tip in Settings and the session driver chip instead of only `⚠`.
+- **Temp / state directory GC (1.4.0)**: startup GC removes only plugin-owned temp dirs whose marker is valid, TTL has elapsed and the owner process is gone, plus stale `*.tmp-<pid>` and unreferenced empty state dirs; valid session dirs, unmarked dirs and foreign dirs are kept. `state-gc.mjs` also exports a controlled `cleanupSessionState()` (only when the DSH session no longer exists and no live handle remains).
+- **Management and diagnostics**: the DSH `Agent Runtime` settings page selects the default driver and shows driver details; the optional standalone console shows runtime status, CLI support ranges and verified versions, and explicitly warns “此版本不适配” when a version is out of range. Diagnostic fields: `ignoredPendingSelection` in `runtime.snapshot()`, `credentialRefresh` from restore, OpenCode `hostCatalog` and Link/snapshot `configFingerprint`, and UI error `hint` (never containing secrets).
 - **Security boundary**: model / provider / endpoint / credential fields are rejected in runtime config; credentials never enter argv, ordinary files, logs or session links.
 
 **Known limitations**
 
 - The Pi Driver is not implemented.
-- No real authentication probe: authentication stays unknown by default; the connection test is a launch / version probe and sends no model API request.
-- Host tools are text-only; parallel host tool calls (`parallelCalls: false`) and `additionalContexts` are not supported.
-- Real-OS cross-process resume still awaits manual verification; see the docs for detailed verification boundaries.
+- No real authentication probe: authentication stays unknown by default; the connection test is a launch / version probe and sends no model API request. Real-provider smoke requires explicit temporary credentials and is marked BLOCKED otherwise (never faked PASS); O5/O6/O9 evidence comes from local mock LLM / MCP.
+- Host tools are text-only; parallel host tool calls (`parallelCalls: false`) and `additionalContexts` are not supported. OpenCode `callIdCorrelation` covers native tools / native approvals only; MCP Host Tools have no native call ID and keep `ocCallId: null` / `ocCallIdBinding: 'unavailable'` with an independent `dshCallId` (no name/FIFO pairing).
+- Claude Code only supports Anthropic Messages endpoints; when the DSH model is OpenAI-protocol (e.g. `opencode-go/deepseek-v4.1-flash`), selecting Claude fails closed with a hint and rolls back to a working native session. Use OpenCode / dsh or an Anthropic-protocol model instead.
+- OpenCode `reasoningEffort` only opens the verified `low/high/max`; `off/minimal/medium/xhigh` and others fail closed. Acceptance of the corresponding provider fields by real upstream providers has not been verified with paid calls.
+- O5 multi-model reuse is limited to the same provider / endpoint / credential / package with the target model preloaded; cross-provider, non-preloaded models or a changed credential still rebuild the host. O7 explicit refresh is a management API only (no UI/HTTP entry).
+- GC does not automatically delete historical production leftovers; `cleanupSessionState()` is not yet wired to DSH session-deletion events (exported API for explicit callers); startup GC is disabled by default under `node:test`. `wake()` is absent in the rc.5 host and the facade does not define it.
+- Compat levels: Claude L2, OpenCode L2 (not L3-certified). Real-OS cross-process resume still awaits manual verification; see the docs for detailed verification boundaries.
 
 ## Usage
 
@@ -62,6 +73,8 @@ The console URL is exposed through the `agentRuntimeConsole` service; it is disa
 ## Docs and license
 
 - [Changelog](../docs/CHANGELOG.md) — version history and verification reports live under `docs/`
+- [1.4.0 acceptance report](../docs/1.4/acceptance-report.md) (spike conclusions and verification records)
+- [Agent Driver interface standard](../docs/protocol/agent-driver-interface.md) / [event mapping standard](../docs/protocol/agent-event-mapping.md) / [standard Agent Driver interface definition](../docs/10-standard-agent-driver-interface.md)
 - [Architecture and M2 docs index](../docs/m2/README.md)
 - [M3 OpenCode acceptance report](../docs/m3/m3-acceptance-report.md)
 - [M4 Claude Driver docs index](../docs/m4/README.md)

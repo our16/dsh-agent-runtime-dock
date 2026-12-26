@@ -1,6 +1,6 @@
 # Agent Driver 事件映射标准表
 
-> **状态**：标准实现文档 v1.0，对齐 `dsh-agent-runtime-dock@1.3.0`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`。
+> **状态**：v1.1（2026-12-26），对齐 `dsh-agent-runtime-dock@1.4.0`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 补充 inbox 投影/事件、模型选择恢复语义、OpenCode 原生 callId 与 Host Tool 限制）。
 > **适用范围**：外部 Driver（Claude、OpenCode）原生事件 → Canonical Event → DSH Session 事件 / live 通知 / plugin 记录。
 > **配套文件**：`docs/protocol/agent-driver-interface.md`（Driver 标准设计接口定义）。
 > **实现来源**：`src/protocol.mjs`、`src/drivers/claude/event-adapter.mjs`、`src/drivers/opencode/event-adapter.mjs`、`src/runtime/external-agent-facade.mjs`、`docs/schemas/agent-events.d.ts`。
@@ -40,10 +40,13 @@
 2. **live-only 不直接持久化**：`agent/assistant-stream`、`agent/status`、`agent/error` 以及流式 delta 通知是 live 通知；最终文本/推理/工具调用在 commit 时写入 `assistant/message` 与 `tool/call`。
 3. **工具调用顺序约束**：DSH 格式校验要求 `tool/call` 只出现在同一 step 的 `assistant/message` 已声明的 `tool-call` block 上；因此原生 `tool.started` 先进入 pending buffer，在 assistant 响应或 step 提交时一并写出 `assistant/message`（含 `tool-call` block）与 `tool/call`。结果先到则暂存，动作激活后立即补写 `tool/result`。
 4. **审批/问题由 DSH 服务负责**：`approval/asked`、`approval/decided` 只由 DSH `ApprovalService` 写入；外部 Driver 的 bridge 只发出 canonical `tool.approval.required` / `tool.approval.resolved` 或 `user.question.*`，再调用 DSH 服务。投影层不写这些审计事件。
-5. **`model/selection` 由模型控制器写入**：`agent.model.select()` 通过 `facade.session.append('model/selection', ...)` 持久化，不经过事件投影；下一 turn 由 `prepareTurn()` 预检并提交 Model Binding。
+5. **`model/selection` 由模型控制器写入**：`agent.model.select()` 通过 `facade.session.append('model/selection', ...)` 持久化，不经过事件投影；下一 turn 由 `prepareTurn()` 预检并提交 Model Binding。1.4 起恢复/重启只以最新成功提交的 Model Binding 为准，历史未提交/失败的 `model/selection` 不重放；同进程 live selection 仍可重试（见 §5.4）。
 6. **未知事件永不伪造 DSH 类型**：未知/未处理的 native 消息、SSE 事件、诊断事件统一映射为 `driver.raw`，投影为 `plugin:agent-driver/*-raw` 记录，保留脱敏后的原生 raw。
 7. **`plugin:` 记录只允许扩展**：Driver 扩展记录类型必须为 `plugin:${string}` 且作为 ignorable 记录写入；Dock 自身只写 `plugin:agent-driver/session-link`。
 8. **失败隔离**：Layer 3 的单事件投影异常被包含，不中断事件泵；Layer 2 校验失败事件进入 `invalidCanonicalEvents`，不产生 DSH 事件。
+9. **inbox 持久事件仅限已知 `agent/inbox/spliced`（1.4）**：`ExternalDurableInbox` 通过 `facade.session.append('agent/inbox/spliced', ...)` 写队列变更/claim，并增量 fold 同一事件；折叠语义与 DSH `inbox` 投影一致；`agent/inbox/inserted|claimed|discarded` 为 facade 逐消息发出的 live 事件，不持久化；详见 §2.4 / §5.4。
+10. **OpenCode 原生 callId 关联（O9，1.4）**：`session.tool.*` 的 `data.id` 与 `permission.asked.source.id` 是同一原生 callId；投影到 DSH `tool/call`、`tool/result`、assistant `tool-call` 与 `approval/asked.callId`。MCP Host Tool 的 `tools/call` 不携带该 id，保持 `ocCallId:null` / `ocCallIdBinding:'unavailable'` 与独立 `dshCallId`，不得以 name/FIFO 推断；详见 §4.1。
+11. **live options 不是事件**：`facade.options` 是只读实时访问器，按 `model.current()` / 当前有效 Binding 重新计算；不产生 Session 事件，不得包含 secret。
 
 ### 1.4 脱敏与大小限制
 
@@ -69,7 +72,7 @@
 | `session.disposed` | 会话释放 | — | — | 保留；由 handle / facade `dispose()` 生命周期管理 | 当前不投影 |
 | `session.error` | 会话级致命错误 | — | — | 保留；turn/step 失败使用 `agent.error` + `turn.completed` | 当前不投影 |
 | `agent.started` | Agent 开始 | — | — | 保留；registry 发布 `agent/created` | Driver 不伪造 |
-| `agent.status.changed` | `idle` / `running` 切换 | — | — | live `agent/status`（若投影收到）；无 durable | 当前由 `ExternalAgentFacade.emitStatus()` 直接分发 |
+| `agent.status.changed` | `idle` / `running` 切换 | — | — | live `agent/status`；无 durable | 1.4 起由 `ExternalAgentFacade` 阶段机（`_setPhase`）直接分发；maintenance 期间公开 status 保持 `idle`；`emitStatus()` 仅为 deprecated no-op |
 | `agent.idle` | Agent 空闲 | — | — | 保留；`whenIdle()` 与 facade status 管理 | 当前不投影 |
 | `agent.error` | step/turn 失败 | `result` 错误（`is_error` 或非 `success` subtype），code=`CLAUDE_EXECUTION_FAILED` | `session.execution.failed` | live `agent/error`；随后 `turn.completed` 的 error reason 持久化为 `turn/end` | 不单独持久化 `agent.error` |
 | `turn.started` | 开启 turn | 由 `projection.beginTurn()` 直接写 DSH 事件（`autoBoundaries` 抑制 canonical 边界） | 同 Claude；纯映射虽有 `session.execution.started`，但 `autoBoundaries` 抑制 | durable `turn/start`；lifecycle plugin 记录（canonical 模式） | 当前 turn 边界由 Driver 直接调用 `projection.beginTurn()` |
@@ -86,7 +89,7 @@
 | `agent.message.completed` | 文本 block 完成 | `assistant` message 的 `text` block | `session.text.ended` | 暂存 `pendingBlocks`；在响应/step/turn 结束时 commit 为 `assistant/message`（含 `stream` 快照）并发出 stream `end(committed)` | `payload.content` 必须为 `ContentBlock[]` |
 | `agent.reasoning.delta` | 推理增量 | `stream_event` → `content_block_delta` / `thinking_delta` | `session.reasoning.delta` | live：`agent/assistant-stream` 的 `chunk`（`reasoning-delta`）；无 durable | 不单独持久化 delta |
 | `agent.reasoning.completed` | 推理 block 完成 | `assistant` message 的 `thinking` block | `session.reasoning.ended` | 暂存为 reasoning block，commit 时写入 `assistant/message` | 与文本同一 stream 聚合 |
-| `input.steered` | steer/inject 已投递 | 控制面 `emitCanonical('input.steered')`（steer 成功投递时） | `session.inbox.delivered`（仅已追踪的 steer；未追踪则 `driver.raw`） | 无 DSH known event；写 `plugin:agent-driver/control` 记录 | 需 `turnId`、`steerSeq`、`mode`、`status` 等必填字段 |
+| `input.steered` | steer/inject 已投递 | 控制面 `emitCanonical('input.steered')`（steer 成功投递时） | `session.inbox.delivered`（仅已追踪的 steer；未追踪则 `driver.raw`） | 无 DSH known event；写 `plugin:agent-driver/control` 记录 | 需 `turnId`、`steerSeq`、`mode`、`status` 等必填字段；1.4 起 steer/inject 先经 facade 持久 inbox 排队，交付后再发 canonical `input.steered`；inbox 生命周期事件见 §2.4 |
 | `execution.interrupted` | 执行被中断 | `result` 且 adapter `state.interrupted === true`；取消原因来自 `cancelReason` | `session.execution.interrupted`；Driver interrupt 兜底 `emitCanonical('execution.interrupted')` | 无 DSH known event；写 control plugin 记录；通常紧跟 `turn.completed(reason=aborted)` | OpenCode 取消原因可被 Driver 明确 `cancelReason` 覆盖 |
 
 ### 2.3 工具、审批与问题
@@ -103,6 +106,25 @@
 | `user.question.required` | 向用户提问 | Question Bridge 控制面 `emitCanonical`（AskUserQuestion） | `form.created` | 无 DSH known event；写 control + question plugin 记录；实际提问经 `ctx.userQuestions.ask` | `requestId` 非空，`questions` 非空数组 |
 | `user.question.answered` | 用户已回答 | Question Bridge 控制面 `emitCanonical` | Question Bridge 控制面 `emitCanonical` | 无 DSH known event；写 control + question plugin 记录 | 回答写回原生 Runtime（`form.reply` 等） |
 | `driver.raw` | 未知/诊断原生事件 | 未知 SDK message、`system.*`、不支持的 block、Driver 诊断 | 未知 SSE 事件、Bridge 诊断、状态不一致 | durable：`plugin:agent-driver/claude-raw` / `plugin:agent-driver/opencode-raw` 记录；无 DSH known event | 保留脱敏后的 `native.raw`；任何未知事件不得伪造 DSH 类型 |
+
+### 2.4 非 Canonical 的 Facade / 宿主生命周期事件（1.4）
+
+Facade 层的 inbox、model 与 live options 不属于 Layer 1–3 canonical 映射；由 `ExternalAgentFacade` / `ExternalDurableInbox` 按 DSH 官方契约直接读写 Session 日志并分发 live 通知：
+
+| 事件/接口 | 类别 | 写入方/触发 | 持久化 | 说明 |
+|---|---|---|---|---|
+| `agent/inbox/spliced` | DSH 已知 Session 事件 | `ExternalDurableInbox` 命令 API（append/prepend/replace/remove/splice/clear/cancel）与 claim/`restoreInterrupted` | durable | 唯一 inbox 持久事件；payload `{ target:'next-turn'|'next-step', start, removedCount?, inserted: UserMessage[], outcome?:'canceled' }`；官方 `inbox` 投影与 facade 增量 fold 保持一致；不新增事件类型 |
+| `agent/inbox/inserted` | live | 每次插入逐消息 | 否 | `{ message }` |
+| `agent/inbox/claimed` | live | primary claim（`runtime.send` 前）或 turn 内 steer/inject 交付后 | 否 | `{ message, turn }`；`turn` = 此前 `turn/start` 数 + 1 |
+| `agent/inbox/discarded` | live | remove/replace/clear/cancel 删除 pending 消息 | 否 | `{ message }`；replace 先 discarded 旧消息再 inserted 新消息 |
+| `model/selection` | DSH 已知 Session 事件 | 模型选择控制器 `select()` | durable | 只写用户意图；恢复不重放未提交/失败记录；详见 §5.4 |
+| `agent/status` | live | `ExternalAgentFacade` 阶段机 | 否 | maintenance 期间保持 `idle`，不发出 running 通知 |
+| `agent/error` | live | facade `_driveTurn` / next-step 交付失败（仅 turn 仍活跃时） | 否 | 错误原因由 `turn/end` 持久化 |
+| `options` | 非事件 | `facade.options` 只读 Proxy | 否 | 每次读取按 `model.current()` / 当前有效 Binding 重新计算；不含 secret |
+
+- inbox 的 `inserted/claimed/discarded` 不是 canonical 事件，不经过 adapter 的 `seq`/校验；由 facade 的 `agentEvents` 分发。
+- 官方 `inbox` 投影与 facade 的 fold 必须一致；`restoreInterrupted()` 只在初始化时把 crash-orphaned claim 放回 `next-turn`，不自动开启 turn。
+- facade 不定义 `wake()`（rc.5 无该 API）。
 
 ---
 
@@ -159,19 +181,19 @@
 | `session.reasoning.started` | —（忽略） | 仅开始标记，无 canonical 输出 |
 | `session.reasoning.delta` | `agent.reasoning.delta` | 支持 `data.ordinal` 作为 `blockIndex` |
 | `session.reasoning.ended` | `agent.reasoning.completed` | `content = [{ type:'text', text: data.text }]` |
-| `session.tool.called` | `tool.started` | `origin:'native'`，`callId = data.id`，`toolName = data.name`（缺失时回退缓存名） |
-| `session.tool.success` | `tool.completed` | 内容转文本/显式文件占位 `ContentBlock[]` |
-| `session.tool.failed` | `tool.failed` | 错误可为字符串或 `{ message }`；保留可选 `content` |
+| `session.tool.called` | `tool.started` | `origin:'native'`，`callId = data.id`（O9：与 provider `tool_call.id`、`permission.asked.source.id` 为同一原生 callId），`toolName = data.name`（缺失时回退缓存名） |
+| `session.tool.success` | `tool.completed` | 内容转文本/显式文件占位 `ContentBlock[]`；`data.id` 为同一原生 callId → DSH `tool/result.message.toolCallId` |
+| `session.tool.failed` | `tool.failed` | 错误可为字符串或 `{ message }`；保留可选 `content`；`data.id` 为同一原生 callId → DSH `tool/result(isError:true)` |
 | `session.execution.succeeded` | `turn.completed(reason=completed)` | — |
 | `session.execution.failed` | `agent.error` + `turn.completed(reason=error)` | 错误对象带 message/code；`turn.completed` 错误 code 为 `UNKNOWN`（由 turn/end 持久化） |
 | `session.execution.interrupted` | `execution.interrupted` + `turn.completed(reason=aborted)` | 取消原因优先使用 Driver 注入的 `cancelReason`，否则按原生 reason 映射（`shutdown`→disposed，`superseded`→parent，其余→user） |
-| `session.inbox.delivered` | `input.steered`（已追踪 steer）或 `driver.raw`（未追踪） | `mode = delivery === 'steer' ? 'steer' : 'inject'`，status=`acknowledged` |
-| `permission.asked` | `tool.approval.required` | `requestId = data.id`，`toolName = data.action`，`origin:'native'`，`input = data.resources` |
+| `session.inbox.delivered` | `input.steered`（已追踪 steer）或 `driver.raw`（未追踪） | `mode = delivery === 'steer' ? 'steer' : 'inject'`，status=`acknowledged`；此原生事件是 Driver 交付确认，不替代 facade 的持久 inbox 生命周期事件（§2.4） |
+| `permission.asked` | `tool.approval.required` | `requestId = data.id`（独立 `per_*` 审批 id，仅用于回复路由），`toolName = data.action`，`origin:'native'`，`input = data.resources`；Approval Bridge 将 `source.id` 作为 DSH `callId`（原生工具 callId，O9），`source.messageID` 指向所属 assistant message |
 | `permission.replied` | `tool.approval.resolved` | 按 `nativeRequestId` 去重，避免与 Approval Bridge 重复 |
 | `form.created` | `user.question.required` | 将 OpenCode `Form.Fields` 映射为 DSH `AskUserQuestionItem[]`；不合法字段由 Question Bridge fail-closed cancel |
 | `session.step.streamed` | —（无 canonical） | 触发 `projection.afterNativeStepStreamed()`，提交本 step 文本/tool-call |
 | `session.step.ended` | —（无 canonical） | 触发 `projection.afterNativeStepEnded()`，提交并关闭 DSH step |
-| `session.tool.input.started` | —（无 canonical） | 仅缓存 `data.name` 供后续 `session.tool.called` 使用 |
+| `session.tool.input.started` | —（无 canonical） | 缓存 `data.name` 供后续 `session.tool.called` 使用；`data.id`、`assistantMessageID` 与后续 `called`/`permission.asked.source` 一致（O9） |
 | 其他/未知 SSE 事件 | `driver.raw` | `nativeType = event.type`，保留 sanitized raw |
 
 **OpenCode 控制面事件**（不来自 SSE pump，由 `emitCanonical()` / Bridge 发出）：
@@ -184,6 +206,17 @@
 | Driver 主动中断（原生事件缺失） | `execution.interrupted` | `turnId`、`reason:'user'`、`requestedBy:'driver'`；随后 `turn.completed(aborted)` |
 | 取消/中断/诊断 | `driver.raw` | `driver.state-mismatch`、`driver.host-tools-unsettled`、`driver.interrupt-failed`、`driver.interaction-mismatch`、`host-tool.permission-auto-allowed`、`question-bridge.mismatch` 等 |
 | 兜底结束 turn | `turn.completed` | `closeTurn()` 或原生事件已收口时只写一次 |
+
+### 4.1 OpenCode 原生 callId 关联与 Host Tool 限制（O9，1.4）
+
+Spike 结论：**GO（限定范围）**，详见 [opencode-callid.md](../1.4/spikes/opencode-callid.md)。
+
+- **原生工具/原生审批（可关联）**：mock LLM 返回的 provider `tool_calls[].id`（如 `call_*`）依次出现在 `session.tool.input.started.id`、`session.tool.called.id`、`session.tool.success/failed.id` 与 `permission.asked.source.id`；`assistantMessageID` 与 `permission.asked.source.messageID` 指向所属 assistant message。`event-adapter.mjs` 的 `callId = data.id` 与 `approval-bridge.mjs` 的 `callId: raw.source?.id` 已正确使用该值，因此：
+  - DSH `tool/call.callId`、assistant message `tool-call.id`、`tool/result.message.toolCallId`（成功/拒绝失败）与 `approval/asked.callId` 全部等于同一原生 callId；`permission.asked.id`（`per_*`）仍仅作 `requestId`，不冒充 callId。
+  - 拒绝/中止路径（审批 reject → `session.tool.failed`）与 `approval/decided` 使用同一 callId。
+- **MCP Host Tool（不可关联，限制保留）**：OpenCode 向 MCP server 发出的 `tools/call` payload 只有 `name`、`arguments`、`_meta.progressToken`、`_meta.ai.opencode/sessionID`，没有原生 callId；JSON-RPC 自增 `id` 与之无关。`host-tool-bridge` 保持 `ocCallId: null`、`ocCallIdBinding: 'unavailable'` 与独立生成的 `dshCallId`；禁止以工具 name/FIFO/顺序配对。
+- **能力声明**：`permissions.callIdCorrelation: true` 仅指上述原生范围；`deriveCompatLevel()` 据此将 OpenCode 推导为 **L2**（`tools.hostBridge:'full'`、`approval/userQuestions/policyMapping:true` 自 1.3 起已满足）。
+- 未验证边界：Spike 使用 OpenAI-compatible chat 路径；Anthropic `toolu_*` 路径在 M3-B2.3.1 有同类证据但未在本 Spike 重跑；并行工具调用声明仍为 `parallelCalls:false`（id 本身每调用独立，不依赖顺序）。
 
 ---
 
@@ -201,17 +234,19 @@
 | `tool/call` | `_commitStream()` | 随 `assistant/message` 同步写入 | 仅针对该 assistant message 已声明的工具调用 |
 | `tool/result` | `_appendToolResult()` | 原生工具结果完成或 turn 结束时补结算 | `createToolResultMessage({ callId, content, isError })` |
 | `turn/end` | 投影 `turn.completed` / `endTurn()` | turn 完成、失败、中断或 dispose | `reason` 保留 `completed` / `error` / `aborted` 等 |
-| `model/selection` | 模型选择控制器 | `agent.model.select()` | 与事件投影无关；由 `ClaudeModelSelectionController` / `OpenCodeModelSelectionController` 直接 `session.append` |
-| `approval/asked` / `approval/decided` | DSH `ApprovalService` | Bridge 调用 DSH 审批服务时 | Driver 不直接写 |
+| `agent/inbox/spliced` | `ExternalDurableInbox`（经 `facade.session.append`） | inbox 命令（append/prepend/replace/remove/splice/clear/cancel）与 claim/`restoreInterrupted` | durable；`{ target, start, removedCount?, inserted, outcome? }`；官方 `inbox` 投影与 facade 增量 fold 都消费；不新增事件类型；见 §5.4 |
+| `model/selection` | 模型选择控制器 | `agent.model.select()` | 与事件投影无关；由 `ClaudeModelSelectionController` / `OpenCodeModelSelectionController` 直接 `session.append`；1.4 恢复只认最新成功 Binding，未提交/失败记录不重放 |
+| `approval/asked` / `approval/decided` | DSH `ApprovalService` | Bridge 调用 DSH 审批服务时 | Driver 不直接写；OpenCode 原生审批 `approval/asked.callId` = 原生 callId（`source.id`），见 §4.1 |
 
 ### 5.2 Live Agent 通知
 
 | DSH 通知 | 发送方 | 触发 | 持久化 |
 |---|---|---|---|
 | `agent/created` / `agent/disposed` | DSH `AgentRegistry` | Agent 发布/移除（含 dispose） | 否 |
-| `agent/status` | `ExternalAgentFacade.emitStatus()`；或投影收到 canonical `agent.status.changed` | status 在 `idle`/`running` 间切换 | 否 |
+| `agent/status` | `ExternalAgentFacade` 阶段机（`_setPhase`） | status 在 `idle`/`running` 间切换；maintenance 期间保持 `idle` | 否 |
 | `agent/error` | facade `_driveTurn` 捕获发送异常；或投影收到 canonical `agent.error` | turn/step 失败 | 否（错误原因在 `turn/end` 持久化） |
 | `agent/assistant-stream` | 投影 `_startStream()` / `_pushDelta()` | `start` / `chunk` / `end` 帧；end 可带 `{ outcome: { kind:'committed', eventType, seq } }` | 否（最终内容在 `assistant/message`） |
+| `agent/inbox/inserted` / `agent/inbox/claimed` / `agent/inbox/discarded` | `ExternalAgentFacade` / `ExternalDurableInbox` | 插入 / 消费 / 删除（含替换、clear、cancel）时逐消息发出；`inserted`/`discarded` 为 `{ message }`，`claimed` 为 `{ message, turn }` | 否（持久状态由 `agent/inbox/spliced` 折叠） |
 
 ### 5.3 Plugin 扩展记录
 
@@ -227,7 +262,16 @@
 | OpenCode | `plugin:agent-driver/opencode-tool` | `tool.started`、`tool.completed`、`tool.failed`、`tool.approval.required` | `canonical`、`native`、脱敏 payload |
 | OpenCode | `plugin:agent-driver/control` | `tool.approval.resolved`、`input.steered`、`execution.interrupted`、`user.question.*` | `canonical`、`native`、脱敏 payload |
 | OpenCode | `plugin:agent-driver/question` | `user.question.required` / `user.question.answered` | `kind` + 脱敏问题/回答 |
-| Dock | `plugin:agent-driver/session-link` | 会话路由持久化 | Link 版本/Driver/Runtime/原生会话 id/指纹/绑定摘要；不含凭证值 |
+| Dock | `plugin:agent-driver/session-link` | 会话路由持久化 | Link 版本/Driver/Runtime/原生会话 id/指纹/绑定摘要；不含凭证值；1.4 起 OpenCode 摘要可含安全 `configFingerprint`（来自 `summarizeModelBinding`），仍不含 secret |
+
+### 5.4 inbox 与模型选择的持久语义（1.4）
+
+- **inbox 持久化**：`ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold `agent/inbox/spliced`，与 DSH 0.3.0-rc.5 官方 `inboxProjectionDefinition` 等价（移植并注明来源）；维护 `queues.next-turn/next-step` 与 `claim.pending/interrupted`，必须与宿主已注册的 `inbox` 投影一致。
+- **命令/claim 语义**：`clear()` 先 `next-step` 后 `next-turn`；`append/prepend/replace/remove/splice` 采用标准数组归一化（负 start、clamp、截断）；重复 id 在写入前抛 `INBOX_MESSAGE_DUPLICATE`，不写日志；非法/越界持久 splice 在 fold 抛 `invalid persisted inbox splice at session seq N`。`replace`/`splice` 先发 `agent/inbox/discarded` 再发 `agent/inbox/inserted`。
+- **claim 状态机**：`step/start` 清空 `claim.pending`；`turn/end(interrupted)` 将 pending 移入 `claim.interrupted`，其它结束原因清空；`session/end-seed` 仅在 `inherited:true` 时清空 claim。facade 初始化（Session announce 后）调用 `restoreInterrupted()` 把 crash-orphaned claim 放回 `next-turn` 头部（追加 splice + inserted）。
+- **跨重启/释放**：idle 时写入的 nextTurn/nextStep 在 dispose/reopen 后保留，恢复不自动开 turn（需新 wake）；facade `dispose()` 保留持久 inbox；`cancel({kind:'disposed'})` 默认清空（`keepInbox:true` 保留）。`cancel()`（非 disposed）默认先清 `next-step` 再清 `next-turn` 并 emit discarded；`keepInbox:true` 保留；idle 时仍默认清空 pending inbox（官方 rc.5 语义），但不 abort、不武装后续活动。
+- **模型选择恢复（O1）**：`model/selection` 只表达用户意图；恢复/重启以最新成功提交的 Model Binding 为唯一初始选择，历史未提交/失败记录不重放；同进程 live selection 保留并可重试；`current()` 不读 `request/header` 或 DSH 默认模型。`runtime.snapshot()` 的 `ignoredPendingSelection:true` 为只读诊断，不新增事件、不改写日志。
+- **诊断与 UI**：`resolveForSession` 的 `credentialRefresh`（`refreshed|skipped|unavailable`）为只读返回值，不写入 Binding/Link；UI API 错误 `hint` / `details.hint` 属于 HTTP 错误响应，不进入 Session Log 或事件流。
 
 ---
 
@@ -241,3 +285,8 @@
 6. **未知事件安全降级**：未知 native 消息/SSE 事件必须成为 `driver.raw` 与 raw plugin 记录，不得映射为已知 DSH Session 事件；记录内容必须脱敏且大小受限。
 7. **凭证不落盘**：事件/plugin 记录/Link/Binding/日志/错误消息中不得出现完整 API key、Bearer token 或 secret 值；测试以固定 fake secret 检查 DB、日志、Link 与事件无泄漏。
 8. **Driver 隔离**：Claude 与 OpenCode 各自维护独立 adapter/projection 实例；单会话事件不串入其他会话（OpenCode adapter 校验 `data.sessionID === nativeSessionId`）。
+9. **inbox 持久与事件一致（1.4）**：唯一 inbox 持久事件为 `agent/inbox/spliced`；facade fold 结果与宿主官方 `inbox` 投影一致（`queues` 与 claim）；`inserted/claimed/discarded` 逐消息 live 发出且不持久化；重复 id、非法持久 splice 被拒绝；跨重启队列与中断 claim 正确恢复；`restoreInterrupted` 不自动开启 turn。
+10. **模型选择恢复（1.4）**：仅最近成功提交 Binding 跨重启生效；未提交/失败 `model/selection` 不重放；同进程 live selection 失败后仍可重试；`ignoredPendingSelection` 只读、不写事件；`model.select` 不立即切换/请求。
+11. **maintenance 与 live options（1.4）**：`runMaintenance` 期间公开 status 保持 `idle`、不发出 running `agent/status`；新唤醒输入存入 inbox 并在任务后进入 turn；`whenIdle()` 覆盖维护与其后唤醒；`facade.options` 按 `model.current()`/有效 Binding 动态计算且不含 secret。
+12. **OpenCode callId 关联（O9）**：原生工具的 `tool/call.callId`、`tool/result.message.toolCallId`、assistant `tool-call.id`、`approval/asked.callId` 全部等于 provider tool_call id（拒绝/失败路径同一 id）；Host Tool 仍 `ocCallId === null`、`ocCallIdBinding === 'unavailable'`、`dshCallId` 独立，不按 name/FIFO 配对。
+13. **状态/错误边界（1.4）**：maintenance/空闲阶段不因 next-step 交付失败伪造 `agent/error`；取消后提交的唤醒输入改路由 `next-turn` 并在收敛后开启 turn；`dispose()` 幂等且无未处理 rejection。
