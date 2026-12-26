@@ -2,6 +2,12 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.3.0 — 2026-12-26
+
+- **OpenCode 会话级模型切换**：实现 `OpenCodeModelSelectionController` 与 `agent.model.current/select`，`select` 只持久化 `model/selection`，下一 turn 在 `prepareTurn()` 中经 Model Resolver / Adapter / 凭证预检后生效；首次创建支持显式 `agentOptions` 模型选择。
+- **嵌入式 SDK 切换事务**：切换时克隆当前 SQLite 状态到新的隔离数据目录，创建新 `@opencode/sdk` 宿主并用 `session.switchModel` 切到目标模型；全部预检与宿主准备完成后再提交 Model Binding，失败时释放新资源并保持旧 Host / Binding 不变；恢复/重启时按 DSH Binding 对齐原生会话模型。
+- **能力与测试**：`capabilities.models.selection: true`；新增 mock LLM 验证（下一 turn 切换、失败 fail-closed 与恢复、活动 turn 期间延后生效与多会话隔离、dispose 后恢复保留切换模型）；全量测试 **356/356** 通过。
+
 ## 1.2.0 — 2026-12-26
 
 - **标准 Driver 基础接口**：新增 `src/drivers/standard-driver.mjs`（`StandardAgentDriver` / `StandardDriverRuntime` / `STANDARD_DRIVER_METHODS`），统一校验 Driver manifest 并约束 `createAgent` / `resume` / `createFromData` / `dispose` 与运行时 SPI；`ClaudeDriver`、`OpenCodeDriver` 及 `ClaudeSessionRuntime` 继承该标准接口，包入口导出 `./drivers/standard`。
