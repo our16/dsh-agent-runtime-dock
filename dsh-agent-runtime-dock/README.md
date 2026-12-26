@@ -2,8 +2,8 @@
 
 [中文](./README.md) | [English](./README.en.md) | [仓库根 README](../README.zh-CN.md)
 
-> **版本**：`1.0.0-alpha.0`
-> **1.0.0-alpha.0 状态**：Core Canonical Event 字段校验；Claude 当前 turn steer/inject、Question Bridge（blocking）、Image/File 输入、Transcript/Activity 投影与受控 Hooks/MCP/Plugins；OpenCode Question Bridge、Image/File 输入（真实 `opencode.exe` v2.6.7 验证）、in-process detach/reattach；统一能力矩阵与 UI。`node --test` 319/319。**Pi Driver 未实现（暂停）**；OpenCode 跨 OS 进程恢复仍 blocked。
+> **版本**：`1.0.0-alpha.1`
+> **1.0.0-alpha.1 状态**：Core Canonical Event 字段校验；Claude 当前 turn steer/inject、Question Bridge（blocking）、Image/File 输入、Transcript/Activity 投影与受控 Hooks/MCP/Plugins；OpenCode Question Bridge、Image/File 输入（真实 `opencode.exe` v2.6.7 验证）、in-process detach/reattach；统一能力矩阵与 UI。`node --test` 333/333。**Pi Driver 未实现（暂停）**；OpenCode 跨 OS 进程恢复仍 blocked。
 > **目标宿主**：DeepSeek Harness Desktop **0.3.0-rc.5**
 > **当前状态**：M1/M2 已完成；**M3 最小可靠验收 PASS（2026-12-25：自动化 149/149、真实 DSH CLI Profile 19/19；包含 OpenCode Driver 与 Host Tool Bridge）**，`compatLevel` L1 — 见 [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md)；**M4 Claude Driver L1 PASS（2026-12-25：Claude 24/24、真实官方 SDK smoke PASS）** — 见 [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md)；**M4-L2.1 Host Tool Bridge PASS（2026-12-25：H01–H21 全部通过；L2.1 专项 61/61、全量 234/234；真实 `host_ping` smoke 单次调用功能 PASS；`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`，`compatLevel` L1）** — 见 [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) 与 [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md)。
 > 方案 C 依赖 DSH/Cordis 内部机制，DSH 升级必须重跑兼容金丝雀 + 测试；详见 `../docs/04`、`../docs/07`。

@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-runtime-dock",
-  "version": "1.0.0-alpha.0",
+  "version": "1.0.0-alpha.1",
   "description": "DSH Agent Runtime Dock — unified Agent Driver contract, Runtime Management center, DSH model resolver/adapters, single AgentFactory routing, and Native Driver for DeepSeek Harness 0.3",
   "type": "module",
   "license": "MIT",
@@ -54,7 +54,10 @@
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-ui-conversation"]
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
     }
   },
   "dependencies": {
