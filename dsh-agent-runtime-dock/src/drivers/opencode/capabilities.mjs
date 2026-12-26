@@ -1,10 +1,10 @@
 /**
- * OpenCode Driver manifest and honest M3-B1 capability declaration.
+ * OpenCode Driver manifest and honest capability declaration.
  *
- * M3-B1 covers creation, text input, structured SSE events, durable DSH
- * transcript projection, native tool activity records, and disposal. Host
- * Tool Bridge, approval/question bridging, steer and unified interrupt
- * semantics are explicitly deferred and declared false.
+ * The Driver runs the official embedded `@opencode/sdk` host in-process
+ * (version-locked to the verified OpenCode 2.6.7 contract) and keeps the DSH
+ * approval/question/host-tool bridges, durable transcript projection and
+ * lifecycle semantics. Capabilities that are not implemented remain false.
  */
 
 export const OPENCODE_DRIVER_ID = 'opencode'
@@ -19,7 +19,7 @@ export function openCodeCapabilities() {
   return {
     session: {
       create: true,
-      // Same-process live reattach is supported; cross-process restore is M3-C.
+      // Same-process live reattach and durable-state restore are supported.
       resume: true,
       createFromData: true,
       importNative: false,
@@ -87,7 +87,7 @@ export function openCodeManifest(options = {}) {
   const capabilities = openCodeCapabilities()
   return {
     id: driverId,
-    displayName: 'OpenCode (v2 Server)',
+    displayName: 'OpenCode (Embedded SDK)',
     version: options.version ?? '0.1.0',
     contractVersion: '^0.1.0',
     compatLevel: deriveCompatLevel(capabilities),

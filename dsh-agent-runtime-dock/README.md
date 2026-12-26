@@ -12,14 +12,14 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 |---|---|---|---|---|
 | `dsh`（默认） | DSH Native | `>=0.3.0-rc.5 <0.4.0-0` | `0.3.0-rc.5` | 代理官方 Agent Loop |
 | `claude` | Claude Code（官方 Agent SDK `0.3.358` 内嵌 `2.1.358`） | `>=2.1.0 <2.2.0-0` | `2.1.358` | 可用 |
-| `opencode` | OpenCode（`opencode serve` v2 Server API） | `>=2.6.7 <2.7.0-0` | `2.6.7` | 可用；其他版本未单独验证，适配器默认 fail-closed |
+| `opencode` | OpenCode（官方嵌入式 `@opencode/sdk` 2.6.7） | `>=2.6.7 <2.7.0-0` | `2.6.7` | 可用；其他版本未单独验证，适配器默认 fail-closed |
 | `pi` | Pi | — | — | 尚未实现，不支持 |
 
 **已支持的能力**
 
 - **按会话路由**：一个 Session 只运行一个 Agent Loop；默认驱动用于新会话，未开始 turn 的会话可切换，开始后锁定。
 - **Claude Driver**：流式文本 / 推理 / 工具卡片、Host Tool Bridge、审批与提问桥接、图片 / 文件输入、steer / inject、DSH 模型与推理强度绑定；受控 hooks / MCP / plugins 为部分支持。
-- **OpenCode Driver**：每个 DSH 会话独立 `opencode serve`、DSH 模型与凭证隔离注入、审批与提问桥接、Host Tool Bridge、图片 / 文件输入、steer / interrupt。
+- **OpenCode Driver**：每个 DSH 会话独立嵌入式 `@opencode/sdk` 宿主（无子进程 / 本地端口 / HTTP SSE）、DSH 模型与凭证隔离注入、审批与提问桥接、Host Tool Bridge、图片 / 文件输入、steer / interrupt；与 Claude Driver 共同继承标准 `StandardAgentDriver` 基础接口。
 - **管理与诊断**：DSH 设置页 `Agent Runtime` 可选择默认驱动并查看驱动信息；独立管理控制台展示 Runtime 状态、CLI 版本范围与已验证版本，版本超出范围时明确提示“此版本不适配”。
 - **安全边界**：模型 / provider / endpoint / 凭证不写入 Runtime 配置；凭证不进入 argv、普通文件、日志或 session link。
 
@@ -36,7 +36,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 2. **准备 Runtime**：
    - `dsh`：无需额外安装，直接使用 DSH 自身能力。
    - `claude`：使用插件依赖的官方 SDK（`@anthropic-ai/claude-agent-sdk@0.3.358`）；在 DSH 中配置可用模型与凭证。
-   - `opencode`：安装 OpenCode CLI（建议 `2.6.7`）并确保可从 `PATH` 发现，或在 Runtime 配置中指定自定义路径；模型与凭证同样由 DSH 提供。
+   - `opencode`：使用随包依赖的官方嵌入式 SDK（`@opencode/sdk@2.6.7`）执行；同时确保本地 `opencode` CLI（建议 `2.6.7`）可从 `PATH` 发现或配置自定义路径，用于 Runtime 版本识别与验证门禁；模型与凭证同样由 DSH 提供。
 3. **选择驱动**：打开 DSH 设置 → `Agent Runtime` 选择默认驱动；也可在会话头部 / 输入栏的驱动切换器为当前会话选择驱动。
 4. **查看状态（可选独立控制台）**：在 Dock 配置中启用 loopback 管理控制台：
 
@@ -57,7 +57,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 - Node.js >= 24
 - DeepSeek Harness 0.3.x（`@deepseek-ai/dsh-agent-loop` `>=0.3.0-rc.5 <0.4.0-0`）
-- 按需准备 Claude Code 官方 SDK（随包依赖）或 OpenCode CLI
+- 按需准备 Claude Code 官方 SDK、OpenCode 嵌入式 SDK（均为随包依赖）及 OpenCode CLI 版本探测路径
 
 ## 文档与许可
 

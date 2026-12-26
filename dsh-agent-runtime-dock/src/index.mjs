@@ -13,6 +13,12 @@ import { assertDshHostCompatible } from './dsh-compat.mjs'
 
 export { AgentRuntimeDock, createAgentRuntimeDock } from './dock.mjs'
 export { DriverRegistry } from './registry.mjs'
+export {
+  StandardAgentDriver,
+  StandardDriverRuntime,
+  STANDARD_DRIVER_METHODS,
+  isStandardAgentDriver,
+} from './drivers/standard-driver.mjs'
 export * from './protocol.mjs'
 export * from './errors.mjs'
 export * from './link.mjs'

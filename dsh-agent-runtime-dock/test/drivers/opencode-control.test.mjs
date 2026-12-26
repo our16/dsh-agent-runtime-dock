@@ -124,9 +124,7 @@ dshTest('B2.1 steer: prompt idempotency key and receipt failure', async () => {
     handle = h2
     h2.agent.followup(host.userMessage('M3B21_SLOW receipt-fail'))
     assert.ok(await waitMockPrompt(mock, 'receipt-fail'))
-    const { spawnSync } = await import('node:child_process')
-    if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(h2.link.extra.serverPid), '/T', '/F'], { stdio: 'ignore' })
-    else process.kill(h2.link.extra.serverPid, 'SIGKILL')
+    h2.runtime.ctx.stream.simulateDisconnect('embedded-sdk-host-lost')
     const errorsBefore = host.agentErrors.length
     h2.agent.steer(host.userMessage('M3B21_STEER_AFTER_DEATH'))
     await h2.agent.whenIdle()

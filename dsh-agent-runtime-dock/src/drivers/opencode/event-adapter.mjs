@@ -218,11 +218,15 @@ export function mapOpenCodeEvent(event, state = {}) {
         wrap('agent.error', { turn, step, error: data.error ?? { message: 'OpenCode execution failed', code: 'OPENCODE_EXECUTION_FAILED' } }),
         wrap('turn.completed', { turn, reason: { kind: 'error', error: { message: String(data.error?.message ?? 'OpenCode execution failed'), code: 'UNKNOWN' } } }),
       ]
-    case 'session.execution.interrupted':
+    case 'session.execution.interrupted': {
+      const reason = state.cancelReason === undefined
+        ? abortedReasonFromOpenCode(data.reason)
+        : { kind: 'aborted', reason: state.cancelReason }
       return [
         wrap('execution.interrupted', { turnId: canonicalTurnId(turn), reason: String(data.reason ?? 'user'), requestedBy: 'runtime' }),
-        wrap('turn.completed', { turn, reason: abortedReasonFromOpenCode(data.reason) }),
+        wrap('turn.completed', { turn, reason }),
       ]
+    }
     case 'session.inbox.delivered': {
       const steer = state.trackedSteers?.get(data.inboxID)
       if (steer === undefined) return [wrap('driver.raw', { nativeType: event.type, native })]
@@ -618,6 +622,7 @@ export class OpenCodeEventAdapter {
     this.lastTurnCompleted = false
     this.resolvedApprovals = new Set()
     this.invalidCanonicalEvents = []
+    this.cancelReason = undefined
   }
 
   trackSteer(inboxId, meta) { this.trackedSteers.set(inboxId, meta) }
@@ -628,6 +633,7 @@ export class OpenCodeEventAdapter {
     this.state.turn = turn
     this.state.step = 1
     this.lastTurnCompleted = false
+    this.cancelReason = undefined
   }
 
   /** Emit a contract-canonical event not caused by an OpenCode native SSE frame. */
@@ -675,7 +681,12 @@ export class OpenCodeEventAdapter {
     if (event?.type === 'session.tool.input.started' && typeof event.data?.id === 'string' && typeof event.data?.name === 'string') {
       this.toolNames.set(event.data.id, event.data.name)
     }
-    const inputs = mapOpenCodeEvent(event, { ...this.state, trackedSteers: this.trackedSteers, toolNames: this.toolNames })
+    const inputs = mapOpenCodeEvent(event, {
+      ...this.state,
+      trackedSteers: this.trackedSteers,
+      toolNames: this.toolNames,
+      ...(this.cancelReason === undefined ? {} : { cancelReason: this.cancelReason }),
+    })
     const results = []
     for (const input of inputs) {
       if (this.autoBoundaries && (input.type === 'turn.started' || input.type === 'step.started')) continue

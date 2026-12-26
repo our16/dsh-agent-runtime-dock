@@ -43,7 +43,7 @@ async function setupHost(mockUrl) {
   return { host, manager, dock: host.ctx.get('agentRuntimeDock'), root }
 }
 
-dshTest('M3-B1 OpenCode Driver: explicit routing, real private serve, SSE streaming, DSH transcript, disposal', async () => {
+dshTest('M3-B1 OpenCode Driver: explicit routing, embedded SDK host, streaming, DSH transcript, disposal', async () => {
   const mock = await createMockLlm()
   const { host, manager, dock } = await setupHost(mock.url)
   const dir = fs.mkdtempSync(path.join(host.root, 'opencode-driver-'))
@@ -68,8 +68,10 @@ dshTest('M3-B1 OpenCode Driver: explicit routing, real private serve, SSE stream
     assert.equal(handle.link.extra.dshSessionId, sessionId)
     assert.equal(handle.link.extra.driverId, 'opencode')
     assert.equal(handle.link.extra.nativeSessionId, handle.link.nativeSessionId)
-    assert.ok(Number.isInteger(handle.link.extra.serverPid) && handle.link.extra.serverPid > 0)
-    assert.ok(Number.isInteger(handle.link.extra.port) && handle.link.extra.port > 0)
+    assert.equal(handle.link.extra.runtimeMode, 'sdk')
+    assert.equal(handle.link.extra.sdkVersion, '2.6.7')
+    assert.equal(handle.link.extra.serverPid, undefined)
+    assert.equal(handle.link.extra.port, undefined)
     assert.ok(handle.link.extra.tempDir && fs.existsSync(handle.link.extra.tempDir))
     assert.equal(handle.link.extra.modelBinding.providerId, 'm1-ping')
     const linkRecords = handle.agent.session.snapshotEvents().filter((event) => event.type === SESSION_LINK_RECORD_TYPE)
@@ -97,16 +99,10 @@ dshTest('M3-B1 OpenCode Driver: explicit routing, real private serve, SSE stream
     assert.equal(manager.getLogs('opencode').some((entry) => JSON.stringify(entry).includes(FAKE_SECRET)), false)
 
     const tempDir = handle.link.extra.tempDir
-    const serverPid = handle.link.extra.serverPid
     await handle.dispose()
     assert.equal(fs.existsSync(tempDir), false)
     assert.equal(host.ctx.agents.get(sessionId), undefined)
     assert.equal(dock.getDriver('opencode').inspect().activeSessions, 0)
-    if (process.platform === 'win32') {
-      const { spawnSync } = await import('node:child_process')
-      const check = spawnSync('tasklist', ['/FI', 'PID eq ' + serverPid], { encoding: 'utf8' })
-      assert.equal(String(check.stdout ?? '').includes(String(serverPid)), false, 'OpenCode server process should be gone')
-    }
   } finally {
     await handle?.dispose?.().catch(() => {})
     await mock.close()
@@ -125,8 +121,8 @@ dshTest('M3-B1 OpenCode Driver: two sessions isolated, failure reported, native 
       sessionId, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' },
     })))
     handles.push(a, b, failed)
-    assert.equal(new Set([a.link.extra.port, b.link.extra.port, failed.link.extra.port]).size, 3)
     assert.equal(new Set([a.link.extra.tempDir, b.link.extra.tempDir, failed.link.extra.tempDir]).size, 3)
+    assert.equal(new Set([a.runtime.ctx.sdk, b.runtime.ctx.sdk, failed.runtime.ctx.sdk]).size, 3)
     assert.equal(new Set([a.link.nativeSessionId, b.link.nativeSessionId, failed.link.nativeSessionId]).size, 3)
     assert.equal(dock.getDriver('opencode').inspect().activeSessions, 3)
     a.agent.followup(host.userMessage('M3B1_TEXT session A'))

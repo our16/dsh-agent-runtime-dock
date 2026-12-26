@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { DriverCapabilityUnsupportedError } from '../../errors.mjs'
+import { StandardDriverRuntime } from '../standard-driver.mjs'
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
 import { convertCanonicalInputToClaudeBlocks, toCanonicalUserMessage } from './input-adapter.mjs'
@@ -30,8 +31,9 @@ function canceledError(message = 'Claude runtime is disposed') {
   return claudeError('CLAUDE_DISPOSED', message)
 }
 
-export class ClaudeSessionRuntime {
+export class ClaudeSessionRuntime extends StandardDriverRuntime {
   constructor(context, options = {}) {
+    super({ driverId: context.driverId, runtimeId: context.runtimeId, sessionId: context.dshSessionId })
     this.ctx = context
     this.executionTimeoutMs = options.executionTimeoutMs ?? DEFAULT_EXECUTION_TIMEOUT_MS
     this.hostToolDrainTimeoutMs = options.hostToolDrainTimeoutMs ?? DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS
@@ -250,6 +252,15 @@ export class ClaudeSessionRuntime {
     if (ctx.projection?.openTurn !== null && ctx.projection?.openTurn !== undefined) ctx.projection.endTurn(reason)
   }
 
+  /** Standard per-turn model preflight: switch/validate before any SDK query starts. */
+  async prepareTurn(context = {}) {
+    const modelLaunch = await this.ctx.createModelLaunch()
+    return {
+      modelLaunch,
+      ...(context.effectiveSelection === undefined ? {} : { effectiveSelection: context.effectiveSelection }),
+    }
+  }
+
   async send(input) {
     const ctx = this.ctx
     if (ctx.disposing || ctx.disposed) throw canceledError()
@@ -291,7 +302,12 @@ export class ClaudeSessionRuntime {
       // Resolve the credential and build the child env only when a query is
       // about to start. A failure here closes the turn before any SDK query or
       // host tool execution is started.
-      const modelLaunch = await ctx.createModelLaunch()
+      const prepared = await this.prepareTurn({
+        turn,
+        signal: abortController.signal,
+        effectiveSelection: ctx.facade?.model?.current?.(),
+      })
+      const modelLaunch = prepared.modelLaunch
       hostToolTurn = this._createHostToolTurn(turn, abortController)
       this.hostToolTurn = hostToolTurn
       ctx.hostToolTurn = hostToolTurn

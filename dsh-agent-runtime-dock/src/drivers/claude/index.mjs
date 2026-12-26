@@ -3,7 +3,7 @@
  * Requires the DSH 0.3 packages at import time; loaded by the Dock plugin
  * after the host services are available.
  */
-export { createClaudeDriver } from './driver.mjs'
+export { createClaudeDriver, ClaudeDriver } from './driver.mjs'
 export {
   claudeManifest,
   claudeCapabilities,

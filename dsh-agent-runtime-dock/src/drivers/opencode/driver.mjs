@@ -1,45 +1,33 @@
 /**
- * OpenCode Driver (M3-B1): one private `opencode serve` process per DSH Session.
+ * OpenCode Driver: one embedded `@opencode/sdk` host per DSH Session.
  *
- * All model configuration comes from the M2 Session Model Binding →
- * Model Resolver → OpenCode Model Adapter → Runtime Launcher chain. The
- * Driver never chooses a model, never reads DSH credentials itself, and
- * never lets the official DSH AgentLoop execute a second model request.
+ * All model configuration comes from the DSH Session Model Binding →
+ * Model Resolver → OpenCode Model Adapter chain. The embedded host runs the
+ * OpenCode server router in-process (no child process, HTTP listener or SSE
+ * socket); the Driver never chooses a model, never reads DSH credentials
+ * outside the transient SDK config and never lets the official DSH AgentLoop
+ * execute a second model request.
  */
 
 import fs from 'node:fs'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn } from 'node:child_process'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { buildSpawnSpec } from '../../management/cli-discovery.mjs'
-import { killProcessTree, redactText } from '../../management/runtime-launcher.mjs'
+import { redactText } from '../../management/runtime-launcher.mjs'
 import { createExternalAgentHandle } from '../../runtime/external-agent-facade.mjs'
-import { DriverCapabilityUnsupportedError, DriverResumeFailedError } from '../../errors.mjs'
+import { DriverResumeFailedError } from '../../errors.mjs'
+import { StandardAgentDriver, StandardDriverRuntime } from '../standard-driver.mjs'
 import { openCodeManifest, OPENCODE_DRIVER_ID, OPENCODE_RUNTIME_ID, OPENCODE_TESTED_VERSIONS } from './capabilities.mjs'
 import { openCodeError } from './errors.mjs'
-import { OpenCodeApiClient } from './api-client.mjs'
-import { OpenCodeEventStream } from './event-stream.mjs'
+import { OPENCODE_SDK_VERSION, OpenCodeSdkClient, OpenCodeSdkEventStream, loadOpenCodeSdk } from './sdk-client.mjs'
 import { DshEventProjection, OpenCodeEventAdapter } from './event-adapter.mjs'
 import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 import { HostToolBridge } from './host-tool-bridge.mjs'
 import { OpenCodeQuestionBridge } from './question-bridge.mjs'
 import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-adapter.mjs'
 
-const STARTUP_TIMEOUT_MS = 20_000
 const EXECUTION_TIMEOUT_MS = 30 * 60_000
 const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'])
-const MAX_STARTUP_LOG = 16_384
-
-async function allocateFreePort() {
-  const server = net.createServer()
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  const port = server.address().port
-  await new Promise((resolve) => server.close(() => resolve()))
-  return port
-}
-
 
 function copyStateDir(from, to) {
   if (typeof from !== 'string' || typeof to !== 'string' || !fs.existsSync(from)) return false
@@ -57,29 +45,21 @@ function toUserMessage(input) {
   return createUserMessage({ content: [{ type: 'text', text: String(input?.text ?? '') }], source: { kind: 'user' } })
 }
 
-function redactStartup(text, secrets) {
-  return redactText(String(text ?? '').slice(0, MAX_STARTUP_LOG), secrets)
-}
-
 /** All per-Session Runtime resources are owned by this context, never globals. */
 class OpenCodeRuntimeContext {
   constructor(input) {
     this.dshSessionId = input.dshSessionId
     this.driverId = input.driverId
     this.runtimeId = input.runtimeId
+    this.runtimeMode = 'sdk'
+    this.sdkVersion = input.sdkVersion ?? OPENCODE_SDK_VERSION
     this.spec = input.spec
-    this.child = input.child
-    this.port = input.port
-    this.baseUrl = input.baseUrl
-    this.password = input.password
+    this.sdk = input.sdk
     this.client = input.client
     this.stream = input.stream
     this.nativeSessionId = input.nativeSessionId
     this.modelBinding = input.modelBinding
-    this.serverPid = input.child.pid
-    this.secrets = input.spec.secrets ?? []
-    this.stdoutLog = ''
-    this.stderrLog = ''
+    this.secrets = input.spec?.secrets ?? []
     this.bufferedEvents = []
     this.adapter = undefined
     this.onCanonical = undefined
@@ -107,6 +87,11 @@ class OpenCodeRuntimeContext {
     this.creationAgentOptions = undefined
     this.projectDirectory = input.projectDirectory
     this.stateDir = input.stateDir
+    this.dataDir = input.dataDir ?? input.spec?.env?.XDG_DATA_HOME
+    this.exitedPromise = Promise.race([
+      new Promise(() => {}),
+      this.disposePromise.then(() => undefined),
+    ])
     this.stream.onEvent = async (event) => {
       if (this.adapter !== undefined && TURN_COMPLETING_NATIVE_EVENTS.has(event?.type)) {
         try { await this.runtime?.settleApprovalsBeforeTurnEnd?.() } catch { /* contained */ }
@@ -115,7 +100,6 @@ class OpenCodeRuntimeContext {
       if (this.adapter !== undefined) this.adapter.ingest(event)
       else this.bufferedEvents.push(event)
     }
-    this.child?.once?.('exit', () => { this.exited = true })
   }
 
   attachFacade(facade) {
@@ -176,7 +160,7 @@ class OpenCodeRuntimeContext {
 
   /** Copy the OpenCode SQLite data dir into the durable per-DSH-session store. */
   persistState() {
-    const dataDir = this.spec?.env?.XDG_DATA_HOME
+    const dataDir = this.dataDir ?? this.spec?.env?.XDG_DATA_HOME
     if (typeof dataDir !== 'string' || this.stateDir === undefined) return false
     return copyStateDir(dataDir, this.stateDir)
   }
@@ -203,16 +187,10 @@ class OpenCodeRuntimeContext {
     try { await this.hostToolBridge?.dispose() } catch { /* ignore */ }
     try { await this.stream.stop() } catch { /* ignore */ }
     try { this.client.close() } catch { /* ignore */ }
-    try { killProcessTree(this.child) } catch { /* ignore */ }
-    if (this.child !== undefined && this.child.exitCode === null) {
-      await Promise.race([
-        new Promise((resolve) => this.child.once('close', resolve)),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ])
-    }
+    try { await this.sdk?.close?.() } catch { /* best effort; close failure is reported by owner teardown when fatal */ }
     // Persist OpenCode state before cleanupSpec removes the temp data dir.
     try { this.persistState() } catch { /* best effort */ }
-    // On Windows the SQLite DB / log handles can linger briefly after taskkill.
+    // On Windows the SQLite DB file handles can linger briefly after close.
     for (let attempt = 0; attempt < 10; attempt += 1) {
       try { await this.cleanup?.() } catch { /* best effort */ }
       if (this.spec?.tempDir === undefined || !fs.existsSync(this.spec.tempDir)) break
@@ -224,8 +202,9 @@ class OpenCodeRuntimeContext {
   }
 }
 
-class OpenCodeSessionRuntime {
+class OpenCodeSessionRuntime extends StandardDriverRuntime {
   constructor(context, options = {}) {
+    super({ driverId: context.driverId, runtimeId: context.runtimeId, sessionId: context.dshSessionId })
     this.ctx = context
     this.executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
     this.steerTimeoutMs = options.steerTimeoutMs ?? 5000
@@ -366,11 +345,29 @@ class OpenCodeSessionRuntime {
     return false
   }
 
+  /**
+   * Standard per-turn model preflight hook. The SDK migration preserves the
+   * current frozen Session binding; future session-level switching validates
+   * and commits here before any prompt is admitted.
+   */
+  async prepareTurn(context = {}) {
+    if (this.ctx.disposing || this.ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
+    return {
+      modelBinding: this.ctx.modelBinding,
+      ...(context.effectiveSelection === undefined ? {} : { effectiveSelection: context.effectiveSelection }),
+    }
+  }
+
   async send(input) {
     const ctx = this.ctx
     if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
     if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
     if (this.activeTurnId !== null || this.turnStarting) throw openCodeError('OPENCODE_EXECUTION_FAILED', 'An active turn already exists for this session')
+    await this.prepareTurn({
+      turn: this.turnCounter + 1,
+      signal: this.disposeController.signal,
+      effectiveSelection: ctx.facade?.model?.current?.(),
+    })
     // Flush any deferred Host Tool discovery before marking a turn active: reconnect
     // is forbidden while a turn (and its in-flight tool calls) is running.
     this.turnStarting = true
@@ -413,7 +410,7 @@ class OpenCodeSessionRuntime {
       timer.unref?.()
       await Promise.race([this.pendingTurn.promise, ctx.exitedPromise])
       if (ctx.exited === true && !this.turnCompletedByEvent) {
-        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before execution completed')
+        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode SDK host exited before execution completed')
       }
       if (ctx.projection.openTurn !== null) await this._closeTurnAsync({ kind: 'completed' })
       await this._reconcileState({ expectStopped: true, waitMs: 1000 })
@@ -476,7 +473,7 @@ class OpenCodeSessionRuntime {
       if (inboxId !== id) ctx.adapter?.trackSteer(inboxId, { id, text: input.text, delivery, ordinal: this.steerSeq, turn: this.activeTurnId })
       const settled = await Promise.race([receipt.promise, ctx.exitedPromise])
       if (settled?.code === 'EXTERNAL_EXIT' || ctx.exited === true) {
-        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode server exited before input delivery')
+        throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode SDK host exited before input delivery')
       }
       if (this.activeTurnId === null && item.status !== 'delivered') throw openCodeError('OPENCODE_EXECUTION_FAILED', 'execution ended before input delivery')
       item.status = 'delivered'
@@ -558,6 +555,11 @@ class OpenCodeSessionRuntime {
 
   async _doCancel(cause, options) {
     const ctx = this.ctx
+    const cancelReason = cause?.kind === 'disposed' ? { kind: 'disposed' }
+      : cause?.kind === 'parent' ? { kind: 'parent' }
+        : cause?.kind === 'hook' ? { kind: 'hook', reason: String(cause.reason ?? 'cancelled') }
+          : { kind: 'user' }
+    if (ctx.adapter !== undefined) ctx.adapter.cancelReason = cancelReason
     for (const item of this.pendingInputs.values()) {
       item.status = 'cancelled'
       item.receipt.reject(openCodeError('OPENCODE_DISPOSED', 'Input cancelled'))
@@ -571,11 +573,7 @@ class OpenCodeSessionRuntime {
     this.inputChain = Promise.resolve()
     let interruptError
     try { await this.interrupt() } catch (error) { interruptError = error }
-    const kind = cause?.kind ?? 'user'
-    const abortReason = kind === 'disposed' ? { kind: 'disposed' }
-      : kind === 'parent' ? { kind: 'parent' }
-        : kind === 'hook' ? { kind: 'hook', reason: String(cause.reason ?? 'cancelled') }
-          : { kind: 'user' }
+    const abortReason = cancelReason
     await this.ctx.approvalBridge?.settleAll('cancelled', { cause: abortReason })
     if (ctx.hostToolBridge !== undefined && !(await ctx.hostToolBridge.waitForQuiescence(15_000))) {
       ctx.adapter?.emitCanonical('driver.raw', {
@@ -602,7 +600,7 @@ class OpenCodeSessionRuntime {
   }
 
   dispose() {
-    // detach keeps the OpenCode server, stream and native session alive; only
+    // detach keeps the embedded SDK host, stream and native session alive; only
     // the DSH facade registration is torn down by the external handle.
     if (this.ctx.detaching === true) return Promise.resolve()
     return this.ctx.dispose()
@@ -612,10 +610,10 @@ class OpenCodeSessionRuntime {
     return {
       driverId: this.ctx.driverId,
       runtimeId: this.ctx.runtimeId,
+      runtimeMode: this.ctx.runtimeMode ?? 'sdk',
+      sdkVersion: this.ctx.sdkVersion,
       dshSessionId: this.ctx.dshSessionId,
       nativeSessionId: this.ctx.nativeSessionId,
-      serverPid: this.ctx.serverPid,
-      port: this.ctx.port,
       sseStatus: this.ctx.stream.status,
       activeTurnId: this.activeTurnId,
       pendingInputs: this.pendingInputs.size,
@@ -628,7 +626,7 @@ class OpenCodeSessionRuntime {
 /**
  * Create one OpenCode Driver bound to an M2 AgentRuntimeManager.
  */
-export function createOpenCodeDriver(options = {}) {
+function buildOpenCodeDriver(options = {}) {
   const manager = options.manager
   if (manager === null || typeof manager !== 'object') throw new TypeError('createOpenCodeDriver() requires an AgentRuntimeManager')
   const loopCtx = options.loopCtx ?? manager.ctx
@@ -694,13 +692,19 @@ export function createOpenCodeDriver(options = {}) {
         details: { version: detectedVersion, testedVersions: [...OPENCODE_TESTED_VERSIONS] },
       })
     }
+    const cwd = spec.cwd ?? meta?.cwd ?? spec.tempDir ?? process.cwd()
+    const dataDir = spec.env?.XDG_DATA_HOME
+    const configDir = spec.env?.OPENCODE_CONFIG_DIR
+    if (typeof dataDir !== 'string' || typeof configDir !== 'string') {
+      await manager.launcher.cleanupSpec(spec)
+      throw openCodeError('OPENCODE_START_FAILED', 'OpenCode SDK launch is missing its isolated runtime directories')
+    }
     if (resume !== undefined) {
       // Restore the durable OpenCode data dir (SQLite DB) into this launch's
-      // fresh temp data dir before the server opens it.
+      // fresh temp data dir before the embedded SDK host opens it.
       const persisted = stateDirFor(dshSessionId)
-      const dataDir = spec.env?.XDG_DATA_HOME
       try {
-        if (typeof dataDir !== 'string' || !fs.existsSync(path.join(persisted, 'opencode.db'))) {
+        if (!fs.existsSync(path.join(persisted, 'opencode.db'))) {
           throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode native session data is unavailable for this Session', {
             details: { sessionId: dshSessionId, persistedStateDir: persisted },
           })
@@ -713,59 +717,56 @@ export function createOpenCodeDriver(options = {}) {
         throw error
       }
     }
-    const port = await allocateFreePort()
-    const baseUrl = 'http://127.0.0.1:' + port
-    const spawnSpec = buildSpawnSpec(spec.executable, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
-      platform: manager.platform, env: spec.env,
-    })
-    const cwd = spec.cwd ?? meta?.cwd ?? spec.tempDir ?? process.cwd()
-    let child
-    try {
-      child = spawn(spawnSpec.command, spawnSpec.args, {
-        cwd, env: spec.env, windowsHide: true,
-        windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
-        shell: false, stdio: ['ignore', 'pipe', 'pipe'],
-      })
-    } catch (error) {
-      await manager.launcher.cleanupSpec(spec)
-      throw openCodeError('OPENCODE_START_FAILED', `Could not start OpenCode server: ${String(error?.message ?? error)}`, { cause: error })
-    }
-    const startup = Promise.withResolvers()
-    let password = ''
     const secrets = spec.secrets ?? []
-    let stdoutLog = ''
-    let stderrLog = ''
-    child.stdout?.on('data', (chunk) => {
-      stdoutLog = redactStartup(stdoutLog + chunk.toString('utf8'), secrets)
-      const match = chunk.toString('utf8').match(/server password\s+(\S+)/)
-      if (match) password = match[1].trim()
-    })
-    child.stderr?.on('data', (chunk) => { stderrLog = redactStartup(stderrLog + chunk.toString('utf8'), secrets) })
-    child.once('error', (error) => startup.reject(error))
-    child.once('exit', (code, signal) => startup.reject(Object.assign(new Error('OpenCode server exited early'), { code, signal })))
-    void startup.promise.catch(() => {})
-    const startupTimer = setTimeout(() => startup.reject(new Error('OpenCode server startup timed out')), STARTUP_TIMEOUT_MS)
-    startupTimer.unref?.()
+    // Retain the transient secret only for redaction; never leave it in a
+    // long-lived launch spec or context field beyond this local list.
+    if (spec.env !== null && typeof spec.env === 'object') {
+      for (const [key, value] of Object.entries(spec.env)) {
+        if (secrets.some((secret) => typeof secret === 'string' && secret.length > 0 && value === secret)) delete spec.env[key]
+      }
+    }
+    let sdk
     let client
+    let stream
     try {
-      for (let i = 0; i < 100 && password === ''; i++) {
-        if (child.exitCode !== null) break
-        await new Promise((resolve) => setTimeout(resolve, 200))
+      if (!OPENCODE_TESTED_VERSIONS.includes(OPENCODE_SDK_VERSION)) {
+        throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `OpenCode SDK ${OPENCODE_SDK_VERSION} is not in verified versions`, {
+          details: { version: OPENCODE_SDK_VERSION, testedVersions: [...OPENCODE_TESTED_VERSIONS] },
+        })
       }
-      if (password === '') throw new Error('OpenCode server password not observed')
-      client = new OpenCodeApiClient({ baseUrl, password })
-      let info
-      for (let i = 0; i < 60; i++) {
-        try { info = await client.getInfo(); if (info.status === 200) break } catch { /* not ready */ }
-        await new Promise((resolve) => setTimeout(resolve, 200))
+      let sdkConfig
+      try {
+        sdkConfig = manager.adapters.buildSdkConfig(runtimeId, launchModelConfig, {
+          secretValue,
+          runtimeVersion: detectedVersion,
+          allowUnverified: manager.allowUnverifiedAdapters === true,
+        })
+      } catch (error) {
+        const code = error?.code === 'MODEL_ADAPTER_UNVERIFIED' || error?.code === 'MODEL_INCOMPATIBLE'
+          ? 'OPENCODE_MODEL_BINDING_FAILED'
+          : 'OPENCODE_START_FAILED'
+        throw openCodeError(code, `Could not prepare OpenCode SDK config: ${redactText(String(error?.message ?? error), secrets)}`, { cause: error })
       }
+      const openCode = await loadOpenCodeSdk()
+      sdk = await openCode.create({
+        config: { content: sdkConfig.content, directory: configDir, project: false, claude: false },
+        database: { path: path.join(dataDir, 'opencode.db') },
+        models: { fetch: false },
+        fs: { filewatcher: false, fff: false },
+        events: { persist: true },
+        instructions: { claude: false },
+        log: { level: 'none' },
+      })
+      // Drop the transient SDK config string (contains the credential) as soon
+      // as the embedded host has consumed it.
+      sdkConfig.content = ''
+      client = new OpenCodeSdkClient({ sdk, cwd, version: OPENCODE_SDK_VERSION, secrets })
+      const info = await client.getInfo()
       if (info?.status !== 200 || !OPENCODE_TESTED_VERSIONS.includes(info.json?.version)) {
-        throw new Error('OpenCode server info unavailable or version not verified')
+        throw new Error('OpenCode SDK info unavailable or version not verified')
       }
-      clearTimeout(startupTimer)
-      const stream = new OpenCodeEventStream({ client })
-      await stream.start()
-      const modelRef = String(spec.generatedConfig?.model ?? '').split('/')
+      stream = new OpenCodeSdkEventStream({ sdk })
+      const modelRef = String(sdkConfig.modelRef ?? spec.generatedConfig?.model ?? '').split('/')
       const nativeModel = modelRef.length === 2 ? { providerID: modelRef[0], id: modelRef[1] } : undefined
       let nativeSessionId
       if (resume !== undefined) {
@@ -786,7 +787,9 @@ export function createOpenCodeDriver(options = {}) {
         }
       }
       const context = new OpenCodeRuntimeContext({
-        dshSessionId, driverId, runtimeId, spec, child, port, baseUrl, password, client, stream, nativeSessionId,
+        dshSessionId, driverId, runtimeId, spec, sdk, client, stream, nativeSessionId,
+        sdkVersion: OPENCODE_SDK_VERSION,
+        dataDir,
         projectDirectory: cwd,
         stateDir: stateDirFor(dshSessionId),
         modelBinding: modelConfig,
@@ -797,12 +800,6 @@ export function createOpenCodeDriver(options = {}) {
         maxParallelToolCalls,
         context: loopCtx,
       })
-      context.stdoutLog = stdoutLog
-      context.stderrLog = stderrLog
-      context.exitedPromise = Promise.race([
-        new Promise((resolve) => child.once('exit', (exitCode, signal) => { context.exited = true; resolve({ code: 'EXTERNAL_EXIT', exitCode, signal }) })),
-        context.disposePromise.then(() => undefined),
-      ])
       context.stream.onStatus = (status, reason) => {
         if (status === 'disconnected' && !context.disposing && !context.disposed) {
           void Promise.resolve(context.approvalBridge?.settleAll('cancelled', { disconnected: true }))
@@ -813,19 +810,23 @@ export function createOpenCodeDriver(options = {}) {
           context.runtime?._settlePending?.({
             ok: false,
             reason: { kind: 'aborted', reason: { kind: 'user' } },
-            error: openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode SSE stream disconnected', { details: { reason } }),
+            error: openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode SDK event stream disconnected', { details: { reason } }),
           })
         }
       }
+      await stream.start()
       return context
     } catch (error) {
-      clearTimeout(startupTimer)
-      try { client?.close() } catch { /* ignore */ }
-      killProcessTree(child)
+      try { await stream?.stop?.() } catch { /* ignore */ }
+      try { client?.close?.() } catch { /* ignore */ }
+      try { await sdk?.close?.() } catch { /* ignore */ }
       await manager.launcher.cleanupSpec(spec)
-      throw openCodeError('OPENCODE_START_FAILED', `OpenCode server failed to become ready: ${String(error?.message ?? error)}`, {
-        details: { stdout: stdoutLog.slice(-2000), stderr: stderrLog.slice(-2000) }, cause: error,
-      })
+      if (error?.code === 'DRIVER_RESUME_FAILED') throw error
+      throw openCodeError(
+        error?.code === 'OPENCODE_MODEL_BINDING_FAILED' ? 'OPENCODE_MODEL_BINDING_FAILED' : 'OPENCODE_START_FAILED',
+        `OpenCode SDK host failed to start: ${redactText(String(error?.message ?? error), secrets)}`,
+        { cause: error },
+      )
     }
   }
 
@@ -834,21 +835,20 @@ export function createOpenCodeDriver(options = {}) {
       runtimeKind: 'opencode',
       nativeSessionId: context.nativeSessionId,
       nativeCwd: context.spec.cwd,
-      nativeFormatVersion: '2.6.7',
+      nativeFormatVersion: context.sdkVersion ?? OPENCODE_SDK_VERSION,
       extra: {
         driverId: context.driverId,
         runtimeId: context.runtimeId,
+        runtimeMode: context.runtimeMode ?? 'sdk',
+        sdkVersion: context.sdkVersion ?? OPENCODE_SDK_VERSION,
         dshSessionId: context.dshSessionId,
         nativeSessionId: context.nativeSessionId,
-        serverPid: context.serverPid,
-        port: context.port,
         tempDir: context.spec.tempDir,
         // Connection contract. runtimeDataDir is the live launch's temp data
         // dir; durable SQLite state lives in the per-session stateDir and is
         // restored by startSessionRuntime(resume) after a process restart.
-        runtimeDataDir: context.spec?.env?.XDG_DATA_HOME ?? (context.spec?.tempDir === undefined ? undefined : path.join(context.spec.tempDir, 'data')),
+        runtimeDataDir: context.dataDir ?? context.spec?.env?.XDG_DATA_HOME ?? (context.spec?.tempDir === undefined ? undefined : path.join(context.spec.tempDir, 'data')),
         projectDirectory: context.projectDirectory ?? context.spec?.cwd,
-        serverEndpoint: 'http://127.0.0.1:' + String(context.port),
         modelBinding: {
           providerId: context.modelBinding.providerId,
           modelId: context.modelBinding.modelId,
@@ -992,7 +992,7 @@ export function createOpenCodeDriver(options = {}) {
     } catch (error) {
       await Promise.resolve(data.close?.()).catch(() => {})
       if (error instanceof DriverResumeFailedError) throw error
-      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode server restore failed: ' + String(error?.message ?? error), {
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode SDK host restore failed: ' + String(error?.message ?? error), {
         cause: error,
         details: { sessionId, nativeSessionId },
       })
@@ -1040,8 +1040,8 @@ export function createOpenCodeDriver(options = {}) {
   }
 
   /**
-   * In-process detach: tear down the DSH facade but keep the OpenCode server,
-   * SSE stream and native session alive for a later resume() in this process.
+   * In-process detach: tear down the DSH facade but keep the embedded SDK host,
+   * event stream and native session alive for a later resume() in this process.
    * A resume in a new process restores from the durable state dir instead.
    */
   async function detachSession(sessionId) {
@@ -1061,7 +1061,13 @@ export function createOpenCodeDriver(options = {}) {
       live.facade = undefined
       active.delete(sessionId)
       detached.set(sessionId, live)
-      return { detached: true, sessionId, nativeSessionId: live.nativeSessionId, serverPid: live.serverPid }
+      return {
+        detached: true,
+        sessionId,
+        nativeSessionId: live.nativeSessionId,
+        runtimeMode: live.runtimeMode ?? 'sdk',
+        sdkVersion: live.sdkVersion,
+      }
     } catch (error) {
       live.detaching = false
       throw error
@@ -1144,4 +1150,28 @@ export function createOpenCodeDriver(options = {}) {
       }
     },
   }
+}
+
+/** Standard Agent Driver implementation for OpenCode embedded SDK (inherits StandardAgentDriver). */
+export class OpenCodeDriver extends StandardAgentDriver {
+  constructor(options = {}) {
+    const implementation = buildOpenCodeDriver(options)
+    super({
+      manifest: implementation.manifest,
+      driverId: options.driverId ?? OPENCODE_DRIVER_ID,
+      runtimeId: options.runtimeId ?? OPENCODE_RUNTIME_ID,
+      loopCtx: options.loopCtx ?? options.manager?.ctx,
+      manager: options.manager,
+      implementation,
+    })
+  }
+
+  /** OpenCode-specific in-process detach hook (not part of the v0.1 Driver contract). */
+  detachSession(sessionId) {
+    return this._implementation.detachSession(sessionId)
+  }
+}
+
+export function createOpenCodeDriver(options = {}) {
+  return new OpenCodeDriver(options)
 }
