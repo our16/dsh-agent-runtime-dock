@@ -83,15 +83,23 @@
 - 页面重载方案会刷新整个 DSH 客户端界面（约 250 ms 延迟后）；DSH 草稿跨重载持久化；极少数场景下 `sessionStorage` 不可用会丢失重载后的错误提示（重载仍发生）。尚未在真实 DSH 桌面窗口做视觉截图验证（图标经 fake React DOM 级测试与真实源码对照；实际浏览器渲染需要重启 DSH 后确认）。
 - 真实 Provider smoke / 跨进程 OS 重启等 1.4 验收报告中的既有 BLOCKED 项保持原状。
 
-## 6. 发布记录
+## 6. 发布记录（2026-12-26 最终）
 
 - 版本：`dsh-agent-runtime-dock@1.5.0`（`package.json` / `package-lock.json`）。
-- 发布状态：**待发布**（实现、文档与测试完成；commit / tag / GitHub Release / npm publish 尚未执行）。
+- **实现/测试提交**：`8972599` `fix(1.5): support Claude on OpenCode Go and refresh driver-switch model picker`（9 files / +1086 −32；`client.js`、`model-adapters.mjs`、`ui-api.mjs`、`plugin.mjs` 与新增/更新测试）。
+- **发布提交**：`483b5db` `chore(release): dsh-agent-runtime-dock 1.5.0`（docs/README/CHANGELOG/版本号/report；10 files / +151 −17）。
+- **Git**：`git push origin main` 成功（`3267ea5..483b5db`）；annotated tag `v1.5.0`（tag object `f5da55b835d91237f87ac991893336d12e39cc29`，target `483b5dbc0673466965c645fe4e8aff6f6664d824`），`git push origin v1.5.0` 成功；`main == origin/main == 483b5db`（发布后文档提交另见 `git log`）。
+- **GitHub Release**：[`v1.5.0`](https://github.com/our16/dsh-agent-runtime-dock/releases/tag/v1.5.0)，title `dsh-agent-runtime-dock 1.5.0`，非 draft/prerelease；资产 `dsh-agent-runtime-dock-1.5.0.tgz`（236957 bytes，sha256 `2b247bc0d9b7d67532961952d0a23a592cbf25296bbd8deb62706ccf6fccf957`，与本仓库 `npm pack` 产物一致；下载复核通过）。
+- **npm pack**：76 files，size 236957，unpackedSize 983445，shasum `a5a45661726818be129f482200624b0a36cd15e0`，integrity `sha512-LpPwOSyso+I5xs360lbRZO+b05gIPuUzjA2XApBAf4Q+RuAzCN0bYDGgj14kmLc43OSk0i+3oWPG0Y3EIlsYQA==`。
+- **npm publish：成功**。使用 User 作用域 `NPM_TOKEN`（当前进程未继承，沿用 1.4.0 发布方式：临时 userconfig 注入、`--registry https://registry.npmjs.org/ --access public`；token 未打印/未写入仓库，临时配置已删除）。`npm whoami` → `mongezheng`；输出 `+ dsh-agent-runtime-dock@1.5.0`（`Publishing ... with tag latest and public access`）。
+- **registry 验证**（约 70–80 s 传播后，直接查 `https://registry.npmjs.org/dsh-agent-runtime-dock?ts=...`）：`latest = 1.5.0`，`dist-tags = { alpha: '1.0.0-alpha.1', latest: '1.5.0' }`，`version = 1.5.0`，`dist.fileCount = 76`，`dist.unpackedSize = 983445`，`dist.shasum = a5a45661726818be129f482200624b0a36cd15e0`，`dist.integrity = sha512-LpPwOSyso+I5xs360lbRZO+b05gIPuUzjA2XApBAf4Q+RuAzCN0bYDGgj14kmLc43OSk0i+3oWPG0Y3EIlsYQA==`，tarball `https://registry.npmjs.org/dsh-agent-runtime-dock/-/dsh-agent-runtime-dock-1.5.0.tgz`。`npm view dsh-agent-runtime-dock version dist-tags dist.integrity --registry=https://registry.npmjs.org/ --prefer-online` → `version = '1.5.0'`、`latest: '1.5.0'`、integrity 同上。
+- **后续文档提交**：发布后回填本 §6 与 §7（`docs: record 1.5.0 release results`），main 再前进一个 docs commit；tag `v1.5.0` 保持指向 `483b5db`。
 
 ## 7. 签核
 
 | 角色 | 结论 | 备注 |
 |---|---|---|
 | 实现（lead + client-ui） | 通过 | 路由映射、客户端重载/提示恢复、图标；client-ui 负责 `client.js` 图标与成功切换重载 |
-| 全量回归 | **通过** | 433/433 pass，0 fail，0 skip，最终复跑 37.36s |
-| 发布 | 待执行 | 见 §6 |
+| 全量回归 | **通过** | 433/433 pass，0 fail，0 skip，最终复跑 37.36s（Node 24.22.3） |
+| 发布（lead） | **通过** | commit `8972599` + release `483b5db`、push main、tag `v1.5.0`、GitHub Release + tgz 资产（sha256 `2b247bc0…ccf957`）、npm publish 1.5.0（`latest=1.5.0`，integrity 与 pack 一致）；详见 §6 |
+
