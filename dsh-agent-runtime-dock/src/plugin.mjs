@@ -25,7 +25,7 @@ import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-re
 import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
 import { createManagementConsole } from './management/console-server.mjs'
 import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
-import { createOpenCodeDriver } from './drivers/opencode/index.mjs'
+import { createOpenCodeDriver, loadOpenCodeSdk } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
 
 export const name = 'agent-runtime-dock'
@@ -315,6 +315,25 @@ export async function apply(ctx, config = {}) {
     // registers its own Cordis effect on this plugin context.
     ctx.agents.setFactory(dock)
     dock.factoryAttached = true
+
+    // Warm the embedded OpenCode SDK import in the background so the first
+    // blank-session switch to OpenCode does not wait ~2s for the dynamic
+    // import. The host creation itself stays lazy (no host/DB/temp dir is
+    // created here), and failures are ignored so the first real use retries.
+    // Disabled under node:test by default; tests opt in with openCode.prewarm.
+    const prewarmConfig = config.openCode?.prewarm
+    const prewarmEnabled = prewarmConfig === true || (prewarmConfig !== false && process.env.NODE_TEST_CONTEXT === undefined)
+    if (prewarmEnabled) {
+      const configuredDelay = Number(config.openCode?.prewarmDelayMs)
+      const delay = Number.isFinite(configuredDelay) && configuredDelay >= 0 ? configuredDelay : 800
+      const prewarmTimer = setTimeout(() => {
+        try {
+          void loadOpenCodeSdk().catch(() => { /* first real OpenCode use retries */ })
+        } catch { /* best effort */ }
+      }, delay)
+      prewarmTimer.unref?.()
+      ctx.effect(() => () => { try { clearTimeout(prewarmTimer) } catch { /* ignore */ } }, 'agentRuntimeDock.openCodePrewarm.dispose()')
+    }
 
     ctx.effect(
       () => () => {

@@ -17,11 +17,17 @@ let sdkModulePromise
 /** Load the embedded SDK lazily so non-OpenCode users do not pay import cost. */
 export async function loadOpenCodeSdk() {
   if (sdkModulePromise === undefined) {
-    sdkModulePromise = import('@opencode/sdk').then((module) => {
+    const pending = import('@opencode/sdk').then((module) => {
       if (typeof module?.OpenCode?.create !== 'function') {
         throw openCodeError('OPENCODE_START_FAILED', 'Installed @opencode/sdk does not expose OpenCode.create()')
       }
       return module.OpenCode
+    })
+    sdkModulePromise = pending
+    // A failed import (or prewarm) must not poison the cache: the next real
+    // OpenCode use retries instead of replaying the old rejection forever.
+    pending.catch(() => {
+      if (sdkModulePromise === pending) sdkModulePromise = undefined
     })
   }
   return sdkModulePromise

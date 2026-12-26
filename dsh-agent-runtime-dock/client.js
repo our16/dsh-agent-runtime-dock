@@ -48,6 +48,62 @@ window.__ModuleLoader__.load({
     const REBIND_ISSUE_STORAGE_KEY = 'dsh-agent-runtime-dock:rebind-issue'
 
     /**
+     * Projection-store preservation for our blank-session rebind (DSH 0.3.0-rc.5).
+     *
+     * DSH deletes a Session's projection store in `SessionManager.handleSessionRemoved`
+     * while the cached Session, ModelDirectory and other `useProjection` faces keep
+     * reading the old store. Our rebind disposes and recreates the same Session, so
+     * after the first switch every projection face stays stale (the model picker kept
+     * showing the pre-switch model). Preserve the store only across our own rebind
+     * removal: the re-created Session's baseline/frames then land in the same store
+     * and all existing faces update without a page reload. Other removals are
+     * unchanged. Feature-detected; if the host internals differ, the guarded reload
+     * fallback below still runs.
+     */
+    let projectionGuardInstalled = false
+    let guardedRebindSessions = null
+
+    function markGuardedRebind(sessionId) {
+      if (!projectionGuardInstalled || guardedRebindSessions === null) return
+      guardedRebindSessions.add(sessionId)
+      if (typeof setTimeout === 'function') {
+        const timer = setTimeout(() => { try { guardedRebindSessions?.delete(sessionId) } catch { /* ignore */ } }, 15000)
+        if (timer && typeof timer.unref === 'function') timer.unref()
+      }
+    }
+
+    function installProjectionStoreGuard(ctx) {
+      try {
+        const sessions = ctx && (ctx.sessions ?? (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined))
+        const manager = sessions && sessions.manager
+        const stores = manager && manager.projectionStores
+        const original = manager && manager.handleSessionRemoved
+        if (typeof original !== 'function' || !stores
+          || typeof stores.get !== 'function' || typeof stores.set !== 'function' || typeof stores.has !== 'function') return false
+        const existing = manager.__agentRuntimeDockProjectionGuard
+        if (existing && existing.stores === stores && existing.pending instanceof Set) {
+          guardedRebindSessions = existing.pending
+          projectionGuardInstalled = true
+          return true
+        }
+        const pending = new Set()
+        manager.handleSessionRemoved = function handleSessionRemovedWithProjectionPreservation(sessionId) {
+          const keep = pending.has(sessionId) ? stores.get(sessionId) : undefined
+          try {
+            return original.call(this, sessionId)
+          } finally {
+            if (keep !== undefined && !stores.has(sessionId)) stores.set(sessionId, keep)
+            pending.delete(sessionId)
+          }
+        }
+        manager.__agentRuntimeDockProjectionGuard = { stores, pending }
+        guardedRebindSessions = pending
+        projectionGuardInstalled = true
+        return true
+      } catch { return false }
+    }
+
+    /**
      * A failed rebind can still dispose + recreate the Session (rollback to the
      * previous driver). DSH's client then keeps a stale model projection, so we
      * reload there too; keep the failure tip across that reload.
@@ -139,6 +195,7 @@ window.__ModuleLoader__.load({
       useEffect(() => { void load() }, [load])
       const mutate = useCallback(async (sub, body) => {
         const previous = stateRef.current
+        if (sub === 'session-driver' && body && typeof body.sessionId === 'string') markGuardedRebind(body.sessionId)
         setBusy(true)
         try {
           const next = await callApi(sub, { method: 'POST', body: JSON.stringify(body) })
@@ -148,7 +205,7 @@ window.__ModuleLoader__.load({
           setError('')
           setHint('')
           clearRebindIssue()
-          if (sub === 'session-driver' && !reloadPendingRef.current && didSessionDriverChange(previous, next)) {
+          if (sub === 'session-driver' && !reloadPendingRef.current && !projectionGuardInstalled && didSessionDriverChange(previous, next)) {
             reloadPendingRef.current = true
             scheduleDriverSwitchReload()
           }
@@ -159,7 +216,7 @@ window.__ModuleLoader__.load({
           setError(message)
           setHint(nextHint)
           const details = cause && cause.details
-          if (sub === 'session-driver' && details && details.sessionRecreated === true && !reloadPendingRef.current) {
+          if (sub === 'session-driver' && details && details.sessionRecreated === true && !reloadPendingRef.current && !projectionGuardInstalled) {
             // The host already rolled back and recreated the Session, so the
             // client model projection is stale just like after a successful
             // switch. Reload and show the original failure after the reload.
@@ -627,8 +684,9 @@ window.__ModuleLoader__.load({
       )
     }
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sessions'],
       apply(ctx) {
+        projectionGuardInstalled = installProjectionStoreGuard(ctx)
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'agent-runtime-dock',

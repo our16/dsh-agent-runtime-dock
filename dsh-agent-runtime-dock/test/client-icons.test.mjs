@@ -129,7 +129,7 @@ function chipTrigger(tree) {
   return walkNodes(tree, (node) => node.type === 'button' && node.props['aria-haspopup'] === 'listbox')[0]
 }
 
-function mountClient({ React, fetchImpl, windowExtra = {}, sandboxExtra = {} }) {
+function mountClient({ React, fetchImpl, windowExtra = {}, sandboxExtra = {}, ctxExtra = {} }) {
   const registrations = []
   const window = {
     innerWidth: 1024,
@@ -146,7 +146,7 @@ function mountClient({ React, fetchImpl, windowExtra = {}, sandboxExtra = {} }) 
     throw new Error('unexpected shared module ' + name)
   })
   const slots = { items: [], inject(_name, callback) { return callback() }, register(definition, component) { this.items.push({ definition, component }); return () => {} } }
-  plugin.apply({ slots })
+  plugin.apply({ slots, ...ctxExtra })
   return { slots }
 }
 
@@ -591,4 +591,152 @@ test('client reload: a rollback flag from another session does not restore its e
   tree = runtime.render(chip, { sessionId: 's-1' })
   assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 0)
   assert.ok(storage.dump()['dsh-agent-runtime-dock:rebind-issue'], 'another session issue must not be consumed')
+})
+
+function createFakeSessions() {
+  const stores = new Map()
+  const manager = {
+    projectionStores: stores,
+    handleSessionRemoved(sessionId) {
+      // Mirrors DSH rc.5: an ordinary Session removal deletes its projection store.
+      stores.delete(sessionId)
+      return 'removed'
+    },
+  }
+  const sessions = {
+    manager,
+    handleSessionRemoved(sessionId) { return this.manager.handleSessionRemoved(sessionId) },
+  }
+  return { sessions, manager, stores }
+}
+
+function createFakeProjectionStore(initial) {
+  const rows = new Map(Object.entries(initial ?? {}))
+  return {
+    rows,
+    face(key) { return { getSnapshot: () => rows.get(key) } },
+  }
+}
+
+test('client projection guard: our rebind removal preserves the projection store so existing faces update without reload', async () => {
+  const runtime = createMiniHookRuntime()
+  const reloadSandbox = createReloadSandbox()
+  const fake = createFakeSessions()
+  const store = createFakeProjectionStore({ modelSelection: { lastUsed: null, next: { provider: 'deepseek-official', model: 'deepseek-flash' } } })
+  fake.stores.set('s-1', store)
+  const oldFace = store.face('modelSelection')
+  assert.equal(oldFace.getSnapshot().next.model, 'deepseek-flash')
+  const NEW_MODEL = { lastUsed: null, next: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' } }
+  let current = clone(baseState({ session: sessionState() }))
+  const fetchImpl = async (url, init) => {
+    if (init && init.method === 'POST') {
+      const body = JSON.parse(init.body)
+      // DSH host disposes the old Agent then re-creates the same Session: the
+      // client receives session removed/added and a projection frame.
+      fake.sessions.handleSessionRemoved(body.sessionId)
+      assert.equal(fake.stores.get(body.sessionId), store, 'store must survive our marked rebind removal')
+      fake.stores.get(body.sessionId).rows.set('modelSelection', NEW_MODEL)
+      current = clone(baseState({ session: sessionState({ selectedDriver: null, bindingDriver: body.driverId, effectiveDriver: body.driverId }) }))
+      return jsonResponse(current)
+    }
+    return jsonResponse(current)
+  }
+  const { slots } = mountClient({
+    React: runtime.React, fetchImpl,
+    windowExtra: reloadSandbox.windowExtra,
+    sandboxExtra: reloadSandbox.sandboxExtra,
+    ctxExtra: { sessions: fake.sessions },
+  })
+  const chip = slots.items.find((item) => item.definition.name === 'conversation.session.header.actions').component
+  let tree = runtime.render(chip, { sessionId: 's-1' })
+  await settle()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  chipTrigger(tree).props.onClick()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  optionByText(tree, 'claude').props.onClick()
+  await settle()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  assert.equal(oldFace.getSnapshot().next.model, 'deepseek-v4.1-flash', 'the existing ModelDirectory face must see the new model')
+  assert.equal(fake.stores.get('s-1'), store, 'the preserved store must still be the Session projection store')
+  assert.ok(textOfNode(chipTrigger(tree)).includes('claude'))
+  assert.equal(reloadSandbox.timers.filter((timer) => timer.delay <= 1000).length, 0, 'no full page reload when the projection store is preserved')
+  assert.equal(reloadSandbox.state.reloads, 0)
+
+  // An unrelated Session removal is not marked by our rebind and keeps DSH's original behavior.
+  const other = createFakeProjectionStore({})
+  fake.stores.set('other', other)
+  fake.sessions.handleSessionRemoved('other')
+  assert.equal(fake.stores.has('other'), false, 'ordinary removals still delete their projection store')
+})
+
+test('client projection guard: a marked rollback-recreated Session keeps its store and error tip without reloading', async () => {
+  const runtime = createMiniHookRuntime()
+  const reloadSandbox = createReloadSandbox()
+  const storage = createMemoryStorage()
+  const fake = createFakeSessions()
+  const store = createFakeProjectionStore({ modelSelection: { lastUsed: null, next: { provider: 'deepseek-official', model: 'deepseek-flash' } } })
+  fake.stores.set('s-1', store)
+  const HINT = '凭据不可用，Session 已回滚。'
+  const state = baseState({ session: sessionState() })
+  const fetchImpl = async (url, init) => {
+    if (init && init.method === 'POST') {
+      fake.sessions.handleSessionRemoved('s-1')
+      assert.equal(fake.stores.get('s-1'), store, 'rollback rebind removal must also preserve the store')
+      return {
+        ok: false, status: 500,
+        async json() { return { error: { code: 'MODEL_SECRET_UNAVAILABLE', message: 'rebind failed after rollback', hint: HINT, details: { hint: HINT, sessionRecreated: true } } } },
+      }
+    }
+    return jsonResponse(state)
+  }
+  const { slots } = mountClient({
+    React: runtime.React, fetchImpl,
+    windowExtra: reloadSandbox.windowExtra,
+    sandboxExtra: { ...reloadSandbox.sandboxExtra, sessionStorage: storage },
+    ctxExtra: { sessions: fake.sessions },
+  })
+  const chip = slots.items.find((item) => item.definition.name === 'conversation.session.header.actions').component
+  let tree = runtime.render(chip, { sessionId: 's-1' })
+  await settle()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  chipTrigger(tree).props.onClick()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  optionByText(tree, 'claude').props.onClick()
+  await settle()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  assert.equal(reloadSandbox.timers.filter((timer) => timer.delay <= 1000).length, 0, 'a preserved rollback must not reload the page')
+  assert.equal(fake.stores.get('s-1'), store)
+  const alerts = walkNodes(tree, (node) => node.props.role === 'alert')
+  assert.equal(alerts.length, 1)
+  assert.ok(textOfNode(alerts[0]).includes(HINT))
+  assert.deepEqual(storage.dump(), {}, 'no error persistence is needed when no reload happens')
+})
+
+test('client projection guard: without the expected DSH session internals it falls back to the guarded reload', async () => {
+  const runtime = createMiniHookRuntime()
+  const reloadSandbox = createReloadSandbox()
+  let current = clone(baseState({ session: sessionState() }))
+  const fetchImpl = async (url, init) => {
+    if (init && init.method === 'POST') {
+      const body = JSON.parse(init.body)
+      current = clone(baseState({ session: sessionState({ selectedDriver: null, bindingDriver: body.driverId, effectiveDriver: body.driverId }) }))
+      return jsonResponse(current)
+    }
+    return jsonResponse(current)
+  }
+  const { slots } = mountClient({
+    React: runtime.React, fetchImpl,
+    windowExtra: reloadSandbox.windowExtra,
+    sandboxExtra: reloadSandbox.sandboxExtra,
+    ctxExtra: { sessions: { manager: { projectionStores: new Map() } } }, // no handleSessionRemoved: not patchable
+  })
+  const chip = slots.items.find((item) => item.definition.name === 'conversation.session.header.actions').component
+  let tree = runtime.render(chip, { sessionId: 's-1' })
+  await settle()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  chipTrigger(tree).props.onClick()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  optionByText(tree, 'claude').props.onClick()
+  await settle()
+  assert.equal(reloadSandbox.timers.length, 1, 'the fallback still reloads when the store guard is unavailable')
 })

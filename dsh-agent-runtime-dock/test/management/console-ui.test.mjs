@@ -381,7 +381,9 @@ test('client entry: classic browser script registers the Agent Runtime settings 
   const fakeReact = { createElement() { return null }, useState() { return [] }, useEffect() {}, useCallback: (fn) => fn }
   const plugin = registration.factory((name) => { if (name === 'react') return fakeReact; throw new Error('unexpected shared module ' + name) })
   assert.equal(typeof plugin.apply, 'function')
-  assert.deepEqual(Array.from(plugin.inject), ['slots'])
+  // `sessions` lets the client preserve the DSH per-session projection store across
+  // our blank-session rebind (feature-detected; reload fallback when unavailable).
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'sessions'])
   const slots = {
     items: [],
     inject(_name, callback) { return callback() },
