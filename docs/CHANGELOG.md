@@ -2,6 +2,52 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.4.0 — 2026-12-26
+
+1.4 为向后兼容的恢复语义、Facade 契约与 OpenCode 能力加固版本；1.3.0 记录保留在下文。完整验收证据与最终测试数字见 [`1.4/acceptance-report.md`](./1.4/acceptance-report.md)，Spike 结论见 [`1.4/spikes/`](./1.4/spikes/)。
+
+### 恢复语义与 Binding（O1 / O2 / O7）
+
+- **恢复只认最近成功 Binding（O1）**：Claude/OpenCode 的 `model.current()` 优先级改为“本进程 live `model.select` → 最近一次成功提交的 Model Binding”，跨进程恢复不再读取/重试历史未提交或失败的 `model/selection`；同一进程切换失败后仍可在下一 turn 重试。`runtime.snapshot()` 新增只读 `ignoredPendingSelection` 诊断。
+- **Binding-first 恢复（O2）**：历史会话恢复以已有 Binding 为兼容性/凭证基线；DSH 当前默认配置不可解析或已切换为其它模型时不再阻断；仅同模型身份且 `secretRef` 变化时刷新凭证引用，模型/endpoint/参数保持快照；`resolveForSession` 返回只读 `credentialRefresh: refreshed|skipped|unavailable`。
+- **显式配置刷新（O7）**：新增 `manager.refreshSessionModelBinding({ sessionId, runtimeId, driverId, selection? })`（仅管理 API，无 UI/HTTP 入口）；仅允许同 provider/model 刷新 endpoint/参数/`secretRef`，写 `bindingMode:'switched'` + `refreshReason:'explicit-config-refresh'`，失败不改 Binding；Claude 下一 turn 采纳新配置，OpenCode 在配置指纹变化时按 O5 复用或在需要时重建宿主；默认恢复继续冻结。
+- **显式选择 no-op 边界**：同进程与当前 live/初始 Binding 相同为 no-op；新进程再次选择与日志残留未提交值相同的值会重新追加 `model/selection` 形成新意图；非法/写入失败不改变内存选择且可重试。
+
+### 模型切换事务（O4）
+
+- 新增共享协调器 `src/management/model-switch.mjs`：`previewModelSwitch`（配置解析 + 适配器兼容性 + `secretRef` 存在性，无写入/无 secret）、`resolveModelSwitchCredential`（瞬时凭证）、`commitModelSwitch`（版本化 Binding 提交与校验）、`summarizeModelBinding` / `modelConfigFingerprint`。
+- Claude 与 OpenCode 的创建预检和 turn 切换统一委托该协调器；Driver 仍抛 `CLAUDE_MODEL_BINDING_FAILED` / `OPENCODE_MODEL_BINDING_FAILED`，并在 `details.causeCode` 保留 `MODEL_*`；失败时旧 Binding/Link/Runtime 保持不变、不发送错误模型请求。
+
+### ExternalAgentFacade 官方契约（O3）
+
+- 新增 `src/runtime/durable-inbox.mjs`：从 `agent/inbox/spliced` 增量 fold 持久 inbox（语义对齐 DSH 0.3.0-rc.5 官方 `inbox` 投影），实现 `nextTurn/nextStep`、`clear/append/prepend/replace/remove/splice`、claim 与 `restoreInterrupted`；队列跨重启保留，中断 claim 回到 `next-turn`。
+- `ExternalAgentFacade` 完整实现 inbox、`followup/steer/inject/send` 路由矩阵、`cancel(cause,{keepInbox})`、`whenIdle()`、`runMaintenance(task)`（真正 idle 同步认领；忙时同步抛 `AgentBusyError` / `AGENT_BUSY`；维护期间 status 保持 `idle`）、只读实时 `options` Proxy（provider/model/reasoningEffort 取 `model.current()`，maxTokens 取当前有效 Binding 参数，不含 secret）。
+- 逐消息发出 `agent/inbox/inserted|claimed|discarded` live 事件；取消后提交的唤醒输入改路由到 `next-turn` 并在活动收敛后开新 turn；rc.5 无 `wake()`，不定义/不伪造。
+- Claude/OpenCode 的 `lifecycle.maintenance` 更新为 `true`。
+
+### OpenCode 能力与一致性（O5 / O6 / O9）
+
+- **多模型复用（O5）**：同一 provider/endpoint/凭证/package 下，创建宿主时 best-effort 从 DSH 模型列表（`llm.listModels`，带超时/上限）预置同 provider 模型目录；目标 model/variant（及 `limit`）匹配时在当前宿主内 `sessions.switchModel` 并提交 Binding，不重建宿主/不复制 SQLite；提交失败 best-effort 回滚原生模型。跨 provider/endpoint/凭证/协议、未预置模型或 variant 不允许时继续走安全重建路径；`runtime.snapshot()` 暴露非敏感 `hostCatalog` 摘要。
+- **`reasoningEffort` → variant（O6）**：OpenCode 2.6.7 的 `low/high/max` 实测映射为 `model.variants[id]`（openai-compatible → `settings.reasoningEffort`；anthropic-compatible → `settings.effort`），create/switch/restore 均生效；恢复时按原生模型/variant 对齐，避免 `switchModel` 丢失 variant；不支持值在 adapter 预检以 `CHECK_REASONING_EFFORT` fail-closed；`capabilities.models.effort: true`。
+- **`callIdCorrelation` / L2（O9）**：原生工具/原生审批的 `data.id` / `permission.asked.source.id` 与 DSH `tool/call.callId`、`tool/result.message.toolCallId`、assistant `tool-call.id`、`approval/asked.callId` 对齐；`permissions.callIdCorrelation: true`，`deriveCompatLevel` 推导 OpenCode 为 **L2**。Host Tool（MCP）仍无原生 callId：保留 `ocCallId:null` / `ocCallIdBinding:'unavailable'` 与独立 `dshCallId`，不按 name/FIFO 配对。
+
+### 新会话选择驱动与失败提示（O11）
+
+- `RuntimeModelResolver` 在既有来源（profile/defaultBaseURL/baseURLEnv/known defaults）没有 endpoint 时，best-effort 读取已安装 `@earendil-works/pi-ai` catalog 的 per-model `baseUrl` 与 `api`（写入非敏感 `metadata.protocol`）；导入失败优雅降级。
+- OpenCode adapter 支持 `opencode-go`；按协议（`metadata.protocol` 或 `/anthropic` 路径）选择 `anthropic-compatible` / `openai-compatible` provider package。
+- UI API 失败响应新增可操作中文 `hint`（`error.hint` 与 `details.hint`），覆盖模型不兼容/参数不支持/凭证缺失/配置不可用/驱动锁定等；客户端 Settings 与 Session 驱动 chip 显示可见、可关闭的 `role=alert` 提示（不再仅 `title` 中的 `⚠`），不泄露 secret。
+- 空白会话在 DSH 当前模型为 `opencode-go/deepseek-v4.1-flash@high` 时可选 OpenCode 并完成 mock turn；Claude 对 OpenAI 协议模型继续 fail-closed，明确提示换用 Anthropic 协议模型或其它驱动，并回滚 native 保持可发送。
+
+### 临时/状态目录 GC（O8）
+
+- 新增 `src/management/state-gc.mjs`：launcher 临时目录写入非敏感所有权标记（插件名/pid/createdAt/sessionId 摘要）；启动时仅清理带合法标记、超过 TTL（默认 1h）且 owner 进程已退出的目录；OpenCode state root 下清理过期且创建进程已退出的 `*.tmp-<pid>`，以及未被 DSH Session/live handle 引用的空状态目录；不删非空会话目录/未标记目录/非插件目录。
+- 受控清理 `cleanupSessionState`：仅当 DSH Session 不存在且无 live handle 时删除，校验 stateRoot 内路径、拒绝穿越与符号链接、Windows `EBUSY/EPERM/EACCES/ENOTEMPTY` 重试；清理失败 best-effort 返回报告。
+- `plugin.mjs` 启动接线（`management.gc` 可配置；`node:test` 下默认关闭，仅隔离 `gc.tempRoot` 显式启用）；**不会自动删除历史生产残留目录**。
+
+### 文档与测试
+
+- 同步 `docs/10-standard-agent-driver-interface.md`、`docs/protocol/agent-driver-interface.md`、`docs/protocol/agent-event-mapping.md` 的恢复语义、Binding-first、inbox/事件、显式刷新、OpenCode 复用/effort/callId 能力矩阵与诊断字段；新增 `docs/1.4/acceptance-report.md` 与 Spike 报告（`docs/1.4/spikes/`）；README 更新至 1.4.0。
+- 新增/更新回归：`model-switch.test.mjs`、`state-gc.test.mjs`、`model-selection-controller.test.mjs`、`claude-model-recovery.test.mjs`、`opencode-model-recovery.test.mjs`、`opencode-piai-e2e.test.mjs`、`external-agent-facade-contract.test.mjs`、`external-agent-facade-inbox.test.mjs`、`external-agent-facade-opencode-routing.test.mjs`、`opencode-approval.test.mjs` 等；全量测试结果详见 `docs/1.4/acceptance-report.md`（发布提交前由 lead 填入最终数字）。
 ## 1.3.0 — 2026-12-26
 
 - **OpenCode 会话级模型切换**：实现 `OpenCodeModelSelectionController` 与 `agent.model.current/select`，`select` 只持久化 `model/selection`，下一 turn 在 `prepareTurn()` 中经 Model Resolver / Adapter / 凭证预检后生效；首次创建支持显式 `agentOptions` 模型选择。
