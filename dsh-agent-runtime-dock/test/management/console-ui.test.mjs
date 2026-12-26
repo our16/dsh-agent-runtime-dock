@@ -395,6 +395,25 @@ test('client entry: classic browser script registers the Agent Runtime settings 
   }
   assert.equal(slots.items[0].definition.label(), 'Agent Runtime')
 
+  // The default-driver picker must be a dark-environment custom listbox, not
+  // a native <select> whose OS popup ignores the DSH dark theme.
+  assert.equal(source.includes("h('select'"), false, 'default driver must not use a native select')
+  for (const token of [
+    'DefaultDriverPicker',
+    'agent-runtime-dock-default-driver-menu',
+    "role: 'listbox'",
+    "role: 'option'",
+    'aria-activedescendant',
+    'createPortal',
+    'menuItemActive',
+    'menuItemCurrentActive',
+    "colorScheme: 'dark'",
+    'data-driver-version-support',
+    'CLI 支持范围',
+  ]) {
+    assert.ok(source.includes(token), 'missing custom picker token ' + token)
+  }
+
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_PATH, 'utf8'))
   assert.equal(registration.id, pkg.name)
   assert.equal(pkg.exports['./client'], './client.js')
@@ -415,7 +434,17 @@ test('console-ui: UI HTML contains Settings, Activity, Transcript and Question p
   for (const token of ['renderCapabilityMatrix', 'renderSettingsNode', 'renderHostToolAudits', 'renderActivity', 'renderTranscript', 'renderQuestions', 'hostToolAudits', 'host-tool.audit', 'dshCallId', '不提供无效选项', 'unsupported', 'permissions.userQuestions', 'multiSelect']) {
     assert.ok(html.includes(token), 'missing UI token ' + token)
   }
+  for (const token of ['支持版本范围', '版本适配', '此版本不适配', 'versionSupport', 'versionCompatibility', 'versionSupportLine', 'versionCompatBadge', 'data-version-support-range', 'data-version-incompatible']) {
+    assert.ok(html.includes(token), 'missing version range UI token ' + token)
+  }
   assert.equal(html.includes('harness-caps'), false)
   assert.equal(html.includes('runtimes.json'), false)
   assert.equal((html.match(/id="harness-session"/g) || []).length, 1)
+})
+
+test('console-ui: inline management console script parses cleanly', () => {
+  const html = fs.readFileSync(UI_PATH, 'utf8')
+  const match = /<script>([\s\S]*?)<\/script>/.exec(html)
+  assert.ok(match, 'console script block must exist')
+  assert.doesNotThrow(() => new vm.Script(match[1], { filename: 'console.html#script' }))
 })

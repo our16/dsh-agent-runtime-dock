@@ -75,6 +75,8 @@
   .kv dd { margin: 0; overflow-wrap: anywhere; }
   .mono { font-family: "Cascadia Code", Consolas, monospace; font-size: 12px; }
   .reasons { margin: 0; padding-left: 18px; color: var(--warn); display: grid; gap: 4px; }
+  .version-alert { border: 1px solid rgba(255, 122, 122, .35); background: rgba(255, 122, 122, .08); color: #ffb3b3; padding: 8px 11px; border-radius: 9px; font-size: 12px; line-height: 1.5; }
+  .version-warn { color: var(--bad); font-size: 11px; line-height: 1.45; text-align: left; }
   .settings-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .field { display: grid; gap: 5px; }
   .field.full { grid-column: 1 / -1; }
@@ -241,7 +243,7 @@
   const $ = (id) => document.getElementById(id);
   const e = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const STATUS_LABEL = {
-    not_installed: ['未安装', 'bad'], detected: ['已检测', 'warn'], version_incompatible: ['版本不兼容', 'bad'],
+    not_installed: ['未安装', 'bad'], detected: ['已检测', 'warn'], version_incompatible: ['版本不适配', 'bad'],
     authentication_unknown: ['认证未知', 'unknown'], authentication_required: ['需要认证', 'warn'],
     model_incompatible: ['模型不兼容', 'bad'], ready: ['已就绪', 'ok'], runtime_error: ['运行错误', 'bad'],
   };
@@ -250,6 +252,25 @@
   const badge = (label, kind) => `<span class="badge ${kind || ''}">${e(label)}</span>`;
   const statusBadge = (status) => { const [label, kind] = STATUS_LABEL[status] || [status || '未知', 'unknown']; return badge(label, kind); };
   const authBadge = (status) => { const [label, kind] = AUTH_LABEL[status] || [status || '未知', 'unknown']; return badge(label, kind); };
+  const VERSION_COMPAT_LABEL = {
+    supported: ['已实机验证', 'ok'], compatible: ['范围内（未单独验证）', 'warn'],
+    incompatible: ['此版本不适配', 'bad'], unverified: ['不适配（尚未验证）', 'bad'], unknown: ['无法确认', 'unknown'],
+  };
+  const versionSupportText = (support) => {
+    if (!support) return '未声明';
+    if (support.verified === false) return support.note || '当前不支持任何版本';
+    return support.range || '未声明';
+  };
+  const versionSupportLine = (support) => {
+    const range = versionSupportText(support);
+    const tested = Array.isArray(support?.testedVersions) ? support.testedVersions : [];
+    return tested.length ? `${range} · 已验证 ${tested.join(', ')}` : range;
+  };
+  const versionCompatBadge = (compat) => {
+    if (!compat) return badge('未检测', 'unknown');
+    const [label, kind] = VERSION_COMPAT_LABEL[compat.status] || [compat.status || '未知', 'unknown'];
+    return badge(label, kind);
+  };
   const timeText = (ms) => { if (!ms) return '—'; try { return new Date(ms).toLocaleTimeString(); } catch { return String(ms); } };
   const urlToken = new URLSearchParams(location.search).get('token');
   if (urlToken) state.token = urlToken;
@@ -297,10 +318,15 @@
       const active = r.id === state.selectedId ? ' active' : '';
       const version = r.version ? `v${e(r.version)}` : (r.cli?.installed ? '版本未知' : '尚未检测到');
       const driver = r.driver?.registered ? 'Driver 已注册' : 'Driver 未注册';
+      const support = r.versionSupport || r.health?.versionSupport;
+      const compat = r.versionCompatibility || r.health?.versionCompatibility;
+      const incompatible = compat && compat.compatible === false;
       return `<button class="runtime-item${active}" data-runtime="${e(r.id)}">
         <div class="runtime-row"><span class="runtime-name">${e(r.name)}</span>${statusBadge(r.status)}</div>
         <div class="runtime-row runtime-meta"><span>CLI · ${version}</span><span>模型由 DSH 提供</span></div>
-        <div class="runtime-row runtime-meta"><span>${e(MODE_LABEL[r.runtimeMode] || r.runtimeMode)}</span><span>${e(driver)}</span></div>
+        <div class="runtime-row runtime-meta"><span>支持范围 · ${e(versionSupportText(support))}</span><span>${e(MODE_LABEL[r.runtimeMode] || r.runtimeMode)}</span></div>
+        <div class="runtime-row runtime-meta"><span>${e(driver)}</span><span>${versionCompatBadge(compat)}</span></div>
+        ${incompatible ? `<div class="version-warn" data-version-incompatible="true">${e(compat.message || `当前版本 v${r.version || '未知'} 超出支持范围，此版本不适配`)}</div>` : ''}
       </button>`;
     }).join('');
     for (const item of list.querySelectorAll('[data-runtime]')) {
@@ -338,6 +364,9 @@
     const adapter = d.adapter || {};
     const compatReasons = compat.reasons || [];
     const params = compat.unsupportedParameters || [];
+    const versionSupport = d.versionSupport || d.health?.versionSupport;
+    const versionCompat = d.versionCompatibility || d.health?.versionCompatibility;
+    const versionIncompatible = versionCompat && versionCompat.compatible === false;
     const el = $('detail');
     el.innerHTML = `
       <div class="detail-head">
@@ -345,11 +374,14 @@
         <div class="actions">${badge(d.enabled ? '已启用' : '已停用', d.enabled ? 'ok' : 'warn')} ${statusBadge(d.status)}</div>
       </div>
       ${reasons.length ? `<ul class="reasons">${reasons.map((r) => `<li><strong>${e(r.code)}</strong> · ${e(r.message)}</li>`).join('')}</ul>` : ''}
+      ${versionIncompatible ? `<div class="version-alert" data-version-incompatible="true"><strong>版本不适配</strong> · ${e(versionCompat.message || `当前版本 v${d.version || '未知'} 超出支持范围，此版本不适配`)}</div>` : ''}
       <div class="section">
         <h3>A · CLI 环境</h3>
         <dl class="kv">
           <dt>安装状态</dt><dd>${d.cli?.installed ? badge('已安装', 'ok') : badge('未安装', 'bad')}</dd>
           <dt>版本</dt><dd>${d.version ? `v${e(d.version)}` : '—'}</dd>
+          <dt>支持版本范围</dt><dd class="mono" data-version-support-range="true">${e(versionSupportLine(versionSupport))}</dd>
+          <dt>版本适配</dt><dd>${versionCompatBadge(versionCompat)} ${versionCompat?.message ? `<span class="hint">${e(versionCompat.message)}</span>` : ''}</dd>
           <dt>执行路径</dt><dd class="mono">${e(d.cli?.executablePath || '自动发现未找到')}</dd>
           <dt>发现来源</dt><dd>${e(d.cli?.source || '—')}</dd>
           <dt>可执行性</dt><dd>${d.health?.checks?.executable ? badge('运行测试通过', 'ok') : badge('未通过 / 未检测', 'warn')}</dd>

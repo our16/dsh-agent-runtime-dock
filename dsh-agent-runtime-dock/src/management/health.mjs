@@ -6,7 +6,11 @@
  * reported as `ready`.
  */
 
-import { compareSemver, parseSemver } from '../protocol.mjs'
+import {
+  cloneVersionSupport,
+  evaluateVersionSupport,
+  versionSupportForRuntime,
+} from '../version-support.mjs'
 
 export const RUNTIME_STATUS = Object.freeze({
   NOT_INSTALLED: 'not_installed',
@@ -63,6 +67,10 @@ export function evaluateRuntimeHealth(input) {
   const config = input.config ?? {}
   const discovery = input.discovery
   const probe = input.probe
+  const versionSupport = cloneVersionSupport(runtime.versionSupport ?? versionSupportForRuntime(runtime))
+  let versionCompatibility = versionSupport === undefined
+    ? undefined
+    : evaluateVersionSupport(input.version, versionSupport)
   const reasons = []
   const checks = {
     installed: false,
@@ -71,6 +79,7 @@ export function evaluateRuntimeHealth(input) {
     authentication: { status: normalizeAuth(input.auth), ok: false },
     model: normalizeModelCompatibility(input.model),
     driver: { registered: Boolean(input.driverRegistered) },
+    ...(versionSupport === undefined ? {} : { versionSupport }),
   }
   const result = (status, ready = false) => ({
     runtimeId: runtime.id,
@@ -82,6 +91,8 @@ export function evaluateRuntimeHealth(input) {
     executableSource: discovery?.selectedSource,
     executableKind: discovery?.executableKind,
     driverRegistered: Boolean(input.driverRegistered),
+    ...(versionSupport === undefined ? {} : { versionSupport }),
+    ...(versionCompatibility === undefined ? {} : { versionCompatibility }),
     checks,
     reasons,
     lastCheckedAt: (input.now ?? Date.now)(),
@@ -110,12 +121,14 @@ export function evaluateRuntimeHealth(input) {
     return result(RUNTIME_STATUS.DETECTED, false)
   }
   checks.version = true
-
-  if (typeof runtime.minVersion === 'string' && parseSemver(runtime.minVersion) !== null) {
-    if (compareSemver(input.version, runtime.minVersion) < 0) {
+  if (versionSupport !== undefined) {
+    versionCompatibility = evaluateVersionSupport(input.version, versionSupport)
+    if (versionCompatibility?.compatible === false) {
       reasons.push({
         code: 'VERSION_INCOMPATIBLE',
-        message: `${runtime.id} ${input.version} is below the minimum supported version ${runtime.minVersion}`,
+        message: versionCompatibility.message,
+        supportedRange: versionCompatibility.supportedRange,
+        actualVersion: versionCompatibility.actualVersion,
       })
       return result(RUNTIME_STATUS.VERSION_INCOMPATIBLE, false)
     }

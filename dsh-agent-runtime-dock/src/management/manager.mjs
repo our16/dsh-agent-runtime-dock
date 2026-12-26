@@ -21,6 +21,7 @@ import { DshModelSource, RuntimeModelResolver, describeModelConfig } from './mod
 import { BUILTIN_MODEL_ADAPTERS, ModelAdapterRegistry } from './model-adapters.mjs'
 import { MemoryModelBindingStore, ModelBindingService } from './model-binding.mjs'
 import { RuntimeLauncher, redactText } from './runtime-launcher.mjs'
+import { cloneVersionSupport, evaluateVersionSupport } from '../version-support.mjs'
 
 function fail(code, message, details, cause) {
   throw new RuntimeManagementError(code, message, { details, cause })
@@ -247,6 +248,8 @@ export class AgentRuntimeManager {
       capabilities: snapshot.capabilities,
       enabled: snapshot.config.enabled,
       version: health.version,
+      versionSupport: health.versionSupport ?? cloneVersionSupport(snapshot.versionSupport),
+      versionCompatibility: health.versionCompatibility ?? evaluateVersionSupport(health.version ?? detection.version, health.versionSupport ?? snapshot.versionSupport),
       status: health.status,
       ready: health.ready,
       driver: { id: snapshot.driverId, registered: driverRegistered },
@@ -306,12 +309,14 @@ export class AgentRuntimeManager {
       try {
         runtimes.push(await this.detectRuntime(snapshot.id, options))
       } catch (error) {
+        const versionSupport = cloneVersionSupport(snapshot.versionSupport)
         runtimes.push({
           id: snapshot.id,
           name: snapshot.name,
           status: RUNTIME_STATUS.RUNTIME_ERROR,
           ready: false,
           error: { code: error?.code, message: error?.message ?? String(error) },
+          ...(versionSupport === undefined ? {} : { versionSupport }),
           lastCheckedAt: this.now(),
         })
       }
@@ -332,6 +337,7 @@ export class AgentRuntimeManager {
       status: 'not_installed',
       ready: false,
       enabled: snapshot.config.enabled,
+      versionSupport: cloneVersionSupport(snapshot.versionSupport),
     }))
     return source
   }

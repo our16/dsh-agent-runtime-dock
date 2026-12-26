@@ -235,6 +235,34 @@ test('AgentRuntimeManager: model binding through manager and launch with verifie
   }
 })
 
+test('AgentRuntimeManager: out-of-range CLI version is reported incompatible with its supported range', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m2-manager-version-'))
+  const binDir = path.join(dir, 'bin')
+  fs.mkdirSync(binDir, { recursive: true })
+  const cli = makeFakeCli(binDir, 'claude', '2.2.0')
+  const { manager } = makeManager(dir, { binDir })
+  try {
+    manager.registry.updateConfig('claude-code', { customPath: cli })
+    const detail = await manager.detectRuntime('claude-code')
+    assert.equal(detail.version, '2.2.0')
+    assert.equal(detail.status, 'version_incompatible')
+    assert.equal(detail.ready, false)
+    assert.equal(detail.versionSupport.range, '>=2.1.0 <2.2.0-0')
+    assert.equal(detail.versionCompatibility.status, 'incompatible')
+    assert.match(detail.versionCompatibility.message, /此版本不适配/)
+    assert.ok(detail.health.reasons.some((reason) => reason.code === 'VERSION_INCOMPATIBLE' && /不适配/.test(reason.message)))
+
+    const all = await manager.detectAll()
+    const detected = all.runtimes.find((runtime) => runtime.id === 'claude-code')
+    assert.equal(detected.status, 'version_incompatible')
+    assert.equal(detected.versionCompatibility.status, 'incompatible')
+    assert.equal(detected.versionSupport.range, '>=2.1.0 <2.2.0-0')
+  } finally {
+    manager.dispose()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('Management console HTTP server: serves UI and real API, token protected, never leaks secrets', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m2-console-'))
   let consoleHandle

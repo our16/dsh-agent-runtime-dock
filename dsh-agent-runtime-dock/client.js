@@ -79,7 +79,11 @@ window.__ModuleLoader__.load({
       settingText: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
       settingTitle: { fontSize: '13px' },
       settingHint: { fontSize: '12px', opacity: 0.6, lineHeight: 1.4 },
-      select: { fontSize: '12px', height: '26px', minWidth: '110px', padding: '0 6px', borderRadius: '6px', background: 'transparent', color: 'inherit' },
+      pickerWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center' },
+      selectTrigger: { display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', minWidth: '132px', height: '28px', padding: '0 8px 0 10px', borderRadius: '6px', border: '1px solid rgba(128,128,128,0.35)', background: 'rgba(128,128,128,0.10)', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '26px', cursor: 'pointer', outline: 'none', boxSizing: 'border-box' },
+      selectTriggerDisabled: { opacity: 0.5, cursor: 'not-allowed' },
+      selectValue: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+      selectChevron: { opacity: 0.55, fontSize: '10px', lineHeight: 1, flexShrink: 0 },
       driverCard: { display: 'flex', flexDirection: 'column', gap: '5px', padding: '9px 14px', borderTop: '1px solid rgba(128,128,128,0.14)' },
       driverCardHead: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' },
       tag: { display: 'inline-flex', alignItems: 'center', padding: '1px 7px', fontSize: '11px', borderRadius: '999px', border: '1px solid rgba(128,128,128,0.28)', opacity: 0.8 },
@@ -92,10 +96,13 @@ window.__ModuleLoader__.load({
       chipSelect: { appearance: 'none', WebkitAppearance: 'none', border: 'none', outline: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '20px', height: '20px', padding: '0 14px 0 0', margin: 0, maxWidth: '96px', cursor: 'pointer', flexShrink: 0 },
       chipChevron: { pointerEvents: 'none', opacity: 0.55, fontSize: '10px', lineHeight: 1, marginLeft: '1px' },
       chipTrigger: { display: 'inline-flex', alignItems: 'center', gap: '4px', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: '20px', height: '20px', padding: 0, margin: 0, cursor: 'pointer', whiteSpace: 'nowrap' },
-      menu: { position: 'fixed', zIndex: 10000, minWidth: '128px', padding: '4px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(38,38,42,0.98)', color: '#e8e8ea', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column', gap: '1px', fontSize: '12px' },
+      menu: { position: 'fixed', zIndex: 10000, minWidth: '128px', padding: '4px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.12)', background: 'rgba(38,38,42,0.98)', color: '#e8e8ea', boxShadow: '0 8px 24px rgba(0,0,0,0.45)', display: 'flex', flexDirection: 'column', gap: '1px', fontSize: '12px', colorScheme: 'dark', boxSizing: 'border-box' },
       menuItem: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'pointer', whiteSpace: 'nowrap' },
+      menuItemActive: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'pointer', whiteSpace: 'nowrap', background: 'rgba(255,255,255,0.10)', color: '#ffffff' },
       menuItemDisabled: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', opacity: 0.45, cursor: 'not-allowed', whiteSpace: 'nowrap' },
       menuItemCurrent: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'default', whiteSpace: 'nowrap', background: 'rgba(255,255,255,0.07)' },
+      menuItemCurrentActive: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '5px 8px', borderRadius: '5px', cursor: 'pointer', whiteSpace: 'nowrap', background: 'rgba(127,179,255,0.22)', color: '#ffffff' },
+      menuEmpty: { padding: '5px 8px', opacity: 0.65, whiteSpace: 'nowrap' },
       chipLock: { display: 'inline-flex', alignItems: 'center', gap: '3px', opacity: 0.6, whiteSpace: 'nowrap' },
       chipValue: { opacity: 0.9 },
       chipIssue: { color: '#d94848', fontSize: '11px', cursor: 'help', whiteSpace: 'nowrap' },
@@ -119,13 +126,12 @@ window.__ModuleLoader__.load({
               h('label', { style: styles.settingTitle, htmlFor: 'agent-runtime-dock-default-driver' }, '默认驱动'),
               h('span', { style: styles.settingHint }, '没有显式选择 driver 的新会话使用该驱动'),
             ),
-            h('select', {
-              id: 'agent-runtime-dock-default-driver',
-              style: styles.select,
+            h(DefaultDriverPicker, {
+              drivers: state.drivers,
               value: state.defaultDriver || '',
-              disabled: busy,
-              onChange: (event) => { void mutate('default-driver', { driverId: event.target.value }) },
-            }, state.drivers.map((driver) => h('option', { key: driver.id, value: driver.id }, driverLabel(driver.id)))),
+              busy,
+              onChange: (driverId) => { void mutate('default-driver', { driverId }) },
+            }),
           ),
         ),
         h('section', { style: styles.section },
@@ -141,6 +147,16 @@ window.__ModuleLoader__.load({
                 h('span', { style: styles.tagLevel }, driver.compatLevel || 'L0'),
                 h('span', { style: styles.settingHint }, driver.displayName + (driver.version ? ' · v' + driver.version : '')),
               ),
+              driver.versionSupport
+                ? h('div', { style: styles.settingHint, 'data-driver-version-support': driver.id },
+                  'CLI 支持范围：' + (driver.versionSupport.verified === false
+                    ? (driver.versionSupport.note || '当前不支持任何版本')
+                    : (driver.versionSupport.range || '未声明'))
+                  + ((driver.versionSupport.testedVersions || []).length > 0
+                    ? ' · 已验证：' + driver.versionSupport.testedVersions.join(', ')
+                    : ''),
+                )
+                : null,
               (driver.features || []).length > 0
                 ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '4px' } }, driver.features.map((feature) => h('span', { key: feature, style: styles.tag }, feature)))
                 : null,
@@ -168,6 +184,145 @@ window.__ModuleLoader__.load({
     }
 
     function driverLabel(id) { return id === 'native' ? 'dsh' : id }
+
+    function DefaultDriverPicker({ drivers, value, busy, onChange }) {
+      const [open, setOpen] = useState(false)
+      const [activeIndex, setActiveIndex] = useState(-1)
+      const [menuPos, setMenuPos] = useState(null)
+      const triggerRef = React.useRef(null)
+      const menuRef = React.useRef(null)
+      const currentLabel = driverLabel(value) || '—'
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = (event) => {
+          if (menuRef.current !== null && menuRef.current.contains(event.target)) return
+          if (triggerRef.current !== null && triggerRef.current.contains(event.target)) return
+          setOpen(false)
+        }
+        const onKey = (event) => {
+          if (event.key !== 'Escape') return
+          setOpen(false)
+          if (triggerRef.current !== null && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+        }
+        document.addEventListener('pointerdown', onDown)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('pointerdown', onDown)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [open])
+      useEffect(() => { if (busy) setOpen(false) }, [busy])
+      const close = (refocus) => {
+        setOpen(false)
+        if (refocus && triggerRef.current !== null && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+      }
+      const openMenu = () => {
+        const rect = triggerRef.current && typeof triggerRef.current.getBoundingClientRect === 'function'
+          ? triggerRef.current.getBoundingClientRect() : null
+        if (rect !== null) {
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+          const menuHeight = Math.max(1, drivers.length) * 29 + 12
+          const width = Math.max(rect.width, 160)
+          const left = Math.max(6, Math.min(rect.left, vw - width - 6))
+          const top = rect.bottom + 6 + menuHeight <= vh ? rect.bottom + 6 : Math.max(6, rect.top - menuHeight - 6)
+          setMenuPos({ left, top, width })
+        } else setMenuPos(null)
+        const index = drivers.findIndex((driver) => driver.id === value)
+        setActiveIndex(index >= 0 ? index : 0)
+        setOpen(true)
+      }
+      const choose = (driverId) => {
+        if (busy || driverId === undefined || driverId === null) return
+        close(true)
+        if (driverId !== value) onChange(driverId)
+      }
+      const onTriggerKeyDown = (event) => {
+        if (busy) return
+        const key = event.key
+        if (!open) {
+          if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') {
+            event.preventDefault()
+            openMenu()
+          }
+          return
+        }
+        if (key === 'Escape') { event.preventDefault(); close(true); return }
+        if (key === 'Tab') { setOpen(false); return }
+        if (key === 'ArrowDown' || key === 'ArrowUp') {
+          event.preventDefault()
+          if (drivers.length === 0) return
+          const delta = key === 'ArrowDown' ? 1 : -1
+          setActiveIndex((index) => {
+            const base = index < 0 ? 0 : index
+            return (base + delta + drivers.length) % drivers.length
+          })
+          return
+        }
+        if (key === 'Home' || key === 'End') {
+          event.preventDefault()
+          if (drivers.length > 0) setActiveIndex(key === 'Home' ? 0 : drivers.length - 1)
+          return
+        }
+        if (key === 'Enter' || key === ' ') {
+          event.preventDefault()
+          const active = drivers[activeIndex] !== undefined ? drivers[activeIndex] : drivers.find((driver) => driver.id === value)
+          if (active !== undefined) choose(active.id)
+        }
+      }
+      const inlineMenu = open ? h('div', {
+        ref: menuRef,
+        id: 'agent-runtime-dock-default-driver-menu',
+        role: 'listbox',
+        'aria-label': '默认驱动',
+        style: menuPos !== null
+          ? { ...styles.menu, left: menuPos.left, top: menuPos.top, width: menuPos.width, minWidth: menuPos.width }
+          : { ...styles.menu, left: 0, top: 0 },
+      }, drivers.length === 0
+        ? h('div', { style: styles.menuEmpty }, 'No driver is registered')
+        : drivers.map((driver, index) => {
+          const current = driver.id === value
+          const active = index === activeIndex
+          return h('div', {
+            key: driver.id,
+            id: 'agent-runtime-dock-default-driver-option-' + driver.id,
+            role: 'option',
+            'aria-selected': current,
+            'data-active': active ? 'true' : undefined,
+            onMouseEnter: () => setActiveIndex(index),
+            onMouseDown: (event) => { event.preventDefault() },
+            onClick: () => choose(driver.id),
+            style: current
+              ? (active ? styles.menuItemCurrentActive : styles.menuItemCurrent)
+              : (active ? styles.menuItemActive : styles.menuItem),
+          }, h('span', null, driverLabel(driver.id)), current ? h('span', { 'aria-hidden': true }, '✓') : null)
+        })) : null
+      const menu = inlineMenu === null ? null : (ReactDOM !== null && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined'
+        ? ReactDOM.createPortal(inlineMenu, document.body)
+        : inlineMenu)
+      return h('div', { style: styles.pickerWrap },
+        h('button', {
+          ref: triggerRef,
+          id: 'agent-runtime-dock-default-driver',
+          type: 'button',
+          style: busy ? { ...styles.selectTrigger, ...styles.selectTriggerDisabled } : styles.selectTrigger,
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-controls': open ? 'agent-runtime-dock-default-driver-menu' : undefined,
+          'aria-activedescendant': open && activeIndex >= 0 && drivers[activeIndex] !== undefined
+            ? 'agent-runtime-dock-default-driver-option-' + drivers[activeIndex].id
+            : undefined,
+          'aria-label': '默认驱动：' + currentLabel,
+          disabled: busy,
+          onClick: () => { if (open) close(true); else openMenu() },
+          onKeyDown: onTriggerKeyDown,
+        },
+          h('span', { style: styles.selectValue }, currentLabel),
+          h('span', { style: styles.selectChevron, 'aria-hidden': true }, '▾'),
+        ),
+        menu,
+      )
+    }
 
     function LockIcon() {
       return h('svg', {

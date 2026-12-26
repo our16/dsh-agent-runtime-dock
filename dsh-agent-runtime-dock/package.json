@@ -1,7 +1,7 @@
 {
   "name": "dsh-agent-runtime-dock",
-  "version": "1.0.1",
-  "description": "DSH Agent Runtime Dock — unified Agent Driver contract, Runtime Management center, DSH model resolver/adapters, single AgentFactory routing, and Native Driver for DeepSeek Harness 0.3",
+  "version": "1.1.0",
+  "description": "DeepSeek Harness 0.3 plugin for running Claude Code and OpenCode as session drivers alongside the native Agent Loop.",
   "type": "module",
   "license": "MIT",
   "publishConfig": {
@@ -30,6 +30,7 @@
     "./runtime/external-agent-facade": "./src/runtime/external-agent-facade.mjs",
     "./runtime/*": "./src/runtime/*.mjs",
     "./dsh-compat": "./src/dsh-compat.mjs",
+    "./version-support": "./src/version-support.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
