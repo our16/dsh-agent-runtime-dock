@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 if (hasDshPackages()) registerDshResolver()
 const { createTestHost } = await import('../../test-support/l1-host.mjs')
@@ -48,7 +47,7 @@ async function createSession(host, dock, id, options = {}) {
   dock.selectDriver(id, 'opencode')
   const handle = await host.ctx.agents.create({ sessionId: id, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
   if (options.askPermissions !== false) {
-    await handle.runtime.ctx.client.request('PATCH', '/api/session/' + encodeURIComponent(handle.link.nativeSessionId), {
+    await handle.runtime.ctx.client.updateSession(handle.link.nativeSessionId, {
       permissions: [{ action: '*', resource: '*', effect: 'allow' }, { action: 'shell', resource: '*', effect: 'ask' }],
     })
   }
@@ -56,10 +55,6 @@ async function createSession(host, dock, id, options = {}) {
 }
 function eventsOf(agent, type) { return agent.session.snapshotEvents().filter((e) => e.type === type) }
 function approvalBridgeOf(handle) { return handle.runtime.ctx.approvalBridge }
-function killPid(pid) {
-  if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
-  else { try { process.kill(pid, 'SIGKILL') } catch {} }
-}
 
 dshTest('B2.2.1-A: permission.asked -> DSH ApprovalService -> once -> native tool executed', async () => {
   const mock = await createMockLlm()
@@ -204,7 +199,7 @@ dshTest('F-A2/F-A3: SSE disconnect and Runtime kill during pending approval sett
       const deadline = Date.now() + 8000
       while (Date.now() < deadline && approvals.length === 0) await sleep(50)
       assert.equal(approvals.length, 1)
-      killPid(handle.link.extra.serverPid)
+      handle.runtime.ctx.stream.simulateDisconnect(mode === 'kill' ? 'embedded-sdk-host-lost' : 'sse-disconnected')
       await handle.agent.whenIdle()
       assert.equal(approvalBridgeOf(handle).snapshot().active.length, 0)
       assert.equal(handle.agent.status, 'idle')

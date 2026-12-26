@@ -128,13 +128,13 @@ export class OpenCodeQuestionBridge {
       ? mapOpenCodeFormFields(rawForm.fields)
       : (canonicalQuestionItems(payload.questions) ?? mapOpenCodeFormFields(fields))
     if (dshQuestions === undefined) {
-      await this.client?.cancelForm?.(this.dshSessionId, formId, OPENCODE_FORM_UNSUPPORTED_MESSAGE).catch(() => {})
+      await this.client?.cancelForm?.(this.nativeSessionId, formId, OPENCODE_FORM_UNSUPPORTED_MESSAGE).catch(() => {})
       this.recordMismatch({ formId, reason: 'UNSUPPORTED_FORM_FIELD' })
       return undefined
     }
     const service = this._service()
     if (service === undefined || typeof service.ask !== 'function') {
-      await this.client?.cancelForm?.(this.dshSessionId, formId, 'USER_QUESTIONS_UNAVAILABLE').catch(() => {})
+      await this.client?.cancelForm?.(this.nativeSessionId, formId, 'USER_QUESTIONS_UNAVAILABLE').catch(() => {})
       this.recordMismatch({ formId, reason: 'USER_QUESTIONS_UNAVAILABLE' })
       return undefined
     }
@@ -165,7 +165,7 @@ export class OpenCodeQuestionBridge {
       const items = Array.isArray(result?.answers) ? result.answers : []
       const openCodeAnswer = mapDshAnswerToOpenCode(items, entry.dshQuestions)
       this.manager.transition(entry.interactionId, 'responding', { openCodeAnswer, dshAnswer: { answers: items } })
-      await this.client.replyForm(this.dshSessionId, entry.nativeRequestId, openCodeAnswer)
+      await this.client.replyForm(this.nativeSessionId, entry.nativeRequestId, openCodeAnswer)
       this.manager.settle(entry.interactionId, 'answered', { openCodeAnswer, dshAnswer: { answers: items } })
       this.adapter?.emitCanonical?.('user.question.answered', {
         requestId: entry.nativeRequestId,
@@ -179,7 +179,7 @@ export class OpenCodeQuestionBridge {
     } catch (error) {
       const entryNow = this.manager.get(entry.interactionId)
       if (entryNow && ACTIVE_INTERACTION_STATUSES.includes(entryNow.status)) {
-        try { await this.client.cancelForm(this.dshSessionId, entry.nativeRequestId, 'CANCELLED') } catch { /* ignore */ }
+        try { await this.client.cancelForm(this.nativeSessionId, entry.nativeRequestId, 'CANCELLED') } catch { /* ignore */ }
         this.manager.settle(entry.interactionId, 'cancelled', { error: String(error?.message ?? error) })
       }
       if (entryNow?.status !== 'timed_out') this.recordMismatch({ formId: entry.nativeRequestId, reason: 'QUESTION_FAILED', message: String(error?.message ?? error) })
@@ -189,7 +189,7 @@ export class OpenCodeQuestionBridge {
 
   async _expire(entry) {
     this.recordMismatch({ formId: entry.nativeRequestId, reason: 'QUESTION_TIMEOUT' })
-    try { await this.client.cancelForm(this.dshSessionId, entry.nativeRequestId, OPENCODE_FORM_TIMEOUT_MESSAGE) } catch { /* ignore */ }
+    try { await this.client.cancelForm(this.nativeSessionId, entry.nativeRequestId, OPENCODE_FORM_TIMEOUT_MESSAGE) } catch { /* ignore */ }
     this.manager.settle(entry.interactionId, 'timed_out', undefined)
   }
 
@@ -198,7 +198,7 @@ export class OpenCodeQuestionBridge {
     for (const entry of entries) {
       try { entry.controller.abort() } catch { /* ignore */ }
       this.manager.settle(entry.interactionId, status, detail)
-      try { await this.client?.cancelForm?.(this.dshSessionId, entry.nativeRequestId, 'CANCELLED') } catch { /* ignore */ }
+      try { await this.client?.cancelForm?.(this.nativeSessionId, entry.nativeRequestId, 'CANCELLED') } catch { /* ignore */ }
     }
     return entries
   }

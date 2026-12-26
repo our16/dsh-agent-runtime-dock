@@ -371,6 +371,39 @@ export const openCodeModelAdapter = {
   checkCompatibility(config, options) {
     return checkBase(openCodeModelAdapter, config, options)
   },
+  /**
+   * In-memory config for the embedded `@opencode/sdk` host. Unlike the child
+   * process launch path, the transient credential is delivered through the
+   * provider settings object in the in-memory config content; it is never
+   * written to a temporary file, argv, log, Link or Model Binding.
+   */
+  buildSdkConfig(config, options = {}) {
+    const compatibility = openCodeModelAdapter.checkCompatibility(config, options)
+    if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'OpenCode adapter is not compatible with this model config', { compatibility })
+    if (!compatibility.adapterVerified && options.allowUnverified !== true) {
+      fail('MODEL_ADAPTER_UNVERIFIED', compatibility.unverifiedReason)
+    }
+    const generated = openCodeModelAdapter.ensureConfig(config, options)
+    const providerKey = Object.keys(generated.providers)[0]
+    const provider = generated.providers[providerKey]
+    const settings = { ...provider.settings }
+    if (typeof options.secretValue === 'string' && options.secretValue.length > 0) settings.apiKey = options.secretValue
+    else delete settings.apiKey
+    delete provider.env
+    provider.settings = settings
+    const content = JSON.stringify(generated)
+    const safeGenerated = openCodeModelAdapter.ensureConfig(config, options)
+    const params = summarizeParameters(openCodeModelAdapter, config)
+    return {
+      content,
+      generatedConfig: safeGenerated,
+      modelRef: safeGenerated.model,
+      appliedParameters: params.applied,
+      unsupportedParameters: params.unsupported,
+      warnings: compatibility.adapterVerified ? [] : [compatibility.unverifiedReason],
+      compatibility,
+    }
+  },
   buildLaunchConfig(config, options = {}) {
     const compatibility = openCodeModelAdapter.checkCompatibility(config, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'OpenCode adapter is not compatible with this model config', { compatibility })

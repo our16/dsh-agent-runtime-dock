@@ -214,7 +214,7 @@ dshTest('B2.3.3 real: approval is single DSH authority; host MCP permission auto
     host.ctx.on('approval/request', (req) => { approvals.push({ toolName: req.toolName, callId: req.callId }); return 'allowed-once' })
     handle = await createSession(host, dock, 'b233-approval')
     handle.hostUserMessage = host.userMessage.bind(host)
-    await handle.runtime.ctx.client.request('PATCH', '/api/session/' + encodeURIComponent(handle.link.nativeSessionId), { permissions: [{ action: '*', resource: '*', effect: 'ask' }] })
+    await handle.runtime.ctx.client.updateSession(handle.link.nativeSessionId, { permissions: [{ action: '*', resource: '*', effect: 'ask' }] })
     handle.agent.followup(handle.hostUserMessage('B233_APPROVAL ask on host and OpenCode sides'))
     await handle.agent.whenIdle()
     assert.equal(asked, 1)

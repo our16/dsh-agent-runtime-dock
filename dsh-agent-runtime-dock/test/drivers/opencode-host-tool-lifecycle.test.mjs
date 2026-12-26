@@ -243,7 +243,7 @@ dshTest('B2.3.4 real: abrupt MCP HTTP socket close aborts the matching Host Tool
     const sse = handle.runtime.ctx.stream.events
     const failed = sse.filter((e) => e.type === 'session.tool.failed')
     assert.equal(failed.length, 1)
-    assert.match(JSON.stringify(failed[0].data), /ECONNRESET|Connection closed|socket connection was closed/i)
+    assert.match(JSON.stringify(failed[0].data), /ECONNRESET|Connection closed|socket connection was closed|fetch failed/i)
     assert.equal(eventsOf(handle.agent, 'turn/end').length, 1)
     assert.equal(bridge.snapshot().interactions.recent.at(-1).errorCode, 'ABORTED')
   } finally {

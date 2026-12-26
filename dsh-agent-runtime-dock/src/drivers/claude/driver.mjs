@@ -27,6 +27,7 @@ import { ClaudeApprovalBridge } from './approval-bridge.mjs'
 import { ClaudeQuestionBridge } from './question-bridge.mjs'
 import { resolveClaudeExtensions } from './extensions.mjs'
 import { ClaudeSessionRuntime } from './session.mjs'
+import { StandardAgentDriver } from '../standard-driver.mjs'
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import {
   assertClaudeModelConfigInputs,
@@ -242,7 +243,7 @@ function resumeFailed(sessionId, message, cause) {
  * `sdk` is injectable so deterministic contract tests can supply a fake
  * official-SDK shape without pretending to be the real SDK in acceptance runs.
  */
-export function createClaudeDriver(options = {}) {
+function buildClaudeDriver(options = {}) {
   const loopCtx = options.loopCtx ?? options.manager?.ctx
   if (loopCtx === undefined || loopCtx === null) {
     throw new TypeError('createClaudeDriver() requires loopCtx (the host Cordis context)')
@@ -691,4 +692,23 @@ export function createClaudeDriver(options = {}) {
       }
     },
   }
+}
+
+/** Standard Agent Driver implementation for Claude Code (inherits StandardAgentDriver). */
+export class ClaudeDriver extends StandardAgentDriver {
+  constructor(options = {}) {
+    const implementation = buildClaudeDriver(options)
+    super({
+      manifest: implementation.manifest,
+      driverId: options.driverId ?? CLAUDE_DRIVER_ID,
+      runtimeId: options.runtimeId ?? CLAUDE_RUNTIME_ID,
+      loopCtx: options.loopCtx ?? options.manager?.ctx,
+      manager: options.manager,
+      implementation,
+    })
+  }
+}
+
+export function createClaudeDriver(options = {}) {
+  return new ClaudeDriver(options)
 }

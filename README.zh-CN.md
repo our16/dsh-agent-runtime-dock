@@ -2,23 +2,23 @@
 
 中文 | [English](./README.md)
 
-> **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：隔离的 Runtime 启动与管理、通用的 `ExternalAgentFacade`、OpenCode Driver（v2 Server API），以及 Claude Driver（官方 Claude Agent SDK；L1 与 M4-L2.1 Host Tool Bridge 均已验收 PASS：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`compatLevel: 'L1'`）。
+> **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK；L1 与 M4-L2.1 Host Tool Bridge 均已验收 PASS：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`compatLevel: 'L1'`）。
 
 ## 项目简介
 
 DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop` 会在启动时自动注册。本项目通过 **Factory Capture** 接管该槽位，按 Session 将输入路由到唯一 Driver，从而实现：
 
 - **Native Driver**：代理捕获到的官方 factory，完整保留 DSH 原生 Loop 行为（默认，不受影响）。
-- **外部 Driver**：让外部 Runtime 拥有自己的**原生 Agent Loop**、原生会话、工具与模型请求：OpenCode 2.6.7 通过 `opencode serve` 运行原生 Loop；Claude Code 2.1.358 通过官方 Claude Agent SDK（每 DSH turn 一次 `query()`）运行。DSH 保留外层 Session 身份、持久化事件日志与 UI 投影。
+- **外部 Driver**：让外部 Runtime 拥有自己的**原生 Agent Loop**、原生会话、工具与模型请求：OpenCode 2.6.7 运行在官方嵌入式 `@opencode/sdk` 宿主中；Claude Code 2.1.358 通过官方 Claude Agent SDK（每 DSH turn 一次 `query()`）运行。`ClaudeDriver` 与 `OpenCodeDriver` 共同继承标准 `StandardAgentDriver` 基础接口。DSH 保留外层 Session 身份、持久化事件日志与 UI 投影。
 - **一个 Session 只有一个 Loop**：外部会话不调用官方 DSH AgentLoop，杜绝第二次模型请求。
-- **OpenCode 的模型由 DSH 统一提供**：模型/Provider/Endpoint 由 `Model Resolver` → `Session Model Binding` → 版本门控的 `Model Adapter` 解析，仅注入隔离子进程环境；凭证不进入 argv、配置文件、日志或 Link。Claude Driver 自 M4-L2.2 起支持 DSH 模型绑定（2026-12-26 验收通过）：凭证按需经 DSH `resolveSecret` 解析，仅注入每 turn 的 SDK 子进程环境。
-- **每个 DSH Session 一个私有 Runtime**：`opencode serve` 绑定 loopback 随机端口，拥有独立临时配置/数据/DB/缓存和 SSE 事件流，Server 密码仅存于内存；Claude Driver 每个 DSH Session 一个 Claude runtime context，每 turn 新建一次 SDK `query()`。
+- **OpenCode 的模型由 DSH 统一提供**：模型/Provider/Endpoint 由 `Model Resolver` → `Session Model Binding` → 版本门控的 `Model Adapter` 解析，并通过内存中的瞬时配置内容传入嵌入式 OpenCode SDK 宿主；凭证不进入 argv、临时配置文件、日志或 Link。Claude Driver 自 M4-L2.2 起支持 DSH 模型绑定（2026-12-26 验收通过）：凭证按需经 DSH `resolveSecret` 解析，仅注入每 turn 的 SDK 子进程环境。
+- **每个 DSH Session 一个私有 Runtime**：每个 OpenCode 会话运行一个私有嵌入式 `@opencode/sdk` 宿主，拥有独立临时配置/数据/DB/缓存目录与 SDK 事件订阅，不创建子进程、本地端口、Server 密码或 HTTP/SSE 连接；Claude Driver 每个 DSH Session 一个 Claude runtime context，每 turn 新建一次 SDK `query()`。
 
 ## 架构图
 
 ![架构图](./docs/architecture.svg)
 
-**一轮 OpenCode 外部会话执行流程**：`agent.followup()` → `DriverSessionRuntime.send()` → `POST /api/session/{id}/prompt` → OpenCode 运行原生 Loop → `GET /api/event` SSE（`session.text.delta`、`session.tool.*`、`session.execution.succeeded`）→ `OpenCodeEventAdapter`（Native → Canonical → DSH Projection）→ 写入 `turn/start`、`user/message`、`step/start`、`assistant/message`（含 `surfaceOp` 与 stream）、`step/end`、`turn/end` 及可忽略的 `plugin:agent-driver/opencode-*` 记录 → `agent/status` 回到 `idle`。
+**一轮 OpenCode 外部会话执行流程**：`agent.followup()` → `DriverSessionRuntime.send()` → 嵌入式 SDK `sessions.prompt()` → OpenCode 运行原生 Loop → SDK `events.subscribe()`（`session.text.delta`、`session.tool.*`、`session.execution.succeeded`）→ `OpenCodeEventAdapter`（Native → Canonical → DSH Projection）→ 写入 `turn/start`、`user/message`、`step/start`、`assistant/message`（含 `surfaceOp` 与 stream）、`step/end`、`turn/end` 及可忽略的 `plugin:agent-driver/opencode-*` 记录 → `agent/status` 回到 `idle`。
 
 **一轮 Claude 外部会话执行流程**：`agent.followup()` → `ClaudeSessionRuntime.send()` → 每 turn 创建 `ClaudeHostToolTurn` 读取 `ctx.tools.getAll(facade)` 不可变快照 → 官方 SDK `query({ prompt, options: { mcpServers, allowedTools, canUseTool } })`（streaming input）→ Claude Code 原生 Loop / stream / assistant / tool / result 消息 → `ClaudeEventAdapter`（SDK message → Canonical → DSH Projection）→ `turn/start`、`user/message`、`step/start`、`assistant/message`、工具活动记录、`step/end`、`turn/end`。M4-L2.1 Host Tool Bridge 通过 SDK in-process MCP server 暴露 DSH 工具（`mcp__dsh__<raw>`）；每次 `tools/call` 都只经 `ctx.tools.execute({ calls, signal, agent: facade, maxParallelToolCalls: 1 })` 执行，DSH `ApprovalService` 为唯一审批权威（`canUseTool` guard 仅对当前快照精确 host wire name 做 transport-level allow，避免双审批）；结果按 v1 text-only 映射；turn 结束/取消/超时/dispose 均先 abort + waitForQuiescence + 关闭 MCP server 再 `turn/end`。能力声明：`tools.hostBridge: 'full'`、`tools.parallelCalls: false`、`tools.additionalContexts: false`、`compatLevel: 'L1'`。
 
@@ -72,8 +72,9 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 - Node.js >= 24（已用 DSH 自带 Node v24.22.3 验证）
 - DeepSeek Harness 0.3.0-rc.5（peer 宿主）
-- OpenCode 2.6.7（OpenCode Driver；版本门禁，其他版本 fail-closed）
+- OpenCode 2.6.7（OpenCode Driver 的 CLI 版本探测与门禁，其他版本 fail-closed）
 - `@anthropic-ai/claude-agent-sdk@0.3.358`（Claude Driver 的官方 SDK 依赖；使用本机 Claude Code 认证）
+- `@opencode/sdk@2.6.7`（OpenCode Driver 的官方嵌入式 SDK 依赖）
 
 ## 运行测试
 

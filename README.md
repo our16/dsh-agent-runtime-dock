@@ -2,23 +2,23 @@
 
 [中文](./README.zh-CN.md) | English
 
-> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: isolated Runtime launching, the generic `ExternalAgentFacade`, the OpenCode Driver (v2 Server API), and the Claude Driver (official Claude Agent SDK; L1 accepted, M4-L2.1 Host Tool Bridge PASS — `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `compatLevel: 'L1'`).
+> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK; L1 accepted, M4-L2.1 Host Tool Bridge PASS — `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `compatLevel: 'L1'`).
 
 ## Introduction
 
 DSH 0.3 has a **single `ctx.agents.setFactory()` slot** and an official `AgentLoop` that registers itself automatically. This project takes ownership of that slot through **Factory Capture** and routes each Session to exactly one Driver, so that:
 
 - **Native Driver** keeps the official DSH loop behavior by proxying the captured factory (default, unchanged).
-- **External Drivers** let an external Runtime own its **native Agent Loop**, native session, tools and model requests: OpenCode 2.6.7 runs its own loop through `opencode serve`; Claude Code 2.1.358 runs through the official Claude Agent SDK (`query()` per DSH turn). DSH retains outer Session identity, durable event log and UI projections.
+- **External Drivers** let an external Runtime own its **native Agent Loop**, native session, tools and model requests: OpenCode 2.6.7 runs its own loop inside the official embedded `@opencode/sdk` host; Claude Code 2.1.358 runs through the official Claude Agent SDK (`query()` per DSH turn). `ClaudeDriver` and `OpenCodeDriver` both inherit the shared `StandardAgentDriver` base interface. DSH retains outer Session identity, durable event log and UI projections.
 - **One Loop per Session**: the official DSH AgentLoop is never invoked for external sessions, so no second model request can occur.
-- **DSH model source for OpenCode**: model/provider/endpoint are resolved from DSH config (`Model Resolver` → `Session Model Binding` → version-gated `Model Adapter`) and injected into an isolated child process environment; credentials never reach argv, config files, logs or links. Claude Driver model binding is covered by M4-L2.2 (accepted 2026-12-26): credentials are resolved on demand through DSH `resolveSecret` and injected into the per-turn SDK child environment only.
-- **One private Runtime per DSH Session**: `opencode serve` binds loopback on an ephemeral port with its own temp config/data/DB/cache, SSE event stream, and server password held in memory only; Claude Driver keeps one Claude runtime context per DSH Session and starts one SDK `query()` per DSH turn.
+- **DSH model source for OpenCode**: model/provider/endpoint are resolved from DSH config (`Model Resolver` → `Session Model Binding` → version-gated `Model Adapter`) and passed to the embedded OpenCode SDK host through in-memory transient config content; credentials never reach argv, temp config files, logs or links. Claude Driver model binding is covered by M4-L2.2 (accepted 2026-12-26): credentials are resolved on demand through DSH `resolveSecret` and injected into the per-turn SDK child environment only.
+- **One private Runtime per DSH Session**: each OpenCode Session runs one private embedded `@opencode/sdk` host with isolated temp config/data/DB directories and an SDK event subscription — no child process, local port, password or HTTP/SSE socket; Claude Driver keeps one Claude runtime context per DSH Session and starts one SDK `query()` per DSH turn.
 
 ## Architecture
 
 ![Architecture](./docs/architecture.svg)
 
-**One turn (OpenCode external session):** `agent.followup()` → `DriverSessionRuntime.send()` → `POST /api/session/{id}/prompt` → OpenCode runs its native loop → `GET /api/event` SSE (`session.text.delta`, `session.tool.*`, `session.execution.succeeded`) → `OpenCodeEventAdapter` (Native → Canonical → DSH Projection) → `turn/start`, `user/message`, `step/start`, `assistant/message` (with `surfaceOp` + stream), `step/end`, `turn/end` + ignorable `plugin:agent-driver/opencode-*` records → `agent/status` returns to `idle`.
+**One turn (OpenCode external session):** `agent.followup()` → `DriverSessionRuntime.send()` → embedded SDK `sessions.prompt()` → OpenCode runs its native loop → SDK `events.subscribe()` (`session.text.delta`, `session.tool.*`, `session.execution.succeeded`) → `OpenCodeEventAdapter` (Native → Canonical → DSH Projection) → `turn/start`, `user/message`, `step/start`, `assistant/message` (with `surfaceOp` + stream), `step/end`, `turn/end` + ignorable `plugin:agent-driver/opencode-*` records → `agent/status` returns to `idle`.
 
 **One turn (Claude external session):** `agent.followup()` → `ClaudeSessionRuntime.send()` → per-turn `ClaudeHostToolTurn` immutable snapshot of `ctx.tools.getAll(facade)` → official SDK `query({ prompt, options: { mcpServers, allowedTools, canUseTool } })` (streaming input) → Claude Code native loop / stream / assistant / tool / result messages → `ClaudeEventAdapter` (SDK message → Canonical → DSH Projection) → `turn/start`, `user/message`, `step/start`, `assistant/message`, tool activity records, `step/end`, `turn/end`. M4-L2.1 Host Tool Bridge exposes DSH tools through the SDK in-process MCP server (`mcp__dsh__<raw>`); every `tools/call` executes only through `ctx.tools.execute({ calls, signal, agent: facade, maxParallelToolCalls: 1 })` with DSH `ApprovalService` as sole approval authority (the `canUseTool` guard allows only exact current-snapshot host wire names at transport level, avoiding double approval); results are mapped text-only v1; turn end/cancel/timeout/dispose abort and drain the bridge before `turn/end`. Capabilities: `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `tools.additionalContexts: false`, `compatLevel: 'L1'`.
 
@@ -72,8 +72,9 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 
 - Node.js >= 24 (DSH bundled Node v24.22.3 verified)
 - DeepSeek Harness 0.3.0-rc.5 (peer runtime)
-- OpenCode 2.6.7 (for the OpenCode Driver; version-gated, fail-closed for other versions)
+- OpenCode 2.6.7 (CLI/runtime detection for the OpenCode Driver; version-gated, fail-closed for other versions)
 - `@anthropic-ai/claude-agent-sdk@0.3.358` (bundled dependency of the Claude Driver; official SDK, local Claude Code auth)
+- `@opencode/sdk@2.6.7` (bundled dependency of the OpenCode Driver; official embedded OpenCode host)
 
 ## Running tests
 

@@ -45,12 +45,11 @@ dshTest('OpenCode in-process detach -> resume reattaches the same native session
     handle = await host.ctx.agents.create({ sessionId, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
     const driver = dock.getDriver('opencode')
     const nativeSessionId = handle.link.nativeSessionId
-    const port = handle.link.extra.port
-    const serverPid = handle.link.extra.serverPid
     handle.agent.followup(host.userMessage('FIRST'))
     await handle.agent.whenIdle()
     assert.equal(assistantText(handle.agent), 'FIRST_OK')
-    assert.equal(handle.link.extra.serverEndpoint, 'http://127.0.0.1:' + String(port))
+    assert.equal(handle.link.extra.runtimeMode, 'sdk')
+    assert.equal(handle.link.extra.sdkVersion, '2.6.7')
     assert.equal(typeof handle.link.extra.runtimeDataDir, 'string')
     assert.equal(handle.link.extra.projectDirectory, host.root)
     const ctx = handle.runtime.ctx
@@ -66,7 +65,8 @@ dshTest('OpenCode in-process detach -> resume reattaches the same native session
     resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
     assert.ok(resumed.agent)
     assert.equal(resumed.link.nativeSessionId, nativeSessionId, 'reattach never creates a new native session')
-    assert.equal(resumed.link.extra.serverPid, serverPid, 'same server process')
+    assert.equal(resumed.link.extra.runtimeMode, 'sdk')
+    assert.equal(resumed.runtime.ctx.sdk, ctx.sdk, 'reattach keeps the same embedded SDK host')
     assert.equal(host.ctx.agents.get(sessionId), resumed.agent)
     assert.equal(driver.inspect().activeSessions, 1)
     assert.equal(driver.inspect().detachedSessions, 0)
@@ -127,7 +127,7 @@ dshTest('OpenCode detach: native session missing (identity mismatch) makes resum
   }
 })
 
-dshTest('OpenCode cross-process-style restore: dispose -> dock.resume restarts the server from durable state and reuses the same native session', async () => {
+dshTest('OpenCode cross-process-style restore: dispose -> dock.resume starts a fresh SDK host from durable state and reuses the same native session', async () => {
   const mock = await createMockLlm({ script: (prompt) => ({ deltas: [prompt.includes('AFTER_RESTORE') ? 'RESTORED_OK' : 'BEFORE_OK'], tools: [] }) })
   const { host, dock } = await setupHost(mock.url)
   let handle
@@ -149,7 +149,8 @@ dshTest('OpenCode cross-process-style restore: dispose -> dock.resume restarts t
     assert.equal(driver.inspect().activeSessions, 0)
     resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
     assert.equal(resumed.link.nativeSessionId, nativeSessionId, 'same native OpenCode session restored')
-    assert.ok(resumed.link.extra.serverPid > 0)
+    assert.equal(resumed.link.extra.runtimeMode, 'sdk')
+    assert.equal(resumed.link.extra.sdkVersion, '2.6.7')
     resumed.agent.followup(host.userMessage('AFTER_RESTORE'))
     await resumed.agent.whenIdle()
     assert.equal(assistantText(resumed.agent).includes('RESTORED_OK'), true)
