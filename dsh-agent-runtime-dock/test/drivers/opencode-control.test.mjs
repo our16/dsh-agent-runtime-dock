@@ -92,7 +92,9 @@ dshTest('B2.1 steer: multiple ordered inputs during active turn, no forged step 
       if (item.type === OPENCODE_CONTROL_RECORD_TYPE && item.data?.canonical === 'input.steered') steers.push(item.data.payload.text)
     }
     assert.deepEqual(steers, ['M3B21_STEER_1 instruction', 'M3B21_STEER_2 instruction', 'M3B21_STEER_3 instruction'])
-    assert.equal(eventsOf(handle.agent, 'step/start').length - beforeSteps, 1, 'steer must not create extra DSH steps')
+    const nativeSteps = handle.runtime.ctx.stream.events.filter((e) => e.type === 'session.step.started').length
+    assert.ok(nativeSteps > 1, 'native OpenCode used several model steps in this turn')
+    assert.equal(eventsOf(handle.agent, 'step/start').length - beforeSteps, nativeSteps, 'DSH steps mirror native OpenCode steps; steer adds none')
     assert.equal(handle.agent.status, 'idle')
     assert.deepEqual(eventsOf(handle.agent, 'turn/end').map((e) => e.data.reason), [{ kind: 'completed' }])
   } finally {

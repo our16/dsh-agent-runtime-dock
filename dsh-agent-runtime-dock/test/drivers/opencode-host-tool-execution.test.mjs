@@ -332,3 +332,47 @@ dshTest('B2.3.3 real: three MCP tool calls in one assistant message — safe cal
     await host.dispose()
   }
 })
+
+dshTest('B2.3.3 real live: assistant/message + tool/call appear while the host tool is still running, tool/result only afterwards', async () => {
+  const mock = await createMockLlm({
+    script: (prompt, body) => hasToolResult(body)
+      ? { deltas: ['LIVE_TOOL_DONE'], tools: [] }
+      : { deltas: ['Working...'], tools: [{ id: 'toolu_live_1', name: 'dsh_b233_live', input: { text: 'live' } }] },
+  })
+  const { host, dock } = await setupHost(mock.url)
+  let handle; let unreg
+  try {
+    const gate = Promise.withResolvers()
+    const t = defineTool('b233_live', { execute: async (args) => { await gate.promise; return { ok: true, echo: args?.text ?? '', name: 'b233_live' } } })
+    unreg = host.ctx.tools.register(t.definition)
+    handle = await createSession(host, dock, 'b233-live-card')
+    handle.agent.followup(host.userMessage('B233_LIVE run the host tool'))
+    const deadline = Date.now() + 10000
+    while (t.calls.length === 0 && Date.now() < deadline) await sleep(20)
+    assert.equal(t.calls.length, 1, 'host tool body started')
+    const mid = eventsOf(handle.agent, 'tool/call')
+    assert.equal(mid.length, 1, 'tool/call is appended before the turn ends')
+    assert.equal(mid[0].data.name, 'dsh_b233_live')
+    assert.ok(eventsOf(handle.agent, 'assistant/message').some((e) => e.data.message.content.some((b) => b.type === 'tool-call' && b.id === mid[0].data.callId)))
+    assert.equal(eventsOf(handle.agent, 'tool/result').length, 0, 'tool is still running: no result yet')
+    assert.equal(eventsOf(handle.agent, 'turn/end').length, 0, 'turn is still live')
+    gate.resolve()
+    await handle.agent.whenIdle()
+    const results = eventsOf(handle.agent, 'tool/result')
+    assert.equal(results.length, 1)
+    assert.equal(results[0].data.message.toolCallId, mid[0].data.callId)
+    assert.deepEqual(eventsOf(handle.agent, 'step/start').map((e) => e.data.step), [1, 2])
+    const all = handle.agent.session.snapshotEvents()
+    const format = await import('@deepseek-ai/dsh-session-format-v3-to-v4')
+    assert.doesNotThrow(() => format.assertReleasedV4Relationships({
+      header: { id: handle.agent.session.id },
+      events: all,
+      inheritedEventCount: 0,
+    }, new Set(all.map((event) => event.type).filter((type) => !type.startsWith('plugin:')))))
+  } finally {
+    try { unreg?.() } catch { /* ignore */ }
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
