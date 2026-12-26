@@ -9,11 +9,21 @@
  * loader-visible plugin entry (`name` / `inject` / `apply`).
  */
 
+import { assertDshHostCompatible } from './dsh-compat.mjs'
+
 export { AgentRuntimeDock, createAgentRuntimeDock } from './dock.mjs'
 export { DriverRegistry } from './registry.mjs'
 export * from './protocol.mjs'
 export * from './errors.mjs'
 export * from './link.mjs'
+export {
+  DSH_COMPAT_RANGE,
+  DSH_CORE_PACKAGE,
+  DshHostVersionError,
+  assertDshHostCompatible,
+  inspectDshCompatibility,
+  resolveHostDshVersion,
+} from './dsh-compat.mjs'
 export {
   captureAgentLoopFactory,
   createAgentsFacade,
@@ -46,6 +56,9 @@ export const inject = Object.freeze([
  * bare `import ... from 'dsh-agent-runtime-dock'` never pulls in DSH packages.
  */
 export async function apply(ctx, config = {}) {
+  // Strong host-version gate: refuse to even load the DSH-dependent plugin
+  // module when the running host is outside the supported range.
+  assertDshHostCompatible()
   const plugin = await import('./plugin.mjs')
   return plugin.apply(ctx, config)
 }
