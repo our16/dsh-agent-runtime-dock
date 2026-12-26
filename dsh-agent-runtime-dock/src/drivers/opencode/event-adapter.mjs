@@ -250,6 +250,8 @@ export class DshEventProjection {
     this.pendingTexts = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
+    this.assistantCommittedInStep = false
     this.recorded = []
   }
 
@@ -265,6 +267,8 @@ export class DshEventProjection {
     this.pendingTexts = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
+    this.assistantCommittedInStep = false
     this.openTurn = turn
     this.openStep = 1
     this.session.append('turn/start', { turn })
@@ -274,6 +278,7 @@ export class DshEventProjection {
 
   /** Close the currently open DSH turn/step with a durable reason. */
   endTurn(reason = { kind: 'completed' }) {
+    this._settleActiveToolCalls('Tool call was interrupted before a result was recorded')
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
     if (this.openStep !== null) {
@@ -284,6 +289,44 @@ export class DshEventProjection {
       this.session.append('turn/end', { turn: this.openTurn, reason })
       this.openTurn = null
     }
+    this.assistantCommittedInStep = false
+  }
+
+  /** Native session.step.started: open the next DSH step (first one is already opened by beginTurn). */
+  beforeNativeStep() {
+    if (this.openTurn === null) return
+    if (this.openStep === null) {
+      this.step += 1
+      this.openStep = this.step
+      this.session.append('step/start', { turn: this.turn, step: this.step })
+      this.assistantCommittedInStep = false
+      return
+    }
+    if (this.assistantCommittedInStep) {
+      this._settleActiveToolCalls('Tool call did not produce a result before the next step')
+      this.session.append('step/end', { turn: this.turn, step: this.openStep })
+      this.openStep = null
+      this.step += 1
+      this.openStep = this.step
+      this.session.append('step/start', { turn: this.turn, step: this.step })
+      this.assistantCommittedInStep = false
+    }
+  }
+
+  /** Native session.step.streamed: the step's text/tool-call input is complete; commit it live. */
+  afterNativeStepStreamed() {
+    if (this.openTurn === null || this.openStep === null) return
+    if (this._commitStream(this.turn, this.step) !== null) this.assistantCommittedInStep = true
+  }
+
+  /** Native session.step.ended: commit any trailing content, then close the DSH step. */
+  afterNativeStepEnded() {
+    if (this.openTurn === null || this.openStep === null) return
+    this._commitStream(this.turn, this.step)
+    this._settleActiveToolCalls('Tool call was interrupted before a result was recorded')
+    this.session.append('step/end', { turn: this.turn, step: this.openStep })
+    this.openStep = null
+    this.assistantCommittedInStep = false
   }
 
   _startStream(turn, step) {
@@ -325,9 +368,7 @@ export class DshEventProjection {
     this.pendingToolCalls.set(callId, { callId, name, arguments: argumentsText })
   }
 
-  _recordToolResult(payload, isError) {
-    const callId = payload.callId
-    if (typeof callId !== 'string' || !this.pendingToolCalls.has(callId) || this.pendingToolResults.has(callId)) return
+  _toolResultRecord(payload, isError) {
     let text = ''
     if (Array.isArray(payload.content)) {
       text = payload.content.map((block) => typeof block?.text === 'string'
@@ -338,37 +379,56 @@ export class DshEventProjection {
       const message = typeof payload.error === 'string' ? payload.error : payload.error?.message
       if (typeof message === 'string') text = message
     }
-    this.pendingToolResults.set(callId, { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') })
+    return { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') }
   }
 
-  /** Append the DSH-native tool/call -> tool/result pair for every advertised call. */
-  _flushToolEvents(turn, step) {
-    for (const call of this.pendingToolCalls.values()) {
-      const result = this.pendingToolResults.get(call.callId)
-      if (result === undefined) continue
-      this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
-      const message = createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: result.text }], isError: result.isError })
-      this.session.append('tool/result', { turn, step, message }, { surfaceOp: 'append' })
+  _appendToolResult(call, result) {
+    const message = createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: result.text }], isError: result.isError })
+    this.session.append('tool/result', { turn: call.turn, step: call.step, message }, { surfaceOp: 'append' })
+  }
+
+  /** Close an advertised tool call that never produced a result (abort/timeout). */
+  _settleActiveToolCalls(text) {
+    if (this.activeToolCalls.size === 0) return
+    for (const call of this.activeToolCalls.values()) {
+      this._appendToolResult(call, { isError: true, text })
     }
-    this.pendingToolCalls = new Map()
-    this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
+  }
+
+  _recordToolResult(payload, isError) {
+    const callId = payload.callId
+    if (typeof callId !== 'string' || callId.length === 0) return
+    const result = this._toolResultRecord(payload, isError)
+    const active = this.activeToolCalls.get(callId)
+    if (active !== undefined) {
+      // The assistant/message + tool/call were already appended when the step's
+      // streamed input completed: append the result now so the card updates live.
+      this._appendToolResult(active, result)
+      this.activeToolCalls.delete(callId)
+      return
+    }
+    if (this.pendingToolCalls.has(callId) && !this.pendingToolResults.has(callId)) {
+      this.pendingToolResults.set(callId, result)
+    }
   }
 
   /**
-   * OpenCode emits one `session.text.ended` per text block. Accumulate all
-   * completed blocks of the turn and commit one DSH `assistant/message`
-   * (with one live stream attempt) when the turn settles.
+   * OpenCode emits `session.text.ended` per text block. The response is
+   * committed at `session.step.streamed` (or the latest step.ended / turn end):
+   * assistant/message content gets its tool-call blocks, then each tool/call is
+   * appended immediately so cards appear while the turn is still running.
    */
   _commitStream(turn, step) {
-    const settledCalls = [...this.pendingToolCalls.values()].filter((call) => this.pendingToolResults.has(call.callId))
-    if (this.pendingTexts.length === 0 && this.stream === undefined && settledCalls.length === 0) return
+    const toolCalls = [...this.pendingToolCalls.values()]
+    if (this.pendingTexts.length === 0 && this.stream === undefined && toolCalls.length === 0) return null
     const stream = this._startStream(turn, step)
     const text = this.pendingTexts.join('')
     if (text.length > 0 && stream.index === 0) this._pushDelta(text, turn, step)
     const content = []
     const streamedText = stream.assembler.blocks().map((block) => block.text ?? '').join('')
     if (streamedText.length > 0) content.push({ type: 'text', text: streamedText })
-    for (const call of settledCalls) {
+    for (const call of toolCalls) {
       content.push({ type: 'tool-call', id: call.callId, name: call.name, arguments: call.arguments })
     }
     const message = createAssistantMessage({
@@ -387,6 +447,16 @@ export class DshEventProjection {
     })
     this.stream = undefined
     this.pendingTexts = []
+    for (const call of toolCalls) {
+      this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
+      const early = this.pendingToolResults.get(call.callId)
+      const activeCall = { ...call, turn, step }
+      if (early !== undefined) this._appendToolResult(activeCall, early)
+      else this.activeToolCalls.set(call.callId, activeCall)
+    }
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
+    return event
   }
 
   apply(canonical) {
@@ -439,9 +509,9 @@ export class DshEventProjection {
         this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
         return
       case 'turn.completed':
-        this._commitStream(this.turn, this.step)
-        this._flushToolEvents(this.turn, this.step)
         if (this.openStep !== null) {
+          this._commitStream(this.turn, this.step)
+          this._settleActiveToolCalls('Tool call was interrupted before a result was recorded')
           this.session.append('step/end', { turn: this.turn, step: this.openStep })
           this.openStep = null
         }
@@ -449,6 +519,7 @@ export class DshEventProjection {
           this.session.append('turn/end', { turn: this.openTurn, reason: payload.reason ?? { kind: 'completed' } })
           this.openTurn = null
         }
+        this.assistantCommittedInStep = false
         this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
         return
       case 'driver.raw':
@@ -526,6 +597,14 @@ export class OpenCodeEventAdapter {
   ingest(event) {
     const sessionID = event?.data?.sessionID
     if (typeof sessionID === 'string' && this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
+    if (event?.type === 'session.step.started') {
+      try { this.projection?.beforeNativeStep?.() } catch { /* contained */ }
+      this.state.step = this.projection?.step ?? this.state.step
+    } else if (event?.type === 'session.step.streamed') {
+      try { this.projection?.afterNativeStepStreamed?.() } catch { /* contained */ }
+    } else if (event?.type === 'session.step.ended') {
+      try { this.projection?.afterNativeStepEnded?.() } catch { /* contained */ }
+    }
     if (event?.type === 'session.tool.input.started' && typeof event.data?.id === 'string' && typeof event.data?.name === 'string') {
       this.toolNames.set(event.data.id, event.data.name)
     }
