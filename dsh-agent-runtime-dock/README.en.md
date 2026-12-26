@@ -2,7 +2,7 @@
 
 [中文](./README.md) | English | [Root README](../README.md)
 
-> **Version**: `1.0.1` · **License**: MIT · **Target host**: DeepSeek Harness Desktop **0.3.0-rc.5**
+> **Version**: `1.0.1` · **License**: MIT · **Target host**: DeepSeek Harness Desktop **0.3.x** — runtime version gate requires host `@deepseek-ai/dsh-agent-loop` **`>=0.3.0-rc.5 <0.4.0-0`**; out-of-range or undetectable versions fail closed and the plugin does not load (no services/drivers/factory registered).
 >
 > **Status**: M1 & M2 complete; **M3 minimal reliable acceptance — PASS (2026-12-25: 149/149 automated, 19/19 real DSH CLI Profile checks; OpenCode Driver + Host Tool Bridge)**, `compatLevel` L1 — see [`../docs/m3/m3-acceptance-report.md`](../docs/m3/m3-acceptance-report.md); **M4 Claude Driver L1 — PASS (2026-12-25: 24/24 Claude tests, real official SDK smoke PASS)** — see [`../docs/m4/m4-claude-driver-l1-report.md`](../docs/m4/m4-claude-driver-l1-report.md); **M4-L2.1 Host Tool Bridge — PASS (2026-12-25: H01–H21; L2.1 tests 61/61, full suite 234/234; single real `host_ping` smoke functional PASS; `tools.hostBridge: 'full'`, `tools.parallelCalls: false`, `tools.additionalContexts: false`, `compatLevel: 'L1'`)** — see [`../docs/m4/m4-l2-host-tool-smoke-report.md`](../docs/m4/m4-l2-host-tool-smoke-report.md) and [`../docs/m4/m4-l2-host-tool-acceptance-report.md`](../docs/m4/m4-l2-host-tool-acceptance-report.md). Document index: [`../docs/m3/README.md`](../docs/m3/README.md) and [`../docs/m4/README.md`](../docs/m4/README.md).
 

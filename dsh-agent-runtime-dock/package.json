@@ -29,6 +29,7 @@
     "./drivers/claude": "./src/drivers/claude/index.mjs",
     "./runtime/external-agent-facade": "./src/runtime/external-agent-facade.mjs",
     "./runtime/*": "./src/runtime/*.mjs",
+    "./dsh-compat": "./src/dsh-compat.mjs",
     "./client": "./client.js",
     "./package.json": "./package.json"
   },
@@ -43,9 +44,9 @@
     "test": "node --test"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-session-store": "0.3.0-rc.5"
+    "@deepseek-ai/dsh-agent-loop": ">=0.3.0-rc.5 <0.4.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.5 <0.4.0-0",
+    "@deepseek-ai/dsh-session-store": ">=0.3.0-rc.5 <0.4.0-0"
   },
   "dsh": {
     "bundle": {

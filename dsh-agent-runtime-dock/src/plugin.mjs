@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
 import { createAgentRuntimeDock } from './dock.mjs'
+import { assertDshHostCompatible } from './dsh-compat.mjs'
 import { DOCK_SERVICE_NAME } from './protocol.mjs'
 import { captureAgentLoopFactory } from './capture.mjs'
 import { createNativeDriver } from './native-driver.mjs'
@@ -40,6 +41,9 @@ export const inject = Object.freeze([
 ])
 
 export async function apply(ctx, config = {}) {
+  // Defense in depth for direct `./plugin` entry imports: never register any
+  // service, driver, or factory on an unsupported DSH host.
+  assertDshHostCompatible()
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new TypeError('agent-runtime-dock config must be an object')
   }

@@ -19,15 +19,17 @@ import { pathToFileURL } from 'node:url'
 const ANCHOR = '@deepseek-ai/dsh-agent-loop'
 const cache = new Map()
 
-function hostPackageRoots() {
+export function hostPackageRoots(options = {}) {
+  const env = options.env ?? process.env
+  const resourcesPath = 'resourcesPath' in options ? options.resourcesPath : process.resourcesPath
   const roots = []
-  const installDir = process.env.DSH_INSTALL_DIR
+  const installDir = env.DSH_INSTALL_DIR
   if (typeof installDir === 'string' && installDir.length > 0) {
     // .../app.asar/dsh/node_modules/@deepseek-ai/dsh -> .../@deepseek-ai
     roots.push(path.dirname(installDir))
   }
-  if (typeof process.resourcesPath === 'string' && process.resourcesPath.length > 0) {
-    roots.push(path.join(process.resourcesPath, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'))
+  if (typeof resourcesPath === 'string' && resourcesPath.length > 0) {
+    roots.push(path.join(resourcesPath, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai'))
   }
   return [...new Set(roots)]
 }
