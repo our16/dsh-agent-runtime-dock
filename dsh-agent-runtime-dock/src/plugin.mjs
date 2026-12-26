@@ -118,6 +118,7 @@ export async function apply(ctx, config = {}) {
       loopCtx: ctx,
       driverId: openCodeDriverId,
       runtimeId: 'opencode',
+      stateRoot: stateFile === undefined ? undefined : path.join(path.dirname(stateFile), 'opencode-sessions'),
       approvalTimeoutMs: config.openCode?.approvalTimeoutMs,
       maxParallelToolCalls: config.openCode?.maxParallelToolCalls ?? config.maxParallelToolCalls ?? 1,
     })

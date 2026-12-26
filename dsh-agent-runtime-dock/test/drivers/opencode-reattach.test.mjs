@@ -142,6 +142,7 @@ dshTest('OpenCode cross-process-style restore: dispose -> dock.resume restarts t
     handle.agent.followup(host.userMessage('BEFORE_RESTORE'))
     await handle.agent.whenIdle()
     assert.equal(assistantText(handle.agent), 'BEFORE_OK')
+    assert.equal(eventsOf(handle.agent, 'plugin:agent-runtime-dock/model-binding').at(-1)?.data?.driverId, 'opencode', 'opencode model binding is flushed to the session log')
     assert.ok(typeof stateDir === 'string' && fs.existsSync(path.join(stateDir, 'opencode.db')), 'durable OpenCode state exists after the turn')
     await handle.dispose()
     handle = undefined
@@ -153,6 +154,68 @@ dshTest('OpenCode cross-process-style restore: dispose -> dock.resume restarts t
     await resumed.agent.whenIdle()
     assert.equal(assistantText(resumed.agent).includes('RESTORED_OK'), true)
     assert.equal(dock.getDriver('opencode').inspect().activeSessions, 1)
+  } finally {
+    await resumed?.dispose?.().catch(() => {})
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
+
+dshTest('OpenCode restore recovers a stale claude model binding after a blank-session driver rebind', async () => {
+  const mock = await createMockLlm({ script: () => ({ deltas: ['STALE_OK'], tools: [] }) })
+  const { host, dock } = await setupHost(mock.url)
+  let handle
+  let resumed
+  try {
+    const sessionId = 'sess-oc-stale-binding'
+    dock.selectDriver(sessionId, 'opencode')
+    handle = await host.ctx.agents.create({ sessionId, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    const nativeSessionId = handle.link.nativeSessionId
+    handle.agent.followup(host.userMessage('HELLO_STALE'))
+    await handle.agent.whenIdle()
+    assert.equal(assistantText(handle.agent), 'STALE_OK')
+    // Simulate the pre-fix state: the newest persisted model binding names claude
+    // while the link (and driver selection) already says opencode.
+    const manager = host.ctx.get('agentRuntimeManagement')
+    const current = await manager.getModelBinding(sessionId)
+    await manager.bindingStore.write({ ...current, runtimeId: 'claude-code', driverId: 'claude' })
+    assert.equal(eventsOf(handle.agent, 'plugin:agent-runtime-dock/model-binding').at(-1)?.data?.driverId, 'claude')
+    await handle.dispose()
+    handle = undefined
+    resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
+    assert.equal(resumed.link.nativeSessionId, nativeSessionId)
+    assert.equal(eventsOf(resumed.agent, 'plugin:agent-runtime-dock/model-binding').at(-1)?.data?.driverId, 'opencode', 'recovery re-binds the session log to opencode')
+    assert.equal(eventsOf(resumed.agent, 'plugin:agent-runtime-dock/model-binding').at(-1)?.data?.runtimeId, 'opencode')
+  } finally {
+    await resumed?.dispose?.().catch(() => {})
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
+
+dshTest('OpenCode restore: a blank draft whose durable state is missing recovers with a fresh native session', async () => {
+  const mock = await createMockLlm({ script: () => ({ deltas: ['RECOVERED_OK'], tools: [] }) })
+  const { host, dock } = await setupHost(mock.url)
+  let handle
+  let resumed
+  try {
+    const sessionId = 'sess-oc-blank-no-state'
+    dock.selectDriver(sessionId, 'opencode')
+    handle = await host.ctx.agents.create({ sessionId, meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    const oldNativeSessionId = handle.link.nativeSessionId
+    const stateDir = handle.runtime.ctx.stateDir
+    await handle.dispose()
+    handle = undefined
+    assert.ok(fs.existsSync(stateDir), 'dispose persisted a state dir for the blank draft')
+    fs.rmSync(stateDir, { recursive: true, force: true })
+    assert.equal(fs.existsSync(stateDir), false)
+    resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
+    assert.notEqual(resumed.link.nativeSessionId, oldNativeSessionId, 'blank draft starts a fresh native session')
+    resumed.agent.followup(host.userMessage('BLANK_RECOVERED'))
+    await resumed.agent.whenIdle()
+    assert.equal(assistantText(resumed.agent).includes('RECOVERED_OK'), true)
   } finally {
     await resumed?.dispose?.().catch(() => {})
     await handle?.dispose?.().catch(() => {})
