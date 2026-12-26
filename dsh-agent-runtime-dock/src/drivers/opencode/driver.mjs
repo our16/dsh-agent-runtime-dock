@@ -40,11 +40,6 @@ async function allocateFreePort() {
   return port
 }
 
-function persistentStateDir(dshSessionId) {
-  const home = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
-  const safe = String(dshSessionId).replace(/[^A-Za-z0-9._-]/g, '_')
-  return path.join(home, 'agent-runtime-dock', 'opencode-sessions', safe, 'data')
-}
 
 function copyStateDir(from, to) {
   if (typeof from !== 'string' || typeof to !== 'string' || !fs.existsSync(from)) return false
@@ -640,6 +635,8 @@ export function createOpenCodeDriver(options = {}) {
   if (loopCtx === undefined || loopCtx === null) throw new TypeError('createOpenCodeDriver() requires loopCtx (the host Cordis context)')
   const driverId = options.driverId ?? OPENCODE_DRIVER_ID
   const runtimeId = options.runtimeId ?? OPENCODE_RUNTIME_ID
+  const stateRoot = options.stateRoot ?? path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'agent-runtime-dock', 'opencode-sessions')
+  const stateDirFor = (dshSessionId) => path.join(stateRoot, String(dshSessionId).replace(/[^A-Za-z0-9._-]/g, '_'))
   const active = new Map()
   const detached = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
@@ -647,13 +644,21 @@ export function createOpenCodeDriver(options = {}) {
   const approvalTimeoutMs = options.approvalTimeoutMs
 
   async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions, resume }) {
-    const binding = await manager.resolveModelForSession({
-      sessionId: dshSessionId,
-      runtimeId,
-      driverId,
-      mode: resume === undefined ? 'create' : 'resume',
-      ...(managerOptions?.modelSelection === undefined ? {} : { selection: managerOptions.modelSelection }),
-    })
+    const selection = managerOptions?.modelSelection === undefined ? {} : { selection: managerOptions.modelSelection }
+    let binding
+    if (resume === undefined) {
+      binding = await manager.resolveModelForSession({ sessionId: dshSessionId, runtimeId, driverId, mode: 'create', ...selection })
+    } else {
+      try {
+        binding = await manager.resolveModelForSession({ sessionId: dshSessionId, runtimeId, driverId, mode: 'resume', ...selection })
+      } catch (error) {
+        if (error?.code !== 'MODEL_SWITCH_FORBIDDEN') throw error
+        // Legacy state: a blank-session driver rebind (link=opencode) happened
+        // before model bindings were flushed to the Session log, so the last
+        // persisted binding still names the previous driver. Rebuild it now.
+        binding = await manager.resolveModelForSession({ sessionId: dshSessionId, runtimeId, driverId, mode: 'create', ...selection })
+      }
+    }
     const modelConfig = binding.binding.model
     const secretRef = modelConfig.credentials?.secretRef
     let secretValue
@@ -692,7 +697,7 @@ export function createOpenCodeDriver(options = {}) {
     if (resume !== undefined) {
       // Restore the durable OpenCode data dir (SQLite DB) into this launch's
       // fresh temp data dir before the server opens it.
-      const persisted = persistentStateDir(dshSessionId)
+      const persisted = stateDirFor(dshSessionId)
       const dataDir = spec.env?.XDG_DATA_HOME
       try {
         if (typeof dataDir !== 'string' || !fs.existsSync(path.join(persisted, 'opencode.db'))) {
@@ -783,7 +788,7 @@ export function createOpenCodeDriver(options = {}) {
       const context = new OpenCodeRuntimeContext({
         dshSessionId, driverId, runtimeId, spec, child, port, baseUrl, password, client, stream, nativeSessionId,
         projectDirectory: cwd,
-        stateDir: persistentStateDir(dshSessionId),
+        stateDir: stateDirFor(dshSessionId),
         modelBinding: modelConfig,
         cleanup: () => manager.launcher.cleanupSpec(spec),
         onDisposed: () => active.delete(dshSessionId),
@@ -879,6 +884,10 @@ export function createOpenCodeDriver(options = {}) {
       context.creationMeta = meta
       context.creationAgentOptions = options.agentOptions
       context.attachFacade(handle.agent)
+      const flushed = await manager.flushModelBinding?.(handle.agent)
+      if (flushed !== true) {
+        throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode Model Binding was not persisted to the DSH Session')
+      }
       // B2.3.2: start Host Tool discovery before publishing the session runtime.
       // Failure disposes the whole external context in the catch below.
       await context.hostToolBridge.start()
@@ -938,6 +947,39 @@ export function createOpenCodeDriver(options = {}) {
       })
     }
     const meta = { cwd: link.nativeCwd ?? link.extra?.projectDirectory ?? process.cwd() }
+    let data
+    try {
+      data = await loopCtx.sessionData.open(sessionId, { mode: 'write', signal: options.signal })
+    } catch (error) {
+      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resumed SessionData could not be opened: ' + String(error?.message ?? error), {
+        cause: error, details: { sessionId },
+      })
+    }
+    const stateDb = path.join(stateDirFor(sessionId), 'opencode.db')
+    if (!fs.existsSync(stateDb)) {
+      let blank = false
+      try {
+        const events = typeof data.snapshotEvents === 'function' ? data.snapshotEvents() : []
+        blank = Array.isArray(events) && !events.some((event) => event.type === 'turn/start')
+      } catch { /* treat as non-blank */ }
+      if (!blank) {
+        await Promise.resolve(data.close?.()).catch(() => {})
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode native session data is unavailable for this Session', {
+          details: { sessionId, nativeSessionId, persistedStateDir: stateDirFor(sessionId) },
+        })
+      }
+      // Blank draft from before durable state existed: there is no conversation
+      // to preserve, so start a fresh native session for the same DSH draft.
+      try {
+        return await createForSession(ownerCtx, { ...options, sessionId }, data)
+      } catch (error) {
+        await Promise.resolve(data.close?.()).catch(() => {})
+        if (error?.code?.startsWith?.('DRIVER_')) throw error
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode blank-session recovery failed: ' + String(error?.message ?? error), {
+          cause: error, details: { sessionId },
+        })
+      }
+    }
     let context
     try {
       context = await startSessionRuntime({
@@ -948,6 +990,7 @@ export function createOpenCodeDriver(options = {}) {
         resume: { nativeSessionId },
       })
     } catch (error) {
+      await Promise.resolve(data.close?.()).catch(() => {})
       if (error instanceof DriverResumeFailedError) throw error
       throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode server restore failed: ' + String(error?.message ?? error), {
         cause: error,
@@ -957,15 +1000,6 @@ export function createOpenCodeDriver(options = {}) {
     const runtime = new OpenCodeSessionRuntime(context, { executionTimeoutMs })
     context.runtime = runtime
     const restoredLink = buildLink(context)
-    let data
-    try {
-      data = await loopCtx.sessionData.open(sessionId, { mode: 'write', signal: options.signal })
-    } catch (error) {
-      await context.dispose()
-      throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resumed SessionData could not be opened: ' + String(error?.message ?? error), {
-        cause: error, details: { sessionId },
-      })
-    }
     try {
       const handle = await createExternalAgentHandle({
         loopCtx,
@@ -989,6 +1023,10 @@ export function createOpenCodeDriver(options = {}) {
       // Continue the DSH turn numbering: prompt ids embed the turn number and
       // OpenCode treats a repeated msg_ id as an idempotent duplicate (no run).
       runtime.turnCounter = handle.agent.session.snapshotEvents().filter((event) => event.type === 'turn/start').length
+      const flushed = await manager.flushModelBinding?.(handle.agent)
+      if (flushed !== true) {
+        throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode model binding was not persisted during restore')
+      }
       await context.hostToolBridge.start()
       active.set(sessionId, context)
       return { ...handle, link: restoredLink, originalHandle: handle }
