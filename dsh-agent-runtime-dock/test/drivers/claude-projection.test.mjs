@@ -88,7 +88,7 @@ dshTest('B5 Transcript/Activity: durable canonical + plugin records rebuild inde
     const transcriptBefore = buildTranscriptView(durableEvents)
     const activityBefore = buildActivityView(durableEvents)
     assert.equal(transcriptBefore.messages.filter((m) => m.role === 'user').length, 1)
-    assert.equal(transcriptBefore.messages.filter((m) => m.role === 'assistant').length, 1)
+    assert.equal(transcriptBefore.messages.filter((m) => m.role === 'assistant').length, 2, 'one assistant message per SDK response/DSH step')
     assert.match(JSON.stringify(transcriptBefore.messages), /B5_DONE|B5_START|B5 steer context/)
     // Native tool lifecycle is rebuildable from the plugin audit records without forging tool/call.
     const toolRecords = durableEvents.filter((e) => e.type === CLAUDE_TOOL_RECORD_TYPE).map((e) => e.data.canonical)

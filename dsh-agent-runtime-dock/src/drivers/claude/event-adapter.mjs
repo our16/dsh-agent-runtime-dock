@@ -375,6 +375,8 @@ export class ClaudeDshEventProjection {
     this.pendingBlocks = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
+    this.assistantCommittedInStep = false
     this.recorded = []
   }
 
@@ -391,6 +393,8 @@ export class ClaudeDshEventProjection {
     this.pendingBlocks = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
+    this.assistantCommittedInStep = false
     this.openTurn = turn
     this.openStep = 1
     this.session.append('turn/start', { turn })
@@ -400,6 +404,7 @@ export class ClaudeDshEventProjection {
 
   /** Close the currently open DSH turn/step with a durable reason. */
   endTurn(reason = { kind: 'completed' }) {
+    this._settleActiveToolCalls('Tool call was interrupted before a result was recorded')
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
     if (this.openStep !== null) {
@@ -410,6 +415,27 @@ export class ClaudeDshEventProjection {
       this.session.append('turn/end', { turn: this.openTurn, reason })
       this.openTurn = null
     }
+    this.assistantCommittedInStep = false
+  }
+
+  /** Close the prior response's DSH step when a new SDK assistant response starts. */
+  beforeSdkAssistantResponse() {
+    if (this.openTurn === null || !this.assistantCommittedInStep) return
+    this._settleActiveToolCalls('Tool call did not produce a result before the next response')
+    if (this.openStep !== null) {
+      this.session.append('step/end', { turn: this.turn, step: this.openStep })
+      this.openStep = null
+    }
+    this.step += 1
+    this.openStep = this.step
+    this.session.append('step/start', { turn: this.turn, step: this.step })
+    this.assistantCommittedInStep = false
+  }
+
+  /** Commit one SDK assistant response immediately so its tool cards can go live. */
+  afterSdkAssistantResponse() {
+    if (this.openTurn === null) return
+    if (this._commitStream(this.turn, this.step) !== null) this.assistantCommittedInStep = true
   }
 
   _startStream(turn, step) {
@@ -453,9 +479,7 @@ export class ClaudeDshEventProjection {
     this.pendingToolCalls.set(callId, { callId, name, arguments: argumentsText })
   }
 
-  _recordToolResult(payload, isError) {
-    const callId = payload.callId
-    if (typeof callId !== 'string' || !this.pendingToolCalls.has(callId) || this.pendingToolResults.has(callId)) return
+  _toolResultRecord(payload, isError) {
     let text = ''
     if (Array.isArray(payload.content)) {
       text = payload.content.map((block) => typeof block?.text === 'string'
@@ -466,26 +490,48 @@ export class ClaudeDshEventProjection {
       const message = typeof payload.error === 'string' ? payload.error : payload.error?.message
       if (typeof message === 'string') text = message
     }
-    this.pendingToolResults.set(callId, { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') })
+    return { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') }
   }
 
-  /** Append the DSH-native tool/call -> tool/result pair for every advertised call. */
-  _flushToolEvents(turn, step) {
-    for (const call of this.pendingToolCalls.values()) {
-      const result = this.pendingToolResults.get(call.callId)
-      if (result === undefined) continue
-      this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
-      const message = createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: result.text }], isError: result.isError })
-      this.session.append('tool/result', { turn, step, message }, { surfaceOp: 'append' })
+  _appendToolResult(call, result) {
+    const message = createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: result.text }], isError: result.isError })
+    this.session.append('tool/result', { turn: call.turn, step: call.step, message }, { surfaceOp: 'append' })
+  }
+
+  /** Close an advertised tool call that never produced a result (abort/timeout). */
+  _settleActiveToolCalls(text) {
+    if (this.activeToolCalls.size === 0) return
+    for (const call of this.activeToolCalls.values()) {
+      this._appendToolResult(call, { isError: true, text })
     }
-    this.pendingToolCalls = new Map()
-    this.pendingToolResults = new Map()
+    this.activeToolCalls = new Map()
   }
 
-  /** Commit one DSH assistant/message at the end of the turn. */
+  _recordToolResult(payload, isError) {
+    const callId = payload.callId
+    if (typeof callId !== 'string' || callId.length === 0) return
+    const result = this._toolResultRecord(payload, isError)
+    const active = this.activeToolCalls.get(callId)
+    if (active !== undefined) {
+      // The call was advertised + tool/call was appended when the SDK response
+      // settled: append the result now so the card updates live.
+      this._appendToolResult(active, result)
+      this.activeToolCalls.delete(callId)
+      return
+    }
+    if (this.pendingToolCalls.has(callId) && !this.pendingToolResults.has(callId)) {
+      this.pendingToolResults.set(callId, result)
+    }
+  }
+
+  /**
+   * Commit the current assistant response as one DSH assistant/message and
+   * immediately advertise + append all pending tool calls. Called after every
+   * SDK assistant message (not at turn end), so tool cards appear live.
+   */
   _commitStream(turn, step) {
-    const settledCalls = [...this.pendingToolCalls.values()].filter((call) => this.pendingToolResults.has(call.callId))
-    if (this.pendingBlocks.length === 0 && this.stream === undefined && settledCalls.length === 0) return
+    const toolCalls = [...this.pendingToolCalls.values()]
+    if (this.pendingBlocks.length === 0 && this.stream === undefined && toolCalls.length === 0) return null
     const stream = this._startStream(turn, step)
     if (this.pendingBlocks.length > 0 && stream.index === 0) {
       this.pendingBlocks.forEach((block, index) => this._pushDelta(block.text, turn, step, block.type, index))
@@ -497,9 +543,8 @@ export class ClaudeDshEventProjection {
       }
     }
     // DSH's format validator only accepts tool/call for calls advertised in
-    // the step's assistant/message tool-call blocks. Only fully settled calls
-    // are advertised so an interrupted turn never leaves an unresolved call.
-    for (const call of settledCalls) {
+    // this step's assistant/message tool-call blocks.
+    for (const call of toolCalls) {
       content.push({ type: 'tool-call', id: call.callId, name: call.name, arguments: call.arguments })
     }
     const message = createAssistantMessage({
@@ -518,6 +563,16 @@ export class ClaudeDshEventProjection {
     })
     this.stream = undefined
     this.pendingBlocks = []
+    for (const call of toolCalls) {
+      this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
+      const early = this.pendingToolResults.get(call.callId)
+      const activeCall = { ...call, turn, step }
+      if (early !== undefined) this._appendToolResult(activeCall, early)
+      else this.activeToolCalls.set(call.callId, activeCall)
+    }
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
+    return event
   }
 
   apply(canonical) {
@@ -594,8 +649,8 @@ export class ClaudeDshEventProjection {
         this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
         return
       case 'turn.completed':
-        this._commitStream(this.turn, this.step)
-        this._flushToolEvents(this.turn, this.step)
+        if (this.openStep !== null) this._commitStream(this.turn, this.step)
+        this._settleActiveToolCalls('Tool call was interrupted before a result was recorded')
         if (this.openStep !== null) {
           this.session.append('step/end', { turn: this.turn, step: this.openStep })
           this.openStep = null
@@ -604,6 +659,7 @@ export class ClaudeDshEventProjection {
           this.session.append('turn/end', { turn: this.openTurn, reason: payload.reason ?? { kind: 'completed' } })
           this.openTurn = null
         }
+        this.assistantCommittedInStep = false
         this._record(CLAUDE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
         // Lifecycle/reason records are stored redacted so step/turn reasons never leak credentials.
         return
@@ -737,6 +793,12 @@ export class ClaudeEventAdapter {
 
   ingest(message) {
     this._trackMessage(message)
+    if (message?.type === 'assistant') {
+      // A new SDK assistant response starts a fresh DSH step: close the prior
+      // step and sync the canonical payload step before mapping this message.
+      try { this.projection?.beforeSdkAssistantResponse?.() } catch { /* contained */ }
+      this.state.step = this.projection?.step ?? this.state.step
+    }
     const inputs = mapClaudeSdkMessage(message, this.state)
     const results = []
     for (const input of inputs) {
@@ -766,6 +828,12 @@ export class ClaudeEventAdapter {
       try { this.projection?.apply(envelope) } catch { /* projection failures never break the query pump */ }
       try { this.onCanonical?.(envelope) } catch { /* contained */ }
       results.push(envelope)
+    }
+    if (message?.type === 'assistant') {
+      // Commit the response's text/reasoning + tool-call blocks now, then emit
+      // its tool/call events immediately (live tool cards).
+      try { this.projection?.afterSdkAssistantResponse?.() } catch { /* contained */ }
+      this.state.step = this.projection?.step ?? this.state.step
     }
     return results
   }
