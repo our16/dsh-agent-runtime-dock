@@ -303,6 +303,48 @@ test('case-05: createFromData routes create/restore, closes data on routing erro
   assert.equal(orphanData.state.closed, 1)
 })
 
+test('case-05b: createFromData closes data on driver preflight failure and invalid handles; live handles keep setup/meta', async () => {
+  const failing = makeFakeDriver('failing', { createFromDataError: new Error('preflight boom') })
+  const dock = createAgentRuntimeDock({ defaultDriver: 'failing' })
+  dock.registerDriver(failing.driver)
+  const failData = makeData('s-preflight-fail')
+  await assert.rejects(() => dock.createFromData({}, failData.data, { mode: 'create' }), /preflight boom/)
+  assert.equal(failData.state.closed, 1, 'driver preflight rejection must not leak the Session write handle')
+
+  const invalidDriver = makeDriver({
+    id: 'invalid-handle',
+    methods: {
+      createFromData: async () => ({ agent: {} }),
+    },
+  })
+  const dock2 = createAgentRuntimeDock({ defaultDriver: 'invalid-handle' })
+  dock2.registerDriver(invalidDriver)
+  const badData = makeData('s-invalid-handle')
+  await assert.rejects(() => dock2.createFromData({}, badData.data, { mode: 'create' }), DriverInvalidError)
+  assert.equal(badData.state.closed, 1, 'invalid driver handle must not leak the Session write handle')
+
+  const alpha = makeFakeDriver('alpha')
+  const dock3 = createAgentRuntimeDock({ defaultDriver: 'alpha' })
+  dock3.registerDriver(alpha.driver)
+  const setup = () => {}
+  const meta = { cwd: 'C:/tracked' }
+  const created = await dock3.createAgent({}, { sessionId: 's-track', meta, setup })
+  assert.equal(dock3.liveHandles.get('s-track').setup, setup)
+  assert.equal(dock3.liveHandles.get('s-track').meta, meta)
+  assert.equal(dock3.liveHandles.get('s-track').handle, created)
+  await created.dispose()
+  assert.equal(dock3.liveHandles.has('s-track'), false)
+
+  const resumed = await dock3.resume({}, { resumeSessionId: 's-track-resume', setup })
+  assert.equal(dock3.liveHandles.get('s-track-resume').setup, setup)
+  await resumed.dispose()
+
+  const trackedData = makeData('s-track-data')
+  const restored = await dock3.createFromData({}, trackedData.data, { mode: 'create', setup })
+  assert.equal(dock3.liveHandles.get('s-track-data').setup, setup)
+  await restored.dispose()
+})
+
 test('case-06: Dock core is driver-agnostic and contains no direct host factory/append bypass', () => {
   const here = path.dirname(fileURLToPath(import.meta.url))
   const dockSource = fs.readFileSync(path.join(here, '..', 'src', 'dock.mjs'), 'utf8')

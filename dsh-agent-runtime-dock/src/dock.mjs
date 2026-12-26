@@ -290,18 +290,26 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions, {
+      setup: options.setup,
+      meta: options.meta,
+    })
   }
 
   /** Remember the live handle so a blank session can be disposed and rebound. */
-  _trackLiveHandle(sessionId, wrapped, agentOptions) {
+  _trackLiveHandle(sessionId, wrapped, agentOptions, extras = {}) {
     const originalDispose = wrapped.dispose.bind(wrapped)
     wrapped.dispose = () => {
       const current = this.liveHandles.get(sessionId)
       if (current !== undefined && current.handle === wrapped) this.liveHandles.delete(sessionId)
       return originalDispose()
     }
-    this.liveHandles.set(sessionId, { handle: wrapped, agentOptions })
+    this.liveHandles.set(sessionId, {
+      handle: wrapped,
+      agentOptions,
+      ...(extras.setup === undefined ? {} : { setup: extras.setup }),
+      ...(extras.meta === undefined ? {} : { meta: extras.meta }),
+    })
     return wrapped
   }
 
@@ -367,7 +375,9 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions, {
+      setup: options.setup,
+    })
   }
 
   _linkFromData(data, sessionId) {
@@ -442,10 +452,21 @@ export class AgentRuntimeDock {
         link: previousLink,
       })
     } catch (error) {
+      // The registry owns `data` from the call onward. Official factories close
+      // it themselves, but drivers can reject during preflight before handing
+      // it to their runtime; close defensively so a failed rebind never leaves
+      // the Session write handle (and its lease) open.
+      await Promise.resolve(data.close?.()).catch(() => {})
       if (error?.code?.startsWith?.('DRIVER_')) throw error
       throw error
     }
-    validateHandle(handle, driverId)
+    try {
+      validateHandle(handle, driverId)
+    } catch (error) {
+      await Promise.resolve(handle?.dispose?.()).catch(() => {})
+      await Promise.resolve(data.close?.()).catch(() => {})
+      throw error
+    }
     let link
     try {
       link = await this._persistLink(handle, {
@@ -460,7 +481,9 @@ export class AgentRuntimeDock {
       await Promise.resolve(handle.dispose()).catch(() => {})
       throw error
     }
-    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions)
+    return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions, {
+      setup: options.setup,
+    })
   }
 
   /** Release in-memory routing state. Does not dispose host agents. */

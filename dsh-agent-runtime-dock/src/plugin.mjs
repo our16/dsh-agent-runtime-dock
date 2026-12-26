@@ -184,20 +184,36 @@ export async function apply(ctx, config = {}) {
         throw Object.assign(new Error('blank rebind could not reopen session data: ' + String(error?.message ?? error)), { code: 'DRIVER_SWITCH_FORBIDDEN', cause: error })
       }
       const previousSelection = dock.getSelectedDriver(sessionId)
+      const rollbackDriverId = previousSelection ?? dock.getBinding?.(sessionId) ?? dock.getDefaultDriver?.()
       dock.sessionDrivers.set(sessionId, driverId)
       try {
         // The session data writer flushes its own buffered events; calling
         // data.flush() again here re-appends the same batch and triggers an
         // append-seq mismatch (expected N+2, got N). Do not flush manually.
-        await ctx.agents.createFromData(data, { mode: 'create', agentOptions: record.agentOptions })
+        await ctx.agents.createFromData(data, {
+          mode: 'create',
+          agentOptions: record.agentOptions,
+          setup: record.setup,
+        })
       } catch (error) {
-        if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
-        else dock.sessionDrivers.set(sessionId, previousSelection)
-        // Best-effort rollback to the previous driver so the blank session is not stranded.
+        // The factory owns `data`, but close defensively in case a driver
+        // rejected in preflight before closing it; otherwise the rollback open
+        // below fails with SessionAlreadyOwnedError and strands the session.
+        await Promise.resolve(data.close?.()).catch(() => {})
+        if (rollbackDriverId !== undefined) dock.sessionDrivers.set(sessionId, rollbackDriverId)
+        else dock.sessionDrivers.delete(sessionId)
+        // Best-effort rollback to the previous driver so the blank session is
+        // not stranded without a live Agent or an open write lease.
         try {
           const retry = await ctx.sessionData.open(sessionId, { mode: 'write' })
-          await ctx.agents.createFromData(retry, { mode: 'create', agentOptions: record.agentOptions })
+          await ctx.agents.createFromData(retry, {
+            mode: 'create',
+            agentOptions: record.agentOptions,
+            setup: record.setup,
+          })
         } catch { /* original error wins */ }
+        if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
+        else dock.sessionDrivers.set(sessionId, previousSelection)
         throw error
       }
     }
