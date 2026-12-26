@@ -115,8 +115,21 @@ dshTest('B2.3.3 real: model calls dsh_<name> → MCP tools/call → ctx.tools.ex
     assert.equal(failures.length, 0)
     assert.equal(successes[0].data.content.some((b) => b.type === 'text' && b.text === 'ECHO_TEXT:hello-host'), true)
     assert.deepEqual(eventsOf(handle.agent, 'turn/end').map((e) => e.data.reason), [{ kind: 'completed' }])
-    assert.equal(eventsOf(handle.agent, 'tool/call').length, 0, 'v1 no-log: DSH native tool/call is not appended')
-    assert.equal(eventsOf(handle.agent, 'tool/result').length, 0, 'v1 no-log: DSH native tool/result is not appended')
+    const projectedCalls = eventsOf(handle.agent, 'tool/call')
+    assert.equal(projectedCalls.length, 1, 'the OpenCode host tool appears as a DSH chat tool card')
+    assert.equal(projectedCalls[0].data.callId, 'toolu_b233_echo')
+    assert.equal(projectedCalls[0].data.name, 'dsh_b233_echo')
+    const projectedResults = eventsOf(handle.agent, 'tool/result')
+    assert.equal(projectedResults.length, 1)
+    assert.equal(projectedResults[0].data.message.toolCallId, 'toolu_b233_echo')
+    assert.match(JSON.stringify(projectedResults[0].data.message.content), /ECHO_TEXT:hello-host/)
+    const format = await import('@deepseek-ai/dsh-session-format-v3-to-v4')
+    const allEvents = handle.agent.session.snapshotEvents()
+    assert.doesNotThrow(() => format.assertReleasedV4Relationships({
+      header: { id: handle.agent.session.id },
+      events: allEvents,
+      inheritedEventCount: 0,
+    }, new Set(allEvents.map((event) => event.type).filter((type) => !type.startsWith('plugin:')))))
     const toolRecords = eventsOf(handle.agent, 'plugin:agent-driver/opencode-tool')
     const startedRecords = toolRecords.filter((e) => e.data?.canonical === 'tool.started')
     const completedRecords = toolRecords.filter((e) => e.data?.canonical === 'tool.completed')

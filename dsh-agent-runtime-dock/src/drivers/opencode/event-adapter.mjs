@@ -7,7 +7,7 @@
  * ignorable `plugin:` records; unknown native events never forge a DSH type.
  */
 
-import { createAssistantMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.mjs'
 
@@ -248,6 +248,8 @@ export class DshEventProjection {
     this.revision = 0
     this.stream = undefined
     this.pendingTexts = []
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
     this.recorded = []
   }
 
@@ -260,6 +262,9 @@ export class DshEventProjection {
   beginTurn(turn, userMessage) {
     this.turn = turn
     this.step = 1
+    this.pendingTexts = []
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
     this.openTurn = turn
     this.openStep = 1
     this.session.append('turn/start', { turn })
@@ -269,6 +274,8 @@ export class DshEventProjection {
 
   /** Close the currently open DSH turn/step with a durable reason. */
   endTurn(reason = { kind: 'completed' }) {
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
     if (this.openStep !== null) {
       this.session.append('step/end', { turn: this.turn, step: this.openStep })
       this.openStep = null
@@ -306,18 +313,66 @@ export class DshEventProjection {
     })
   }
 
+  _recordToolStart(payload) {
+    const callId = typeof payload.callId === 'string' && payload.callId.length > 0 ? payload.callId : undefined
+    if (callId === undefined || this.pendingToolCalls.has(callId)) return
+    const name = typeof payload.toolName === 'string' && payload.toolName.length > 0 ? payload.toolName : 'unknown'
+    let argumentsText = '{}'
+    try {
+      const encoded = JSON.stringify(payload.arguments === undefined ? {} : payload.arguments)
+      if (typeof encoded === 'string') argumentsText = encoded
+    } catch { /* keep {} */ }
+    this.pendingToolCalls.set(callId, { callId, name, arguments: argumentsText })
+  }
+
+  _recordToolResult(payload, isError) {
+    const callId = payload.callId
+    if (typeof callId !== 'string' || !this.pendingToolCalls.has(callId) || this.pendingToolResults.has(callId)) return
+    let text = ''
+    if (Array.isArray(payload.content)) {
+      text = payload.content.map((block) => typeof block?.text === 'string'
+        ? block.text
+        : (typeof block?.type === 'string' ? '[' + block.type + ']' : JSON.stringify(block))).join('')
+    } else if (typeof payload.content === 'string') text = payload.content
+    if (text.length === 0 && isError) {
+      const message = typeof payload.error === 'string' ? payload.error : payload.error?.message
+      if (typeof message === 'string') text = message
+    }
+    this.pendingToolResults.set(callId, { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') })
+  }
+
+  /** Append the DSH-native tool/call -> tool/result pair for every advertised call. */
+  _flushToolEvents(turn, step) {
+    for (const call of this.pendingToolCalls.values()) {
+      const result = this.pendingToolResults.get(call.callId)
+      if (result === undefined) continue
+      this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
+      const message = createToolResultMessage({ callId: call.callId, content: [{ type: 'text', text: result.text }], isError: result.isError })
+      this.session.append('tool/result', { turn, step, message }, { surfaceOp: 'append' })
+    }
+    this.pendingToolCalls = new Map()
+    this.pendingToolResults = new Map()
+  }
+
   /**
    * OpenCode emits one `session.text.ended` per text block. Accumulate all
    * completed blocks of the turn and commit one DSH `assistant/message`
    * (with one live stream attempt) when the turn settles.
    */
   _commitStream(turn, step) {
-    if (this.pendingTexts.length === 0 && this.stream === undefined) return
+    const settledCalls = [...this.pendingToolCalls.values()].filter((call) => this.pendingToolResults.has(call.callId))
+    if (this.pendingTexts.length === 0 && this.stream === undefined && settledCalls.length === 0) return
     const stream = this._startStream(turn, step)
     const text = this.pendingTexts.join('')
     if (text.length > 0 && stream.index === 0) this._pushDelta(text, turn, step)
+    const content = []
+    const streamedText = stream.assembler.blocks().map((block) => block.text ?? '').join('')
+    if (streamedText.length > 0) content.push({ type: 'text', text: streamedText })
+    for (const call of settledCalls) {
+      content.push({ type: 'tool-call', id: call.callId, name: call.name, arguments: call.arguments })
+    }
     const message = createAssistantMessage({
-      content: [{ type: 'text', text: stream.assembler.blocks().map((block) => block.text ?? '').join('') }],
+      content,
       source: { provider: this.provider, model: this.model },
     })
     const event = this.session.append('assistant/message', {
@@ -369,6 +424,9 @@ export class DshEventProjection {
       case 'tool.failed':
       case 'tool.approval.required':
       case 'user.question.required':
+        if (canonical.type === 'tool.started') this._recordToolStart(payload)
+        else if (canonical.type === 'tool.completed') this._recordToolResult(payload, false)
+        else if (canonical.type === 'tool.failed') this._recordToolResult(payload, true)
         this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
         return
       case 'tool.approval.resolved':
@@ -382,6 +440,7 @@ export class DshEventProjection {
         return
       case 'turn.completed':
         this._commitStream(this.turn, this.step)
+        this._flushToolEvents(this.turn, this.step)
         if (this.openStep !== null) {
           this.session.append('step/end', { turn: this.turn, step: this.openStep })
           this.openStep = null
