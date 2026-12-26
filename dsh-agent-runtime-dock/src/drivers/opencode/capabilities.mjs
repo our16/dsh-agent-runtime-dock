@@ -57,7 +57,7 @@ export function openCodeCapabilities() {
       mediaTypes: [...OPENCODE_MEDIA_TYPES],
     },
     models: {
-      selection: false,
+      selection: true,
       dynamicDirectory: false,
       effort: false,
     },

@@ -8,6 +8,13 @@ export { openCodeManifest, openCodeCapabilities, OPENCODE_DRIVER_ID, OPENCODE_RU
 export { OpenCodeApiClient } from './api-client.mjs'
 export { OpenCodeEventStream } from './event-stream.mjs'
 export { OpenCodeSdkClient, OpenCodeSdkEventStream, loadOpenCodeSdk, OPENCODE_SDK_VERSION } from './sdk-client.mjs'
+export {
+  OpenCodeModelSelectionController,
+  initialOpenCodeModelSelection,
+  normalizeOpenCodeSelection,
+  openCodeSelectionMatchesBinding,
+  summarizeOpenCodeModelBinding,
+} from './model-selection.mjs'
 export { OpenCodeEventAdapter, DshEventProjection, mapOpenCodeEvent, OPENCODE_RAW_RECORD_TYPE, OPENCODE_TOOL_RECORD_TYPE, OPENCODE_LIFECYCLE_RECORD_TYPE } from './event-adapter.mjs'
 export { OpenCodeDriverError, OPENCODE_ERROR_CODES } from './errors.mjs'
 export { HostToolBridge } from './host-tool-bridge.mjs'
