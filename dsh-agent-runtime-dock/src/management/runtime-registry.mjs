@@ -11,6 +11,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { RuntimeManagementError } from './errors.mjs'
+import {
+  RUNTIME_VERSION_SUPPORT,
+  cloneVersionSupport,
+  versionSupportForRuntime,
+} from '../version-support.mjs'
 
 export const RUNTIME_MODES = Object.freeze(['cli', 'sdk', 'server', 'embedded'])
 export const EXIT_POLICIES = Object.freeze(['terminate', 'kill-tree'])
@@ -214,6 +219,7 @@ export const DEFAULT_RUNTIME_DEFINITIONS = Object.freeze([
       nativeSessionResume: true,
       hostToolBridge: false,
     }),
+    versionSupport: RUNTIME_VERSION_SUPPORT['claude-code'],
     minVersion: undefined,
   }),
   Object.freeze({
@@ -235,6 +241,7 @@ export const DEFAULT_RUNTIME_DEFINITIONS = Object.freeze([
       nativeSessionResume: true,
       hostToolBridge: false,
     }),
+    versionSupport: RUNTIME_VERSION_SUPPORT.opencode,
     minVersion: undefined,
   }),
   Object.freeze({
@@ -256,6 +263,7 @@ export const DEFAULT_RUNTIME_DEFINITIONS = Object.freeze([
       nativeSessionResume: false,
       hostToolBridge: false,
     }),
+    versionSupport: RUNTIME_VERSION_SUPPORT.pi,
     minVersion: undefined,
   }),
 ])
@@ -346,9 +354,11 @@ export class RuntimeRegistry {
         fail('RUNTIME_INVALID', `runtime "${definition.id}" cli.versionArgs must be strings`)
       }
     }
+    const versionSupport = cloneVersionSupport(versionSupportForRuntime(definition))
     const stored = {
       ...definition,
       supportedModes: Object.freeze([...supported]),
+      ...(versionSupport === undefined ? {} : { versionSupport: Object.freeze(versionSupport) }),
     }
     this.definitions.set(definition.id, Object.freeze(stored))
     if (!this.configs.has(definition.id)) this.configs.set(definition.id, defaultRuntimeConfig())
@@ -424,7 +434,8 @@ export class RuntimeRegistry {
       supportedModes: [...definition.supportedModes],
       capabilities: definition.capabilities === undefined ? {} : { ...definition.capabilities },
       cli: definition.cli === undefined ? undefined : { ...definition.cli, commands: [...definition.cli.commands] },
-      minVersion: definition.minVersion,
+      versionSupport: cloneVersionSupport(definition.versionSupport),
+      minVersion: definition.minVersion ?? definition.versionSupport?.minVersion,
       config: { ...config, envOverrides: { ...config.envOverrides }, extraArgs: [...config.extraArgs] },
       detection,
     }

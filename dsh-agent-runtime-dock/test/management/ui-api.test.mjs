@@ -56,6 +56,9 @@ test('ui-api: state exposes driver entries, default driver and a session effecti
   assert.equal(initial.drivers[1].compatLevel, 'L2')
   assert.equal(initial.drivers[1].runtimeKind, 'claude')
   assert.deepEqual(initial.drivers[1].features, ['steer', 'questions', 'images', 'host-tools'])
+  assert.equal(initial.drivers[0].versionSupport.range, '>=0.3.0-rc.5 <0.4.0-0')
+  assert.equal(initial.drivers[1].versionSupport.range, '>=2.1.0 <2.2.0-0')
+  assert.equal(initial.drivers[2].versionSupport.range, '>=2.6.7 <2.7.0-0')
   assert.equal(initial.defaultDriver, 'native')
   assert.equal(initial.session, null)
 

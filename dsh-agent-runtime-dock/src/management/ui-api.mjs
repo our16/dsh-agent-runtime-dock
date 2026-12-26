@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { versionSupportForDriver } from '../version-support.mjs'
 
 export const UI_API_PREFIX = '/agent-runtime-dock/api'
 export const UI_CONFIG_FILENAME = 'ui-config.json'
@@ -55,6 +56,7 @@ export function driverEntries(dock) {
     // listDrivers() returns only a summary; the manifest (capabilities,
     // runtime kind) is on the registered driver object.
     const manifest = dock.getDriver?.(entry.id)?.manifest ?? entry?.manifest ?? entry ?? {}
+    const versionSupport = versionSupportForDriver(entry.id, manifest)
     return {
       id: entry.id,
       displayName: manifest.displayName ?? manifest.name ?? entry.id,
@@ -62,6 +64,7 @@ export function driverEntries(dock) {
       version: manifest.version ?? entry.version ?? null,
       runtimeKind: manifest.runtime?.kind ?? entry.runtimeKind ?? null,
       features: featureSummary(manifest.capabilities),
+      ...(versionSupport === undefined ? {} : { versionSupport }),
     }
   })
 }

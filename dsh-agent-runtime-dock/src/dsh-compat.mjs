@@ -15,9 +15,10 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { hostPackageRoots } from './dsh-packages.mjs'
 import { parseSemver, satisfiesRange } from './protocol.mjs'
+import { DSH_COMPAT_RANGE } from './version-support.mjs'
 
+export { DSH_COMPAT_RANGE }
 export const DSH_CORE_PACKAGE = '@deepseek-ai/dsh-agent-loop'
-export const DSH_COMPAT_RANGE = '>=0.3.0-rc.5 <0.4.0-0'
 
 export class DshHostVersionError extends Error {
   constructor(message, details = {}) {
