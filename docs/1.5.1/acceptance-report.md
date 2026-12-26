@@ -10,7 +10,7 @@
 - **缩短首次切换到 OpenCode 的等待**：`@opencode/sdk` 冷导入约 **2158 ms**，占首次 `native → opencode` 约 2885 ms 的大部分。插件启动后在后台预热该导入（只加载模块），隔离实测首次切换降至 **602 ms**，后续 **246–290 ms**。
 - **回退与兼容**：若 DSH 客户端内部结构不符合预期，自动回退到 1.5.0 的整页重载 + 错误提示跨重载恢复；失败回滚提示、同驱动 no-op、默认驱动变更等语义保持不变。
 
-验证：全量 **436/436 pass（0 fail、0 skip，37.43 s，Node 24.22.3）**；`test/client-icons.test.mjs` 14 项通过。
+验证：全量 **436/436 pass（0 fail、0 skip，约 37.4 s，Node 24.22.3）**；`test/client-icons.test.mjs` 14 项通过。
 
 ## 2. 用户反馈与根因
 
@@ -65,7 +65,7 @@
 
 ## 4. 验证
 
-- 全量 `node --test`：**436 tests / 436 pass / 0 fail / 0 skip**，37.43 s（Node 24.22.3）。
+- 全量 `node --test`：**436 tests / 436 pass / 0 fail / 0 skip**，最终复跑 37.35 s（首次 37.43 s；Node 24.22.3）。
 - `node --check client.js`、`node --check test/client-icons.test.mjs`、`node --check test/drivers/claude-opencode-go-e2e.test.mjs` 通过；`git diff --check` 退出码 0。
 - 关键源码核对：DSH 0.3.0-rc.5 编译后的 `dsh-api-session-controller/lib/client.js` 确认存在运行时字段 `manager`、`projectionStores`、方法 `handleSessionRemoved`（minified 后字段名保留）；`ClientSessions` 由 `rootCtx.reflect.provide('sessions', this, undefined)` 提供，客户端插件可 `inject: ['sessions']`。`handleSessionRemoved` 中 `projectionStores.delete(sessionId)` 的代码位置与源码一致。
 - 1.5.0 的 Claude↔OpenCode Go 网关 E2E、OpenCode 模型复用/恢复、UI API、模型 adapter 等既有用例全部通过；`opencode-piai-e2e.test.mjs` 仍通过（node:test 下预热关闭，首次 SDK 导入仍走懒加载）。
@@ -77,15 +77,23 @@
 - 预热只在生产（非 `NODE_TEST_CONTEXT`）默认启用；计时探针为隔离环境 + mock LLM，未使用真实 OpenCode Go 付费请求；真实环境下首次切换耗时受磁盘/CPU/`llm.listModels` 等影响。
 - 1.5.0 的其它已知限制保持：真实 OpenCode Go 网关调用未使用付费凭据自动验证；Anthropic 网关对 `deepseek-v4.1-flash` 可能忽略 `output_config.effort`（anomalyco/opencode#60530）。
 
-## 6. 发布记录
+## 6. 发布记录（2026-12-27 最终）
 
 - 版本：`dsh-agent-runtime-dock@1.5.1`（`package.json` / `package-lock.json`）。
-- 发布状态：**待发布**（实现、文档与测试完成；commit / tag / GitHub Release / npm publish 尚未执行）。
+- **实现/测试提交**：`ceabefd` `fix(1.5.1): drop full-page reload on driver switch and prewarm OpenCode SDK`（5 files / +241 −8；`client.js`、`plugin.mjs`、`sdk-client.mjs`、`client-icons.test.mjs`、`console-ui.test.mjs`）。
+- **发布提交**：`e8174cc` `chore(release): dsh-agent-runtime-dock 1.5.1`（11 files / +136 −24；docs/README/CHANGELOG/版本号/1.5.1 report）。
+- **Git**：`git push origin main` 成功（`c138d5e..e8174cc`）；annotated tag `v1.5.1`（tag object `6d5eec5285d8ed83fd3425c0d547ff4bda4b6667`，target `e8174cc0b0aee28528fffbfa427d1a22cbd12394`），`git push origin v1.5.1` 成功；`main == origin/main == e8174cc`（发布后文档提交另见 `git log`）。
+- **GitHub Release**：[`v1.5.1`](https://github.com/our16/dsh-agent-runtime-dock/releases/tag/v1.5.1)，title `dsh-agent-runtime-dock 1.5.1`，非 draft/prerelease；资产 `dsh-agent-runtime-dock-1.5.1.tgz`（238957 bytes，sha256 `b92eef5cc3e3eb28c2a429e638f534607b4db16c223cf431483cb0feafb7d24e`，与本地 `npm pack` 一致；下载复核通过）。
+- **npm pack**：76 files，size 238957，unpackedSize 989701，shasum `6d5a158c5f781da5726b9c9927ac246d7773b121`，integrity `sha512-SVo+9iSN+VxOyGHxhgqQu/x7Aoew6b9aZ4iXZ4aT8ZqRfx60wQiLasgHQ8uaX1NPYk85IpE90r77IyIIO5uTuA==`。
+- **npm publish：成功**。沿用 1.4.0 的 User 作用域 `NPM_TOKEN` + 临时 userconfig（`--registry https://registry.npmjs.org/ --access public`；token 未打印/未写入仓库，临时配置已删除）。`npm whoami` → `mongezheng`；输出 `+ dsh-agent-runtime-dock@1.5.1`。
+- **registry 验证**（约 50–60 s 传播后，直接查 `https://registry.npmjs.org/dsh-agent-runtime-dock?ts=...`）：`latest = 1.5.1`，`dist-tags = { alpha: '1.0.0-alpha.1', latest: '1.5.1' }`，`version = 1.5.1`，`dist.fileCount = 76`，`dist.unpackedSize = 989701`，`dist.shasum = 6d5a158c5f781da5726b9c9927ac246d7773b121`，`dist.integrity = sha512-SVo+9iSN+VxOyGHxhgqQu/x7Aoew6b9aZ4iXZ4aT8ZqRfx60wQiLasgHQ8uaX1NPYk85IpE90r77IyIIO5uTuA==`，tarball `https://registry.npmjs.org/dsh-agent-runtime-dock/-/dsh-agent-runtime-dock-1.5.1.tgz`。`npm view dsh-agent-runtime-dock version dist-tags dist.integrity --registry=https://registry.npmjs.org/ --prefer-online` → `version = '1.5.1'`、`latest: '1.5.1'`、integrity 同上。
+- **后续文档提交**：发布后回填本 §6 与 §7（`docs: record 1.5.1 release results`），main 再前进一个 docs commit；tag `v1.5.1` 保持指向 `e8174cc`。
 
 ## 7. 签核
 
 | 角色 | 结论 | 备注 |
 |---|---|---|
 | 实现（lead） | 通过 | projection store 保留 + 回退、OpenCode 预热与重试、测试与文档 |
-| 全量回归 | **通过** | 436/436 pass，0 fail，0 skip，37.43 s |
-| 发布 | 待执行 | 见 §6 |
+| 全量回归 | **通过** | 436/436 pass，0 fail，0 skip，最终复跑 37.35 s（Node 24.22.3） |
+| 发布（lead） | **通过** | commit `ceabefd` + release `e8174cc`、push main、tag `v1.5.1`、GitHub Release + tgz（sha256 `b92eef5c…b7d24e`）、npm publish 1.5.1（`latest=1.5.1`，integrity 与 pack 一致）；详见 §6 |
+
