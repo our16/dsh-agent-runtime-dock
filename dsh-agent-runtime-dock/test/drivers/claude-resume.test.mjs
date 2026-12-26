@@ -84,6 +84,8 @@ dshTest('L2.3 resume: cross-process restore uses persisted link/binding, resumes
     assert.equal(sdk.calls[1].options.env.ANTHROPIC_BASE_URL, 'https://api.deepseek.com/anthropic')
     assert.equal(eventsOf(resumed.agent, 'assistant/message').length, 2)
     assert.equal(eventsOf(resumed.agent, 'turn/end').length, 2)
+    assert.deepEqual(eventsOf(resumed.agent, 'turn/start').map((event) => event.data.turn), [1, 2], 'resumed turn numbering must continue instead of restarting at 1')
+    assert.deepEqual(eventsOf(resumed.agent, 'step/start').map((event) => event.data.turn), [1, 2])
     const records = resumed.agent.session.snapshotEvents().filter((event) => event.type === MODEL_BINDING_RECORD_TYPE)
     assert.equal(records.at(-1).data.version, 1)
     assert.equal(records.at(-1).data.model.modelId, 'ping')
