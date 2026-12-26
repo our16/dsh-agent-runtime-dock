@@ -1,6 +1,6 @@
 # M4-L2.2 · Claude Model Binding 最终验收报告（P1–P5）
 
-> **结论：M4-L2.2 PASS（P1–P5 完成，P1 初查问题已修复复验；待人工最终验收确认）。**
+> **结论：M4-L2.2 PASS（P1–P5 完成，P1 初查问题已修复复验；人工最终验收通过，2026-12-26）。**
 > 日期：2026-12-25。基线：`main` @ `3d88790`（M4-L2.1 已验收并推送；L1 发布分支 `release/m4-l1-claude-driver` @ `a1fc063` 不变）。
 > 能力声明：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`；`compatLevel` 保持 **L1**；L2.1 能力不变。所有提交仅在本地 `main`，**未 push**。
 
@@ -107,7 +107,7 @@ manifest.compatLevel = 'L1'
 | 全量 `node --test` | **257/257 PASS**（0 fail / 0 skipped / 0 cancelled） |
 | 真实 SDK 本地 mock 验证 | **PASS**（见 §3.4） |
 
-> 说明：测试通过不替代代码审查；P1 独立审查发现问题均已修复并有对应回归用例。P2–P4 尚待人工最终验收确认。
+> 说明：测试通过不替代代码审查；P1 独立审查发现问题均已修复并有对应回归用例。P2–P4 已通过人工最终验收确认（2026-12-26）。
 
 ## 5. 提交记录（本地，均未 push）
 
@@ -121,6 +121,6 @@ manifest.compatLevel = 'L1'
 
 ## 6. 结论与后续
 
-- **M4-L2.2：PASS**（待人工最终验收确认）。能力声明与实现一致：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`，`compatLevel: L1`。
-- 不 push、不合并发布分支，等待人工确认。
+- **M4-L2.2：PASS**（人工最终验收通过，2026-12-26）。能力声明与实现一致：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`，`compatLevel: L1`。
+- 不 push、不合并发布分支；人工最终验收已确认（2026-12-26）。
 - 按人工批准的连续实施顺序，下一阶段为 **M4-L2.3 Cross-process Native Session Resume**（另行独立设计/实现/验证），随后继续其余列出的能力。

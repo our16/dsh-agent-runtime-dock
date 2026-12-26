@@ -329,7 +329,7 @@ dshTest('C03 text turn: stream events project to DSH user/assistant/step/turn, n
     assert.equal(call.options.env.ANTHROPIC_AUTH_TOKEN, CLAUDE_TEST_MODEL_SECRET)
     assert.equal(call.options.env.ANTHROPIC_API_KEY, CLAUDE_TEST_MODEL_SECRET)
     assert.equal(call.options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '8192')
-    const pathKey = process.env.Path !== undefined ? 'Path' : 'PATH'
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path')
     assert.equal(call.options.env[pathKey], process.env[pathKey], 'SDK env must preserve process.env')
     assert.equal(JSON.stringify(handle.link).includes(CLAUDE_TEST_MODEL_SECRET), false)
     assert.equal(call.options.pathToClaudeCodeExecutable, undefined)
