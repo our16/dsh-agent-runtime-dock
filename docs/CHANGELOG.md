@@ -2,6 +2,12 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.1.1 — 2026-12-26
+
+- **修复空白会话切换 Driver 失败后消息卡在“发送中”**：`createFromData` 在 Driver 预检失败或返回非法 handle 时防御性关闭 `SessionData` 写句柄；失败重绑回滚到原 Driver 时透传 `setup` 并正确恢复 Driver 选择，不再因 `SessionAlreadyOwnedError` 留下无 live Agent 的孤立会话。
+- **修复历史会话显示“会话不可用”的相关触发路径**：冷历史会话在内存中尚未加载 Persisted Link 时保持 Driver 选择锁定，服务端拒绝为非空白会话写入 Driver 选择；失败重绑回滚后重新公告 live 会话，客户端可清除 removed 状态。
+- **回归测试**：补充 `createFromData` 失败关闭、live handle `setup`/`meta` 跟踪、真实 DSH 宿主插件失败重绑回滚、冷历史会话锁定等用例。
+
 ## 1.1.0 — 2026-12-26
 
 - **DSH 宿主版本门禁**：`@deepseek-ai/dsh-agent-loop` 要求 `>=0.3.0-rc.5 <0.4.0-0`；范围外或无法识别版本时 fail-closed，插件拒绝加载（不注册任何服务 / Driver / Factory）。
