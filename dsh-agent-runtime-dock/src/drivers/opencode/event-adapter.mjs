@@ -10,11 +10,13 @@
 import { createAssistantMessage, createToolResultMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.mjs'
+import { projectToolResult, stringifyToolArguments } from '../../runtime/tool-projection.mjs'
 
 export const OPENCODE_RAW_RECORD_TYPE = 'plugin:agent-driver/opencode-raw'
 export const OPENCODE_TOOL_RECORD_TYPE = 'plugin:agent-driver/opencode-tool'
 export const OPENCODE_LIFECYCLE_RECORD_TYPE = 'plugin:agent-driver/opencode-lifecycle'
 export const OPENCODE_CONTROL_RECORD_TYPE = 'plugin:agent-driver/control'
+export const OPENCODE_QUESTION_RECORD_TYPE = 'plugin:agent-driver/question'
 
 function cloneJson(value, maxDepth = 6) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
@@ -182,6 +184,27 @@ export function mapOpenCodeEvent(event, state = {}) {
       const completed = normalizeMessageCompleted(event, state)
       return [wrap(completed.type, completed.payload)]
     }
+    case 'session.reasoning.started':
+      return []
+    case 'session.reasoning.delta':
+      return [wrap('agent.reasoning.delta', {
+        itemId: typeof data.assistantMessageID === 'string' && data.assistantMessageID.length > 0
+          ? data.assistantMessageID
+          : 'opencode_reasoning_' + turn + '_' + step,
+        delta: typeof data.delta === 'string' ? data.delta : '',
+        ...(Number.isSafeInteger(data.ordinal) ? { blockIndex: data.ordinal } : {}),
+        turn,
+        step,
+      })]
+    case 'session.reasoning.ended':
+      return [wrap('agent.reasoning.completed', {
+        itemId: typeof data.assistantMessageID === 'string' && data.assistantMessageID.length > 0
+          ? data.assistantMessageID
+          : 'opencode_reasoning_' + turn + '_' + step,
+        content: [{ type: 'text', text: typeof data.text === 'string' ? data.text : '' }],
+        turn,
+        step,
+      })]
     case 'session.tool.called':
     case 'session.tool.success':
     case 'session.tool.failed': {
@@ -247,7 +270,8 @@ export class DshEventProjection {
     this.attemptCounter = 0
     this.revision = 0
     this.stream = undefined
-    this.pendingTexts = []
+    this.blockIndexes = new Map()
+    this.pendingBlocks = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
     this.activeToolCalls = new Map()
@@ -260,11 +284,23 @@ export class DshEventProjection {
     this.recorded.push({ type, data })
   }
 
+  _safePayload(payload) {
+    const cloned = cloneJson(payload) ?? {}
+    try {
+      return JSON.parse(redact(cloned, this.secrets))
+    } catch {
+      // redact() bounds long strings; keep a valid, explicitly truncated
+      // record instead of dropping the whole audit event on JSON.parse.
+      return { truncated: true, preview: redact(cloned, this.secrets).slice(0, 2000) }
+    }
+  }
+
   /** Open a DSH turn and append the user's message before handing off to OpenCode. */
   beginTurn(turn, userMessage) {
     this.turn = turn
     this.step = 1
-    this.pendingTexts = []
+    this.blockIndexes = new Map()
+    this.pendingBlocks = []
     this.pendingToolCalls = new Map()
     this.pendingToolResults = new Map()
     this.activeToolCalls = new Map()
@@ -344,10 +380,18 @@ export class DshEventProjection {
     return stream
   }
 
-  _pushDelta(delta, turn, step) {
+  _blockIndex(kind, nativeIndex) {
+    const key = kind + ':' + (Number.isSafeInteger(nativeIndex) ? nativeIndex : 0)
+    if (!this.blockIndexes.has(key)) this.blockIndexes.set(key, this.blockIndexes.size)
+    return this.blockIndexes.get(key)
+  }
+
+  _pushDelta(delta, turn, step, kind = 'text', blockIndex = 0) {
     if (typeof delta !== 'string' || delta.length === 0) return
     const stream = this._startStream(turn, step)
-    const chunk = { type: 'text-delta', index: 0, text: delta }
+    const chunk = kind === 'reasoning'
+      ? { type: 'reasoning-delta', index: blockIndex, text: delta }
+      : { type: 'text-delta', index: blockIndex, text: delta }
     const timed = stream.accumulator.push({ time: Date.now(), chunk })
     stream.assembler.push(timed.chunk)
     stream.emit({
@@ -360,26 +404,11 @@ export class DshEventProjection {
     const callId = typeof payload.callId === 'string' && payload.callId.length > 0 ? payload.callId : undefined
     if (callId === undefined || this.pendingToolCalls.has(callId)) return
     const name = typeof payload.toolName === 'string' && payload.toolName.length > 0 ? payload.toolName : 'unknown'
-    let argumentsText = '{}'
-    try {
-      const encoded = JSON.stringify(payload.arguments === undefined ? {} : payload.arguments)
-      if (typeof encoded === 'string') argumentsText = encoded
-    } catch { /* keep {} */ }
-    this.pendingToolCalls.set(callId, { callId, name, arguments: argumentsText })
+    this.pendingToolCalls.set(callId, { callId, name, arguments: stringifyToolArguments(payload.arguments) })
   }
 
   _toolResultRecord(payload, isError) {
-    let text = ''
-    if (Array.isArray(payload.content)) {
-      text = payload.content.map((block) => typeof block?.text === 'string'
-        ? block.text
-        : (typeof block?.type === 'string' ? '[' + block.type + ']' : JSON.stringify(block))).join('')
-    } else if (typeof payload.content === 'string') text = payload.content
-    if (text.length === 0 && isError) {
-      const message = typeof payload.error === 'string' ? payload.error : payload.error?.message
-      if (typeof message === 'string') text = message
-    }
-    return { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') }
+    return projectToolResult(payload, isError)
   }
 
   _appendToolResult(call, result) {
@@ -421,13 +450,17 @@ export class DshEventProjection {
    */
   _commitStream(turn, step) {
     const toolCalls = [...this.pendingToolCalls.values()]
-    if (this.pendingTexts.length === 0 && this.stream === undefined && toolCalls.length === 0) return null
+    if (this.pendingBlocks.length === 0 && this.stream === undefined && toolCalls.length === 0) return null
     const stream = this._startStream(turn, step)
-    const text = this.pendingTexts.join('')
-    if (text.length > 0 && stream.index === 0) this._pushDelta(text, turn, step)
+    if (this.pendingBlocks.length > 0 && stream.index === 0) {
+      this.pendingBlocks.forEach((block, index) => this._pushDelta(block.text, turn, step, block.type, index))
+    }
     const content = []
-    const streamedText = stream.assembler.blocks().map((block) => block.text ?? '').join('')
-    if (streamedText.length > 0) content.push({ type: 'text', text: streamedText })
+    for (const block of stream.assembler.blocks()) {
+      if ((block.type === 'text' || block.type === 'reasoning') && typeof block.text === 'string' && block.text.length > 0) {
+        content.push({ type: block.type, text: block.text })
+      }
+    }
     for (const call of toolCalls) {
       content.push({ type: 'tool-call', id: call.callId, name: call.name, arguments: call.arguments })
     }
@@ -446,7 +479,7 @@ export class DshEventProjection {
       index: stream.index, outcome: { kind: 'committed', eventType: 'assistant/message', seq: event.seq },
     })
     this.stream = undefined
-    this.pendingTexts = []
+    this.pendingBlocks = []
     for (const call of toolCalls) {
       this.session.append('tool/call', { turn, step, callId: call.callId, name: call.name, arguments: call.arguments })
       const early = this.pendingToolResults.get(call.callId)
@@ -480,30 +513,59 @@ export class DshEventProjection {
         this.session.append('step/start', { turn: this.turn, step: this.step })
         return
       case 'agent.message.delta':
-        this._pushDelta(payload.delta, this.turn, this.step)
+        this._pushDelta(payload.delta, this.turn, this.step, 'text', this._blockIndex('text', payload.blockIndex))
         return
       case 'agent.message.completed': {
+        for (const block of (Array.isArray(payload.content) ? payload.content : [])) {
+          if ((block?.type === 'text' || block?.type === 'reasoning') && typeof block.text === 'string' && block.text.length > 0) {
+            this.pendingBlocks.push({ type: block.type, text: block.text })
+          }
+        }
+        return
+      }
+      case 'agent.reasoning.delta':
+        this._pushDelta(payload.delta, this.turn, this.step, 'reasoning', this._blockIndex('reasoning', payload.blockIndex))
+        return
+      case 'agent.reasoning.completed': {
         const text = Array.isArray(payload.content)
-          ? payload.content.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('')
+          ? payload.content.filter((block) => typeof block?.text === 'string').map((block) => block.text).join('')
           : ''
-        if (text.length > 0) this.pendingTexts.push(text)
+        if (text.length > 0) this.pendingBlocks.push({ type: 'reasoning', text })
         return
       }
       case 'tool.started':
       case 'tool.completed':
       case 'tool.failed':
       case 'tool.approval.required':
-      case 'user.question.required':
         if (canonical.type === 'tool.started') this._recordToolStart(payload)
         else if (canonical.type === 'tool.completed') this._recordToolResult(payload, false)
         else if (canonical.type === 'tool.failed') this._recordToolResult(payload, true)
-        this._record(OPENCODE_TOOL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        this._record(OPENCODE_TOOL_RECORD_TYPE, {
+          canonical: canonical.type,
+          native,
+          payload: this._safePayload(payload),
+        })
         return
+      case 'user.question.required': {
+        const safe = this._safePayload(payload)
+        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
+        this._record(OPENCODE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        return
+      }
+      case 'user.question.answered': {
+        const safe = this._safePayload(payload)
+        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
+        this._record(OPENCODE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        return
+      }
       case 'tool.approval.resolved':
-      case 'user.question.answered':
       case 'input.steered':
       case 'execution.interrupted':
-        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: cloneJson(payload) ?? {} })
+        this._record(OPENCODE_CONTROL_RECORD_TYPE, {
+          canonical: canonical.type,
+          native,
+          payload: this._safePayload(payload),
+        })
         return
       case 'agent.error':
         this.dispatch?.emit('agent/error', { turn: this.turn, step: this.step, error: payload.error })
@@ -595,8 +657,13 @@ export class OpenCodeEventAdapter {
   }
 
   ingest(event) {
-    const sessionID = event?.data?.sessionID
-    if (typeof sessionID === 'string' && this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
+    const sessionID = typeof event?.data?.sessionID === 'string'
+      ? event.data.sessionID
+      : (event?.type === 'form.created' && typeof event?.data?.form?.sessionID === 'string'
+        ? event.data.form.sessionID
+        : undefined)
+    if (typeof sessionID !== 'string') return []
+    if (this.nativeSessionId !== null && sessionID !== this.nativeSessionId) return []
     if (event?.type === 'session.step.started') {
       try { this.projection?.beforeNativeStep?.() } catch { /* contained */ }
       this.state.step = this.projection?.step ?? this.state.step

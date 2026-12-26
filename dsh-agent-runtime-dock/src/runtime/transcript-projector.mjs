@@ -5,6 +5,7 @@
 
 export const HOST_TOOL_AUDIT_RECORD_TYPES = Object.freeze([
   'plugin:agent-driver/opencode-raw',
+  'plugin:agent-driver/opencode-tool',
   'plugin:agent-driver/claude-raw',
   'plugin:agent-driver/claude-tool',
   'plugin:agent-driver/control',
@@ -25,6 +26,20 @@ function hostToolAuditRecords(events) {
 }
 
 /** Rebuild conversation transcript: user/assistant messages, tool calls and results, questions. */
+function toolResultOf(data) {
+  if (data.result !== undefined) return data.result
+  const content = data.message !== null && typeof data.message === 'object'
+    ? data.message.content
+    : data.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content.map((block) => typeof block?.text === 'string'
+      ? block.text
+      : (typeof block?.type === 'string' ? '[' + block.type + ']' : JSON.stringify(block))).join('')
+  }
+  return data.message ?? data.content
+}
+
 export function buildTranscriptView(events = []) {
   const messages = []
   const toolCalls = new Map()
@@ -38,7 +53,9 @@ export function buildTranscriptView(events = []) {
     } else if (type === 'assistant/message') {
       messages.push({ seq, role: 'assistant', message: data.message ?? data, id: data.id })
     } else if (type === 'tool/call' || type === 'tool/result') {
-      const callId = data.callId
+      const callId = type === 'tool/result'
+        ? (data.callId ?? data.toolCallId ?? data.message?.toolCallId)
+        : data.callId
       const entry = toolCalls.get(callId) ?? { callId, name: data.name, arguments: data.arguments, seq }
       if (type === 'tool/call') {
         entry.callSeq = seq
@@ -46,8 +63,8 @@ export function buildTranscriptView(events = []) {
         entry.arguments = data.arguments ?? entry.arguments
       } else {
         entry.resultSeq = seq
-        entry.result = data.result ?? data.message ?? data.content
-        entry.isError = Boolean(data.isError)
+        entry.result = toolResultOf(data)
+        entry.isError = Boolean(data.isError ?? data.message?.isError)
       }
       toolCalls.set(callId, entry)
     } else if (type === 'approval/asked' || type === 'approval/decided') {

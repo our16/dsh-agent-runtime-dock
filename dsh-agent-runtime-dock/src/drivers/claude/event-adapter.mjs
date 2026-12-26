@@ -11,6 +11,7 @@
 import { createAssistantMessage, createToolResultMessage, AssistantStreamAccumulator, BlockAssembler } from '@deepseek-ai/dsh-llm'
 import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { normalizeCanonicalEvent, validateCanonicalEvent } from '../../protocol.mjs'
+import { projectToolResult, stringifyToolArguments } from '../../runtime/tool-projection.mjs'
 
 export const CLAUDE_RAW_RECORD_TYPE = 'plugin:agent-driver/claude-raw'
 export const CLAUDE_TOOL_RECORD_TYPE = 'plugin:agent-driver/claude-tool'
@@ -471,26 +472,11 @@ export class ClaudeDshEventProjection {
     const callId = typeof payload.callId === 'string' && payload.callId.length > 0 ? payload.callId : undefined
     if (callId === undefined || this.pendingToolCalls.has(callId)) return
     const name = typeof payload.toolName === 'string' && payload.toolName.length > 0 ? payload.toolName : 'unknown'
-    let argumentsText = '{}'
-    try {
-      const encoded = JSON.stringify(payload.arguments === undefined ? {} : payload.arguments)
-      if (typeof encoded === 'string') argumentsText = encoded
-    } catch { /* keep {} */ }
-    this.pendingToolCalls.set(callId, { callId, name, arguments: argumentsText })
+    this.pendingToolCalls.set(callId, { callId, name, arguments: stringifyToolArguments(payload.arguments) })
   }
 
   _toolResultRecord(payload, isError) {
-    let text = ''
-    if (Array.isArray(payload.content)) {
-      text = payload.content.map((block) => typeof block?.text === 'string'
-        ? block.text
-        : (typeof block?.type === 'string' ? '[' + block.type + ']' : JSON.stringify(block))).join('')
-    } else if (typeof payload.content === 'string') text = payload.content
-    if (text.length === 0 && isError) {
-      const message = typeof payload.error === 'string' ? payload.error : payload.error?.message
-      if (typeof message === 'string') text = message
-    }
-    return { isError, text: text.length > 0 ? text : (isError ? 'Tool failed' : 'Tool completed') }
+    return projectToolResult(payload, isError)
   }
 
   _appendToolResult(call, result) {

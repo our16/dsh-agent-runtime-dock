@@ -77,7 +77,7 @@ export function openCodeCapabilities() {
       uiActivityProjection: true,
     },
     interaction: { steerModes: 'current-turn', questionModes: 'blocking' },
-    transcript: { alignment: 'partial', independentRebuild: true },
+    transcript: { alignment: 'aligned', independentRebuild: true },
     extension: { hostToolBridge: 'full', hooks: 'none', mcpServers: 'none', plugins: 'none' },
   }
 }
