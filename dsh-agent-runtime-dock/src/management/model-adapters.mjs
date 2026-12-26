@@ -21,6 +21,8 @@ import { RuntimeManagementError } from './errors.mjs'
 
 const PARAM_KEYS = Object.freeze(['temperature', 'topP', 'maxTokens', 'contextWindow', 'reasoningEffort'])
 const STANDARD_ENV_VAR = 'DSH_RUNTIME_MODEL_KEY'
+/** Reasoning efforts verified against OpenCode 2.6.7 model variants (O6 spike). */
+export const OPENCODE_REASONING_VARIANTS = Object.freeze(['low', 'high', 'max'])
 
 function fail(code, message, details) {
   throw new RuntimeManagementError(code, message, { details })
@@ -297,12 +299,81 @@ export const claudeModelAdapter = {
 /* OpenCode adapter                                                    */
 /* ------------------------------------------------------------------ */
 
-function opencodeProtocolPackage(endpoint) {
+function opencodeProtocolPackage(endpoint, protocol) {
+  if (protocol === 'anthropic-messages') return '@opencode/ai/providers/anthropic-compatible'
+  if (protocol === 'openai-completions') return '@opencode/ai/providers/openai-compatible'
   const url = parseEndpoint(endpoint)
   if (url === undefined) return undefined
   const pathname = url.pathname.toLowerCase()
   if (pathname.includes('anthropic')) return '@opencode/ai/providers/anthropic-compatible'
   return '@opencode/ai/providers/openai-compatible'
+}
+
+function opencodeAllowedEfforts(config) {
+  const declared = config?.metadata?.reasoningEfforts
+  if (Array.isArray(declared) && declared.length > 0) {
+    return OPENCODE_REASONING_VARIANTS.filter((effort) => declared.includes(effort))
+  }
+  return [...OPENCODE_REASONING_VARIANTS]
+}
+
+function opencodeReasoningCompatibility(config, base) {
+  const effort = config?.parameters?.reasoningEffort
+  if (effort === undefined) return base
+  const allowed = opencodeAllowedEfforts(config)
+  if (allowed.includes(effort)) return base
+  const message = `unsupported OpenCode reasoningEffort "${String(effort)}"; supported values: ${allowed.length > 0 ? allowed.join(', ') : '(none)'}`
+  return {
+    ...base,
+    compatible: false,
+    checks: [...base.checks, { id: 'reasoningEffort', ok: false, message }],
+    reasons: [...base.reasons, { code: 'CHECK_REASONING_EFFORT', message }],
+  }
+}
+
+/** Shared OpenCode provider model entry (O6 variants + limit) for the bound and catalog models. */
+function openCodeModelEntry({ modelId, metadata, parameters, variants }) {
+  return {
+    name: metadata?.modelName ?? modelId,
+    ...(variants.length === 0 ? {} : { variants }),
+    ...(parameters?.contextWindow === undefined && parameters?.maxTokens === undefined ? {} : {
+      limit: {
+        ...(parameters?.contextWindow === undefined ? {} : { context: parameters.contextWindow }),
+        ...(parameters?.maxTokens === undefined ? {} : { output: parameters.maxTokens }),
+      },
+    }),
+  }
+}
+
+/**
+ * Optional multi-model catalog (O5). Only entries that explicitly belong to the
+ * same provider route (provider/endpoint/secretRef/provider package) may join
+ * the generated host config; missing fields are accepted because the caller
+ * selected them for this provider. Model entries carry only name/limit/variants
+ * and never introduce another credential source. Default (no catalog) is a no-op.
+ */
+function openCodeCatalogModels(config, { providerKey, packageName, modelCatalog }) {
+  if (!Array.isArray(modelCatalog) || modelCatalog.length === 0) return []
+  const secretRef = config.credentials?.secretRef
+  const seen = new Set([config.modelId])
+  const entries = []
+  for (const item of modelCatalog) {
+    if (!isPlainObject(item)) continue
+    const modelId = item.modelId ?? item.id
+    if (!safeModelId(modelId) || seen.has(modelId)) continue
+    if (item.providerId !== undefined && item.providerId !== config.providerId) continue
+    if (item.providerKey !== undefined && item.providerKey !== providerKey) continue
+    if (item.endpoint !== undefined && item.endpoint !== config.endpoint) continue
+    if (item.secretRef !== undefined && item.secretRef !== secretRef) continue
+    if (item.package !== undefined && item.package !== packageName) continue
+    seen.add(modelId)
+    entries.push({
+      modelId,
+      metadata: { modelName: isPlainObject(item.metadata) ? (item.metadata.modelName ?? item.metadata.name) : undefined },
+      parameters: isPlainObject(item.parameters) ? item.parameters : {},
+    })
+  }
+  return entries
 }
 
 export const openCodeModelAdapter = {
@@ -316,7 +387,7 @@ export const openCodeModelAdapter = {
   verified: true,
   testedVersions: ['2.6.7'],
   runtimeModes: ['cli', 'server'],
-  supportedProviders: ['deepseek-official', 'openai', 'anthropic', 'opencode'],
+  supportedProviders: ['deepseek-official', 'openai', 'anthropic', 'opencode', 'opencode-go'],
   acceptsCustomProviders: true,
   requiresEndpoint: true,
   requiresCredential: true,
@@ -333,7 +404,7 @@ export const openCodeModelAdapter = {
     topP: { support: 'unsupported' },
     maxTokens: { support: 'mapped', target: 'provider model limit.output' },
     contextWindow: { support: 'mapped', target: 'provider model limit.context' },
-    reasoningEffort: { support: 'unsupported' },
+    reasoningEffort: { support: 'mapped', target: 'model.variants[id].settings.(reasoningEffort|effort)' },
   },
   credentialInjection: {
     mode: 'env+config-ref',
@@ -344,15 +415,13 @@ export const openCodeModelAdapter = {
     const compatibility = openCodeModelAdapter.checkCompatibility(config, options)
     if (!compatibility.compatible) fail('MODEL_INCOMPATIBLE', 'OpenCode adapter is not compatible with this model config', { compatibility })
     const providerKey = sanitizeProviderKey(config.providerId)
-    const packageName = opencodeProtocolPackage(config.endpoint)
-    const modelEntry = {
-      name: config.metadata?.modelName ?? config.modelId,
-      ...(config.parameters?.contextWindow === undefined && config.parameters?.maxTokens === undefined ? {} : {
-        limit: {
-          ...(config.parameters?.contextWindow === undefined ? {} : { context: config.parameters.contextWindow }),
-          ...(config.parameters?.maxTokens === undefined ? {} : { output: config.parameters.maxTokens }),
-        },
-      }),
+    const packageName = opencodeProtocolPackage(config.endpoint, config.metadata?.protocol)
+    const variantSettingsKey = packageName === '@opencode/ai/providers/anthropic-compatible' ? 'effort' : 'reasoningEffort'
+    const variants = opencodeAllowedEfforts(config).map((id) => ({ id, settings: { [variantSettingsKey]: id } }))
+    const modelEntry = openCodeModelEntry({ modelId: config.modelId, metadata: config.metadata, parameters: config.parameters, variants })
+    const models = { [config.modelId]: modelEntry }
+    for (const item of openCodeCatalogModels(config, { providerKey, packageName, modelCatalog: options.modelCatalog })) {
+      models[item.modelId] = openCodeModelEntry({ modelId: item.modelId, metadata: item.metadata, parameters: item.parameters, variants })
     }
     return {
       $schema: 'https://opencode.ai/config.json',
@@ -363,13 +432,13 @@ export const openCodeModelAdapter = {
           env: [STANDARD_ENV_VAR],
           package: packageName,
           settings: { baseURL: config.endpoint },
-          models: { [config.modelId]: modelEntry },
+          models,
         },
       },
     }
   },
   checkCompatibility(config, options) {
-    return checkBase(openCodeModelAdapter, config, options)
+    return opencodeReasoningCompatibility(config, checkBase(openCodeModelAdapter, config, options))
   },
   /**
    * In-memory config for the embedded `@opencode/sdk` host. Unlike the child
@@ -394,10 +463,18 @@ export const openCodeModelAdapter = {
     const content = JSON.stringify(generated)
     const safeGenerated = openCodeModelAdapter.ensureConfig(config, options)
     const params = summarizeParameters(openCodeModelAdapter, config)
+    // Safe catalog projection of what was actually written to the host config
+    // (O5): model ids + variant allowlists only, never the transient apiKey.
+    const catalog = Object.entries(safeGenerated.providers[providerKey]?.models ?? {}).map(([modelId, entry]) => ({
+      modelId,
+      variantIds: Array.isArray(entry?.variants) ? entry.variants.map((variant) => variant.id) : [],
+    }))
     return {
       content,
       generatedConfig: safeGenerated,
       modelRef: safeGenerated.model,
+      catalog,
+      catalogModelIds: catalog.map((item) => item.modelId),
       appliedParameters: params.applied,
       unsupportedParameters: params.unsupported,
       warnings: compatibility.adapterVerified ? [] : [compatibility.unverifiedReason],
@@ -461,7 +538,7 @@ export const openCodeModelAdapter = {
       runtimeModes: ['cli', 'server'], supportedProviders: [...this.supportedProviders], acceptsCustomProviders: true,
       requiresEndpoint: true, requiresCredential: true, credentialInjection: { ...this.credentialInjection },
       parameters: JSON.parse(JSON.stringify(this.parameters)), capabilities: { ...this.capabilities },
-      endpointRule: 'any http(s) endpoint; /anthropic paths select anthropic-compatible provider package, otherwise openai-compatible',
+      endpointRule: 'any http(s) endpoint; Anthropic Messages protocol (/anthropic path or catalog protocol) selects anthropic-compatible, otherwise openai-compatible',
     }
   },
 }

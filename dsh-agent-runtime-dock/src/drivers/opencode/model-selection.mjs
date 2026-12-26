@@ -5,9 +5,15 @@
  * durable `model/selection` event synchronously and never mutates the live
  * OpenCode runtime. Validation, compatibility and runtime switching happen at
  * the next-turn preflight in `OpenCodeSessionRuntime.prepareTurn()`.
+ *
+ * 1.4 O1: restored controllers derive `current()` only from the latest
+ * committed Model Binding; historical uncommitted `model/selection` records
+ * are ignored on restore. In-process selections stay live in memory so a
+ * failed switch can be retried on the next turn.
  */
 
 import { openCodeError } from './errors.mjs'
+import { summarizeModelBinding } from '../../management/model-switch.mjs'
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -95,22 +101,17 @@ export function openCodeSelectionMatchesBinding(bindingOrModel, selection) {
 
 /** Safe non-sensitive binding summary for Link/snapshot diagnostics. */
 export function summarizeOpenCodeModelBinding(bindingOrModel) {
-  const model = bindingOrModel?.model ?? bindingOrModel
-  if (!isPlainObject(model) || typeof model.providerId !== 'string' || typeof model.modelId !== 'string') return undefined
-  const reasoningEffort = model.parameters?.reasoningEffort ?? model.metadata?.reasoningEffort
-  return {
-    providerId: model.providerId,
-    modelId: model.modelId,
-    ...(typeof reasoningEffort === 'string' && reasoningEffort.length > 0 ? { reasoningEffort } : {}),
-    ...(typeof model.source?.revision === 'string' && model.source.revision.length > 0 ? { revision: model.source.revision } : {}),
-    ...(typeof model.credentials?.secretRef === 'string' ? { secretRef: model.credentials.secretRef } : {}),
-  }
+  // OpenCode summaries include the safe config fingerprint so a refresh with the
+  // same selection but changed endpoint/parameters is observable in Link/snapshot.
+  return summarizeModelBinding(bindingOrModel)
 }
 
 export class OpenCodeModelSelectionController {
   constructor(options) {
     this.facade = options.facade
     this.initialSelection = options.initialSelection === undefined ? undefined : normalizeSelection(options.initialSelection)
+    this.liveSelection = undefined
+    this.liveSelectionSet = false
   }
 
   _recordedSelection() {
@@ -122,16 +123,22 @@ export class OpenCodeModelSelectionController {
     return undefined
   }
 
-  current() {
+  /** Read-only diagnostic: a recorded selection differs from the restored binding and is ignored. */
+  get ignoredPendingSelection() {
+    if (this.liveSelectionSet) return false
     const recorded = this._recordedSelection()
-    const selected = recorded ?? this.initialSelection
+    return recorded !== undefined && !sameSelection(recorded, this.initialSelection)
+  }
+
+  current() {
+    const selected = this.liveSelectionSet ? this.liveSelection : this.initialSelection
     return selected === undefined ? undefined : { ...selected }
   }
 
   select(selection) {
     const normalized = normalizeSelection(selection)
-    const recorded = this._recordedSelection()
-    if (recorded !== undefined && sameSelection(recorded, normalized)) return
+    if (!this.liveSelectionSet && sameSelection(this.initialSelection, normalized)) return
+    if (this.liveSelectionSet && sameSelection(this.liveSelection, normalized)) return
     try {
       this.facade.session.append('model/selection', { ...normalized })
     } catch (error) {
@@ -141,5 +148,17 @@ export class OpenCodeModelSelectionController {
         { details: { causeCode: 'MODEL_SELECTION_RECORD_FAILED' } },
       )
     }
+    this.liveSelection = { ...normalized }
+    this.liveSelectionSet = true
+  }
+
+  /** Driver-internal: adopt a refreshed committed binding as the new baseline. */
+  adoptBindingSelection(selection) {
+    const next = selection === undefined ? undefined : normalizeSelection(selection)
+    if (this.liveSelectionSet && sameSelection(this.liveSelection, this.initialSelection)) {
+      this.liveSelectionSet = false
+      this.liveSelection = undefined
+    }
+    this.initialSelection = next
   }
 }

@@ -667,6 +667,7 @@ export class ClaudeSessionRuntime extends StandardDriverRuntime {
       observedVersion: this.ctx.observedVersion,
       observedModel: this.ctx.observedModel,
       modelBinding: summarizeClaudeModelBinding(this.ctx.modelBinding) ?? null,
+      ...(this.ctx.facade?.model?.ignoredPendingSelection === true ? { ignoredPendingSelection: true } : {}),
       steerSeq: this.steerSeq,
       interactions: [...this.interactions.values()].map((entry) => ({ ...entry })),
     }

@@ -43,10 +43,15 @@ export function openCodeCapabilities() {
     },
     permissions: {
       approval: true,
-      // OpenCode native ocCallId is unavailable (host-tool-bridge records
-      // ocCallId:null / ocCallIdBinding:'unavailable'); DSH internal dshCallId
-      // correlation must not be claimed as native Id correlation.
-      callIdCorrelation: false,
+      // O9 (GO, scoped): only *native* tool calls / native approvals are
+      // correlated. OpenCode propagates the provider tool-call id through
+      // session.tool.* (`data.id`) and permission.asked.source.id, so DSH
+      // tool/call.callId, tool/result.message.toolCallId, assistant tool-call.id
+      // and approval/asked.callId all equal the native call id. MCP Host Tools
+      // remain NOT correlated: the MCP tools/call payload has no native id, so
+      // host-tool-bridge keeps ocCallId:null / ocCallIdBinding:'unavailable'
+      // with an independent dshCallId (no name/FIFO matching).
+      callIdCorrelation: true,
       policyMapping: true,
       userQuestions: true,
     },
@@ -59,13 +64,16 @@ export function openCodeCapabilities() {
     models: {
       selection: true,
       dynamicDirectory: false,
-      effort: false,
+      // O6: reasoningEffort maps to OpenCode model variants (low/high/max)
+      // on create, switch and restore.
+      effort: true,
     },
     lifecycle: {
       interrupt: true,
       steer: true,
+      inject: true,
       followupQueue: true,
-      maintenance: false,
+      maintenance: true,
       cancelOnDispose: true,
     },
     native: {

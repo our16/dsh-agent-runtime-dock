@@ -15,6 +15,7 @@ import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { buildSpawnSpec } from './cli-discovery.mjs'
 import { RuntimeManagementError } from './errors.mjs'
+import { DEFAULT_GC_TTL_MS, runStartupGc, writeOwnershipMarker } from './state-gc.mjs'
 
 const CHILD_ENV_ALLOWLIST = Object.freeze([
   'PATH', 'Path', 'PATHEXT', 'ComSpec', 'COMSPEC',
@@ -125,16 +126,42 @@ export class RuntimeLauncher {
     this.killTree = options.killTree ?? ((child) => killProcessTree(child, { platform: this.platform }))
     this.now = options.now ?? Date.now
     this.maxCaptureBytes = options.maxCaptureBytes ?? 1024 * 1024
+    this.gcTtlMs = options.gcTtlMs ?? DEFAULT_GC_TTL_MS
+    this.isProcessAlive = options.isProcessAlive
     this.active = new Set()
     this.tempDirs = new Set()
   }
 
-  createTempDir() {
+  createTempDir(options = {}) {
     fs.mkdirSync(this.tempRoot, { recursive: true })
     const dir = fs.mkdtempSync(path.join(this.tempRoot, 'dsh-runtime-launch-'))
     try { fs.chmodSync(dir, 0o700) } catch { /* Windows */ }
+    // Ownership marker for crash/abnormal-exit GC: plugin name, pid, creation
+    // time, and an optional one-way session id digest (never the raw id/secret).
+    try {
+      writeOwnershipMarker(dir, {
+        pid: process.pid,
+        createdAt: this.now(),
+        sessionId: options?.sessionId ?? options?.ownerSessionId ?? options?.dshSessionId,
+      })
+    } catch { /* marker is best-effort; normal exit cleanup still removes the dir */ }
     this.tempDirs.add(dir)
     return dir
+  }
+
+  /** Startup GC for stale launch temp dirs and OpenCode state dirs (best-effort). */
+  async startupGc(options = {}) {
+    const { stateRoot, tempRoot, ttlMs, isProcessAlive, ...rest } = options
+    const ownerAlive = isProcessAlive ?? this.isProcessAlive
+    return runStartupGc({
+      ...rest,
+      tempRoot: tempRoot ?? this.tempRoot,
+      stateRoot,
+      ttlMs: ttlMs ?? this.gcTtlMs,
+      now: this.now,
+      ...(ownerAlive === undefined ? {} : { isProcessAlive: ownerAlive }),
+      skipTempDirs: [...(rest.skipTempDirs ?? []), ...this.tempDirs],
+    })
   }
 
   cleanupSpec(spec) {
@@ -168,7 +195,12 @@ export class RuntimeLauncher {
       fail('CLI_NOT_FOUND', 'Runtime launcher has no executable path')
     }
     let tempDir
-    if (adapter?.requiresTempDir === true) tempDir = this.createTempDir()
+    if (adapter?.requiresTempDir === true) {
+      tempDir = this.createTempDir({
+        sessionId: input.sessionId ?? input.ownerSessionId ?? input.dshSessionId,
+        runtimeId,
+      })
+    }
     let launch
     try {
       launch = adapter.buildLaunchConfig(modelConfig, {

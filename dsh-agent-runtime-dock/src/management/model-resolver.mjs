@@ -10,6 +10,7 @@
 
 import { createHash } from 'node:crypto'
 import { RuntimeManagementError } from './errors.mjs'
+import { importPiAiModels } from '../dsh-packages.mjs'
 
 export const RESOLVED_MODEL_VERSION = 1
 const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -54,6 +55,30 @@ function stableStringify(value) {
 
 function frozenCopy(value) {
   return JSON.parse(JSON.stringify(value))
+}
+
+function catalogModelDescriptor(catalog, providerId, modelId) {
+  if (!isPlainObject(catalog)) return undefined
+  const providers = isPlainObject(catalog.MODELS) ? catalog.MODELS : catalog
+  const provider = providers[providerId]
+  if (!isPlainObject(provider)) return undefined
+  const entry = provider[modelId]
+  if (!isPlainObject(entry)) return undefined
+  const baseUrl = typeof entry.baseUrl === 'string' && entry.baseUrl.length > 0 ? entry.baseUrl : undefined
+  const api = typeof entry.api === 'string' && entry.api.length > 0 ? entry.api : undefined
+  if (baseUrl === undefined && api === undefined) return undefined
+  return { baseUrl, api }
+}
+
+function reasoningEffortIds(modelInfo) {
+  const efforts = modelInfo?.reasoning?.efforts
+  if (!Array.isArray(efforts)) return undefined
+  const ids = []
+  for (const effort of efforts) {
+    const id = typeof effort === 'string' ? effort : (isPlainObject(effort) && typeof effort.id === 'string' ? effort.id : undefined)
+    if (typeof id === 'string' && id.length > 0 && !ids.includes(id)) ids.push(id)
+  }
+  return ids.length > 0 ? ids : undefined
 }
 
 /** Host adapter over the real DSH 0.3 services, with no static DSH imports. */
@@ -169,6 +194,26 @@ export class RuntimeModelResolver {
     if (options?.source === undefined) throw new TypeError('RuntimeModelResolver requires a model source')
     this.source = options.source
     this.now = options.now ?? Date.now
+    // Injectable catalog/loader for tests; production loads the installed pi-ai
+    // catalog lazily on first resolution.
+    this.piAiCatalog = options?.piAiCatalog
+    this.loadPiAiCatalog = options?.loadPiAiCatalog
+    this._piAiCatalogLoaded = false
+    this._piAiCatalogValue = undefined
+  }
+
+  async _resolvePiAiCatalog() {
+    if (this._piAiCatalogLoaded) return this._piAiCatalogValue
+    this._piAiCatalogLoaded = true
+    try {
+      if (typeof this.piAiCatalog === 'function') this._piAiCatalogValue = await this.piAiCatalog()
+      else if (this.piAiCatalog !== undefined) this._piAiCatalogValue = this.piAiCatalog
+      else if (typeof this.loadPiAiCatalog === 'function') this._piAiCatalogValue = await this.loadPiAiCatalog()
+      else this._piAiCatalogValue = await importPiAiModels()
+    } catch {
+      this._piAiCatalogValue = undefined
+    }
+    return this._piAiCatalogValue
   }
 
   async _resolveProviderContext(providerId) {
@@ -243,7 +288,11 @@ export class RuntimeModelResolver {
     }
 
     const { entry, profile, descriptor } = await this._resolveProviderContext(providerId)
-    const endpoint = this._resolveEndpoint({ entry, profile, providerId })
+    const catalogModel = catalogModelDescriptor(await this._resolvePiAiCatalog(), providerId, modelId)
+    // Existing DSH/profile/env/default sources stay authoritative; the pi-ai
+    // per-model catalog is only a fallback for providers without a default.
+    const endpoint = this._resolveEndpoint({ entry, profile, providerId }) ?? catalogModel?.baseUrl
+    const protocol = catalogModel?.api
     const secretRef = this._resolveSecretRef(profile)
     const credential = await this.source.credentialStatus?.(secretRef)
       ?? { secretRef, configured: false, available: false }
@@ -256,6 +305,7 @@ export class RuntimeModelResolver {
     if (typeof selection.reasoningEffort === 'string' && selection.reasoningEffort.length > 0) {
       parameters.reasoningEffort = selection.reasoningEffort
     }
+    const reasoningEfforts = reasoningEffortIds(modelInfo)
 
     const settingsPath = entry?.settingsPath ?? []
     const configId = entry === undefined
@@ -273,6 +323,8 @@ export class RuntimeModelResolver {
         settingsRevision,
         modelName: modelInfo?.name,
         inputModalities: modelInfo?.inputModalities,
+        ...(protocol === undefined ? {} : { protocol }),
+        ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
       }))
       .digest('hex')
       .slice(0, 16)
@@ -302,6 +354,8 @@ export class RuntimeModelResolver {
         ...(Array.isArray(modelInfo?.inputModalities) ? { inputModalities: [...modelInfo.inputModalities] } : {}),
         ...(entry?.nativeAuth === undefined ? {} : { providerNativeAuth: true }),
         ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        ...(protocol === undefined ? {} : { protocol }),
+        ...(reasoningEfforts === undefined ? {} : { reasoningEfforts }),
       },
     }
     return Object.freeze(frozenCopy(resolved))

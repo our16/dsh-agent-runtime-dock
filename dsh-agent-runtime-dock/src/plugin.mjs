@@ -117,17 +117,41 @@ export async function apply(ctx, config = {}) {
     })
     dock.management = manager
     const openCodeDriverId = config.openCode?.driverId ?? 'opencode'
+    const openCodeStateRoot = stateFile === undefined ? undefined : path.join(path.dirname(stateFile), 'opencode-sessions')
     openCodeDriver = createOpenCodeDriver({
       manager,
       loopCtx: ctx,
       driverId: openCodeDriverId,
       runtimeId: 'opencode',
-      stateRoot: stateFile === undefined ? undefined : path.join(path.dirname(stateFile), 'opencode-sessions'),
+      stateRoot: openCodeStateRoot,
       approvalTimeoutMs: config.openCode?.approvalTimeoutMs,
       maxParallelToolCalls: config.openCode?.maxParallelToolCalls ?? config.maxParallelToolCalls ?? 1,
     })
     dock.registerDriver(openCodeDriver)
     ctx.effect(() => () => openCodeDriver.dispose(), 'agentRuntimeDock.openCodeDriver.dispose()')
+    // Startup GC (O8): remove only plugin-owned stale launch temp dirs and
+    // OpenCode state leftovers; live/valid sessions and unmarked dirs are kept.
+    // Under node:test the default is disabled so tests never touch real user
+    // dirs unless they opt in with an isolated gc.tempRoot; production runs it.
+    const gcConfig = managementConfig.gc ?? {}
+    const gcEnabled = gcConfig.enabled === true || (gcConfig.enabled !== false && process.env.NODE_TEST_CONTEXT === undefined)
+    if (gcEnabled) {
+      try {
+        await manager.launcher.startupGc({
+          tempRoot: typeof gcConfig.tempRoot === 'string' && gcConfig.tempRoot.length > 0 ? gcConfig.tempRoot : manager.launcher.tempRoot,
+          stateRoot: openCodeStateRoot,
+          ...(gcConfig.ttlMs === undefined ? {} : { ttlMs: gcConfig.ttlMs }),
+          isSessionReferenced: (sessionId) => {
+            try {
+              if (dock.liveHandles?.has?.(sessionId)) return true
+              if (ctx.agents?.get?.(sessionId) !== undefined) return true
+              if (ctx.sessions?.get?.(sessionId) !== undefined) return true
+              return false
+            } catch { return true }
+          },
+        })
+      } catch { /* best-effort startup GC must never break plugin startup */ }
+    }
     const claudeDriverId = config.claude?.driverId ?? 'claude'
     claudeDriver = createClaudeDriver({
       manager,

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import {
-  buildUiState, createAgentRuntimeDockUiApi, persistUiConfig, readUiConfig, seedDockFromUiConfig,
+  buildUiApiErrorHint, buildUiState, createAgentRuntimeDockUiApi, persistUiConfig, readUiConfig, seedDockFromUiConfig,
   setUiDefaultDriver, setUiSessionDriver, UI_API_PREFIX, uiConfigPathFromStateFile, writeUiConfig,
 } from '../../src/management/ui-api.mjs'
 
@@ -231,6 +231,114 @@ test('ui-api: cold historical sessions stay locked and reject driver selection b
   })
   assert.equal(refused.status, 409)
   assert.equal(refused.body.error.code, 'DRIVER_SWITCH_FORBIDDEN')
+  assert.match(refused.body.error.hint, /空白新会话/)
+  assert.equal(refused.body.error.details.hint, refused.body.error.hint)
   assert.equal(dock.getSelectedDriver('history-1'), undefined)
   assert.equal(readUiConfig(configPath).sessionDrivers, undefined)
+})
+
+test('ui-api: hint builder explains model incompatibility, endpoint, parameters, credentials and lock errors', () => {
+  const claudeIncompatible = Object.assign(
+    new Error('DSH model opencode-go/deepseek-v4.1-flash is not compatible with the Claude runtime'),
+    {
+      code: 'CLAUDE_MODEL_BINDING_FAILED',
+      details: { causeCode: 'MODEL_INCOMPATIBLE', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', reasons: ['CHECK_ENDPOINT'] },
+    },
+  )
+  const claudeHint = buildUiApiErrorHint(claudeIncompatible)
+  for (const token of ['Claude Code', 'Anthropic', 'deepseek-official', 'opencode-go', 'minimax-m3', '不兼容', 'dsh']) {
+    assert.ok(claudeHint.includes(token), 'missing Claude hint token ' + token + ': ' + claudeHint)
+  }
+
+  const opencodeParameters = Object.assign(
+    new Error('DSH model opencode-go/deepseek-v4.1-flash is not compatible with the opencode runtime'),
+    {
+      code: 'MODEL_INCOMPATIBLE',
+      details: {
+        sessionId: 's-1',
+        binding: {
+          driverId: 'opencode', runtimeId: 'opencode',
+          model: {
+            providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', endpoint: 'https://opencode.ai/inference/go/openai/v1',
+            parameters: { reasoningEffort: 'medium' },
+            metadata: { protocol: 'openai-completions', reasoningEfforts: ['low', 'high', 'max'] },
+            credentials: { source: 'dsh', secretRef: 'OPENCODE_GO_API_KEY', configured: true },
+          },
+        },
+        compatibility: { compatible: false, reasons: [{ code: 'CHECK_PARAMETERS', message: 'unsupported model parameters: reasoningEffort' }], unsupportedParameters: ['reasoningEffort'] },
+      },
+    },
+  )
+  const parameterHint = buildUiApiErrorHint(opencodeParameters)
+  for (const token of ['OpenCode', 'reasoningEffort', 'medium', 'dsh', '模型选择器']) {
+    assert.ok(parameterHint.includes(token), 'missing parameter hint token ' + token + ': ' + parameterHint)
+  }
+
+  const opencodeEndpoint = Object.assign(new Error('DSH model is not compatible with the opencode runtime'), {
+    code: 'MODEL_INCOMPATIBLE',
+    details: {
+      binding: { driverId: 'opencode', model: { providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', metadata: { protocol: 'openai-completions' }, credentials: { secretRef: 'OPENCODE_GO_API_KEY' } } },
+      compatibility: { reasons: [{ code: 'CHECK_ENDPOINT', message: 'a valid http(s) endpoint is required' }] },
+    },
+  })
+  const endpointHint = buildUiApiErrorHint(opencodeEndpoint)
+  assert.match(endpointHint, /无法为当前 DSH 模型 opencode-go\/deepseek-v4\.1-flash 解析可用的 endpoint/)
+  assert.match(endpointHint, /OpenAI Completions/)
+  assert.match(endpointHint, /dsh/)
+
+  const secretValue = 'sk-ui-hint-never-leak-123456'
+  const credential = Object.assign(new Error('Claude Model Binding could not resolve DSH model config'), {
+    code: 'CLAUDE_MODEL_BINDING_FAILED',
+    secretValue,
+    details: { causeCode: 'MODEL_SECRET_UNAVAILABLE', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', secretRef: 'OPENCODE_GO_API_KEY', debug: secretValue },
+  })
+  const credentialHint = buildUiApiErrorHint(credential)
+  for (const token of ['凭证', 'OPENCODE_GO_API_KEY', 'DSH 设置', 'API Key']) {
+    assert.ok(credentialHint.includes(token), 'missing credential hint token ' + token + ': ' + credentialHint)
+  }
+  assert.equal(credentialHint.includes(secretValue), false)
+
+  const forbidden = Object.assign(new Error('Session is not blank and cannot switch'), { code: 'DRIVER_SWITCH_FORBIDDEN', details: { blank: false, driverId: 'claude' } })
+  assert.match(buildUiApiErrorHint(forbidden), /空白新会话/)
+  const opencodeCredential = Object.assign(new Error('DSH credential is not configured for opencode-go/deepseek-v4.1-flash'), { code: 'OPENCODE_MODEL_BINDING_FAILED', details: { secretRef: 'OPENCODE_GO_API_KEY' } })
+  const opencodeCredentialHint = buildUiApiErrorHint(opencodeCredential)
+  assert.match(opencodeCredentialHint, /OPENCODE_GO_API_KEY/)
+  assert.match(opencodeCredentialHint, /DSH 设置/)
+  const unverified = Object.assign(new Error('OpenCode adapter/version is not verified; refusing to launch'), { code: 'OPENCODE_MODEL_BINDING_FAILED', details: { version: '2.7.0' } })
+  assert.match(buildUiApiErrorHint(unverified), /已验证版本/)
+  const unknown = Object.assign(new Error('driver unavailable'), { code: 'DRIVER_UNKNOWN' })
+  assert.match(buildUiApiErrorHint(unknown), /刷新页面/)
+  assert.match(buildUiApiErrorHint(new Error('unexpected failure')), /dsh/)
+})
+
+test('ui-api: failed rebind HTTP response carries a readable hint, preserves details and never adds secret values', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  dock.bind('s-1', 'native')
+  const secretValue = 'sk-rebind-secret-123456'
+  const failure = Object.assign(new Error('DRIVER_CREATE_FAILED: model binding rejected'), {
+    code: 'CLAUDE_MODEL_BINDING_FAILED',
+    secretValue,
+    details: { causeCode: 'MODEL_INCOMPATIBLE', providerId: 'opencode-go', modelId: 'deepseek-v4.1-flash', reasons: ['CHECK_ENDPOINT'] },
+  })
+  const handler = createAgentRuntimeDockUiApi({
+    dock,
+    configPath,
+    isBlank: async () => true,
+    rebind: async () => { throw failure },
+  })
+  const result = await invoke(handler, {
+    method: 'POST',
+    url: UI_API_PREFIX + '/session-driver',
+    body: { sessionId: 's-1', driverId: 'claude' },
+  })
+  assert.equal(result.status, 500)
+  assert.equal(result.body.error.code, 'CLAUDE_MODEL_BINDING_FAILED')
+  assert.match(result.body.error.hint, /Claude Code/)
+  assert.equal(result.body.error.details.causeCode, 'MODEL_INCOMPATIBLE')
+  assert.deepEqual(result.body.error.details.reasons, ['CHECK_ENDPOINT'])
+  assert.equal(result.body.error.details.hint, result.body.error.hint)
+  assert.equal(JSON.stringify(result.body).includes(secretValue), false)
+  assert.equal(dock.getBinding('s-1'), 'native')
+  assert.equal(dock.getSelectedDriver('s-1'), undefined)
 })

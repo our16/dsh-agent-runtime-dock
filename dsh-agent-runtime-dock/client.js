@@ -35,6 +35,9 @@ window.__ModuleLoader__.load({
       if (!res.ok) {
         const error = new Error((payload && payload.error && payload.error.message) || ('HTTP ' + res.status))
         error.code = payload && payload.error && payload.error.code
+        const errorInfo = payload && payload.error
+        const hint = errorInfo && (errorInfo.hint || (errorInfo.details && errorInfo.details.hint))
+        if (typeof hint === 'string' && hint.length > 0) error.hint = hint
         throw error
       }
       return payload
@@ -43,14 +46,24 @@ window.__ModuleLoader__.load({
     function useUiState(sessionId) {
       const [state, setState] = useState(null)
       const [error, setError] = useState('')
+      const [hint, setHint] = useState('')
       const [busy, setBusy] = useState(false)
+      const errorSourceRef = React.useRef('')
       const load = useCallback(async () => {
         try {
           const query = sessionId ? '?sessionId=' + encodeURIComponent(sessionId) : ''
           const next = await callApi('state' + query)
           setState(next)
-          setError('')
-        } catch (cause) { setError(String((cause && cause.message) || cause)) }
+          if (errorSourceRef.current !== 'mutate') {
+            errorSourceRef.current = ''
+            setError('')
+            setHint('')
+          }
+        } catch (cause) {
+          errorSourceRef.current = 'load'
+          setError(String((cause && cause.message) || cause))
+          setHint(typeof (cause && cause.hint) === 'string' ? cause.hint : '')
+        }
       }, [sessionId])
       useEffect(() => { void load() }, [load])
       const mutate = useCallback(async (sub, body) => {
@@ -58,11 +71,22 @@ window.__ModuleLoader__.load({
         try {
           const next = await callApi(sub, { method: 'POST', body: JSON.stringify(body) })
           setState(next)
+          errorSourceRef.current = ''
           setError('')
-        } catch (cause) { setError(String((cause && cause.message) || cause)) }
+          setHint('')
+        } catch (cause) {
+          errorSourceRef.current = 'mutate'
+          setError(String((cause && cause.message) || cause))
+          setHint(typeof (cause && cause.hint) === 'string' ? cause.hint : '')
+        }
         finally { setBusy(false) }
       }, [])
-      return { state, error, busy, load, mutate }
+      const dismissError = useCallback(() => {
+        errorSourceRef.current = ''
+        setError('')
+        setHint('')
+      }, [])
+      return { state, error, hint, busy, load, mutate, dismissError }
     }
 
     const styles = {
@@ -70,6 +94,13 @@ window.__ModuleLoader__.load({
       h2: { margin: 0, fontSize: '16px', fontWeight: 600 },
       p: { margin: 0, opacity: 0.7, lineHeight: 1.55 },
       error: { color: '#d94848', whiteSpace: 'pre-wrap', fontSize: '12px' },
+      tip: { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '7px 10px', borderRadius: '8px', border: '1px solid rgba(217,72,72,0.45)', background: 'rgba(217,72,72,0.12)', color: '#ffb4b4', fontSize: '12px', lineHeight: 1.5 },
+      tipText: { flex: '1 1 auto', minWidth: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
+      tipDetail: { display: 'block', opacity: 0.78, fontSize: '11px', marginTop: '2px' },
+      tipClose: { flex: '0 0 auto', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '14px', lineHeight: 1, padding: '0 2px', cursor: 'pointer' },
+      chipTip: { display: 'inline-flex', alignItems: 'flex-start', gap: '4px', maxWidth: '340px', marginLeft: '4px', padding: '2px 6px', borderRadius: '5px', border: '1px solid rgba(217,72,72,0.45)', background: 'rgba(217,72,72,0.12)', color: '#ffb4b4', fontSize: '11px', lineHeight: 1.4, whiteSpace: 'normal', textAlign: 'left', verticalAlign: 'middle' },
+      chipTipText: { flex: '1 1 auto', minWidth: 0, whiteSpace: 'normal', wordBreak: 'break-word' },
+      chipTipClose: { flex: '0 0 auto', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', fontSize: '12px', lineHeight: 1, padding: '0', cursor: 'pointer' },
       muted: { opacity: 0.65, fontSize: '12px' },
       section: { display: 'flex', flexDirection: 'column', border: '1px solid rgba(128,128,128,0.22)', borderRadius: '10px', background: 'rgba(128,128,128,0.04)', overflow: 'hidden' },
       sectionHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '10px 14px 4px' },
@@ -109,9 +140,11 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsSection() {
-      const { state, error, busy, load, mutate } = useUiState(undefined)
+      const { state, error, hint, busy, load, mutate, dismissError } = useUiState(undefined)
       if (state === null) {
-        return h('div', { style: styles.page }, error ? h('div', { style: styles.error, role: 'alert' }, error) : 'Loading Agent Runtime…')
+        return h('div', { style: styles.page }, (error || hint)
+          ? h(ErrorTip, { error, hint, onDismiss: dismissError })
+          : 'Loading Agent Runtime…')
       }
       const sessionEntries = Object.entries(state.sessionDrivers || {})
       return h('div', { style: styles.page, 'data-agent-runtime-settings': 'true' },
@@ -119,7 +152,7 @@ window.__ModuleLoader__.load({
           h('h2', { style: styles.h2 }, 'Agent Runtime'),
           h('p', { style: styles.p }, '统一管理 DSH 会话使用的 Agent Loop 驱动。默认驱动用于新建会话；尚未开始 turn 的会话可切换，开始后自动锁定。'),
         ),
-        error ? h('div', { style: styles.error, role: 'alert' }, error) : null,
+        (error || hint) ? h(ErrorTip, { error, hint, onDismiss: dismissError }) : null,
         h('section', { style: styles.section },
           h('div', { style: styles.settingRow },
             h('div', { style: styles.settingText },
@@ -184,6 +217,29 @@ window.__ModuleLoader__.load({
     }
 
     function driverLabel(id) { return id === 'native' ? 'dsh' : id }
+
+    function ErrorTip({ error, hint, onDismiss, compact }) {
+      if (!error && !hint) return null
+      const mainText = hint || error || ''
+      const detailText = hint && error && error !== hint ? error : ''
+      return h('div', {
+        role: 'alert',
+        'data-agent-runtime-error-tip': 'true',
+        style: compact ? styles.chipTip : styles.tip,
+      },
+        h('span', { style: compact ? styles.chipTipText : styles.tipText },
+          h('span', null, mainText),
+          detailText ? h('span', { style: styles.tipDetail }, detailText) : null,
+        ),
+        onDismiss ? h('button', {
+          type: 'button',
+          'aria-label': '关闭错误提示',
+          title: '关闭',
+          style: compact ? styles.chipTipClose : styles.tipClose,
+          onClick: onDismiss,
+        }, '×') : null,
+      )
+    }
 
     function DefaultDriverPicker({ drivers, value, busy, onChange }) {
       const [open, setOpen] = useState(false)
@@ -332,7 +388,7 @@ window.__ModuleLoader__.load({
     }
 
     function SessionDriverChip({ sessionId }) {
-      const { state, error, busy, load, mutate } = useUiState(sessionId)
+      const { state, error, hint, busy, load, mutate, dismissError } = useUiState(sessionId)
       const [open, setOpen] = useState(false)
       const [menuPos, setMenuPos] = useState(null)
       const triggerRef = React.useRef(null)
@@ -425,7 +481,8 @@ window.__ModuleLoader__.load({
           h('span', { style: styles.chipValue }, label),
           h('span', { style: styles.chipChevron, 'aria-hidden': true }, '▾'),
         ),
-        error ? h('span', { style: styles.chipIssue, role: 'alert', title: error, 'aria-label': '切换失败' }, '⚠') : null,
+        error ? h('span', { style: styles.chipIssue, title: error, 'aria-hidden': true }, '⚠') : null,
+        (error || hint) ? h(ErrorTip, { error, hint, compact: true, onDismiss: dismissError }) : null,
         menu,
       )
     }

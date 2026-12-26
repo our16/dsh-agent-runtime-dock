@@ -40,6 +40,7 @@ import {
   switchClaudeModelBinding,
 } from './model-binding.mjs'
 import { ClaudeModelSelectionController, initialClaudeModelSelection } from './model-selection.mjs'
+import { modelConfigFingerprint } from '../../management/model-switch.mjs'
 
 // Long multi-tool turns (tests, builds, package publishing) legitimately run
 // for many minutes; callers can still pin a shorter claude.executionTimeoutMs.
@@ -140,7 +141,27 @@ class ClaudeRuntimeContext {
    * credential is resolved only here, immediately before a query starts.
    */
   async createModelLaunch() {
-    const selection = this.facade?.model?.current?.()
+    const controller = this.facade?.model
+    let selection = controller?.current?.()
+    // Explicit Binding config refresh (O7): a newer committed snapshot with the
+    // same selection must be applied before building this turn launch. Adopt it
+    // only when no pending in-process selection differs from the live binding.
+    let latestBinding
+    try {
+      latestBinding = await this.manager?.getModelBinding?.(this.dshSessionId)
+    } catch { latestBinding = undefined }
+    if (latestBinding !== undefined && latestBinding !== null
+      && !sameClaudeModelConfig(this.modelBinding, latestBinding)) {
+      const hasPendingSelection = selection !== undefined && !claudeSelectionMatchesBinding(this.modelBinding, selection)
+      if (!hasPendingSelection) {
+        controller?.adoptBindingSelection?.(initialClaudeModelSelection(latestBinding))
+        this._applyModelBinding(latestBinding, {
+          ...latestBinding.model,
+          credentials: { ...(latestBinding.model.credentials ?? {}), configured: true },
+        })
+        selection = controller?.current?.()
+      }
+    }
     if (selection !== undefined && !claudeSelectionMatchesBinding(this.modelBinding, selection)) {
       const switched = await switchClaudeModelBinding({
         manager: this.manager,
@@ -209,6 +230,16 @@ function defaultCwd(meta) {
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Whether two committed binding snapshots carry the same effective model config. */
+function sameClaudeModelConfig(leftBinding, rightBinding) {
+  const left = leftBinding?.model
+  const right = rightBinding?.model
+  if (left === undefined || left === null) return right === undefined || right === null
+  if (right === undefined || right === null) return false
+  return modelConfigFingerprint(left) === modelConfigFingerprint(right)
+    && (left.credentials?.secretRef ?? null) === (right.credentials?.secretRef ?? null)
 }
 
 function attachCleanupFailure(error, cleanupFailure) {

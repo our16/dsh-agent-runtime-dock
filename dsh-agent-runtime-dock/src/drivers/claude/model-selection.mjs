@@ -5,6 +5,13 @@
  * a durable `model/selection` event synchronously. Actual adapter/credential
  * validation and binding switching happen at the next turn preflight; a
  * failed switch leaves the previous binding untouched and starts no query.
+ *
+ * 1.4 O1: a restored controller derives `current()` only from the latest
+ * committed Model Binding (`initialSelection`). Historical `model/selection`
+ * records that were never committed (process exit or failed switch before the
+ * next turn) are ignored on restore so they are not retried across restarts.
+ * Selections made in this process stay live in memory so a failed switch can
+ * still be retried on the next turn.
  */
 
 import { claudeError, redactClaudeText } from './errors.mjs'
@@ -61,6 +68,8 @@ export class ClaudeModelSelectionController {
   constructor(options) {
     this.facade = options.facade
     this.initialSelection = options.initialSelection === undefined ? undefined : normalizeSelection(options.initialSelection)
+    this.liveSelection = undefined
+    this.liveSelectionSet = false
   }
 
   _recordedSelection() {
@@ -72,16 +81,22 @@ export class ClaudeModelSelectionController {
     return undefined
   }
 
-  current() {
+  /** Read-only diagnostic: a recorded selection differs from the restored binding and is ignored. */
+  get ignoredPendingSelection() {
+    if (this.liveSelectionSet) return false
     const recorded = this._recordedSelection()
-    const selected = recorded ?? this.initialSelection
+    return recorded !== undefined && !sameSelection(recorded, this.initialSelection)
+  }
+
+  current() {
+    const selected = this.liveSelectionSet ? this.liveSelection : this.initialSelection
     return selected === undefined ? undefined : { ...selected }
   }
 
   select(selection) {
     const normalized = normalizeSelection(selection)
-    const recorded = this._recordedSelection()
-    if (recorded !== undefined && sameSelection(recorded, normalized)) return
+    if (!this.liveSelectionSet && sameSelection(this.initialSelection, normalized)) return
+    if (this.liveSelectionSet && sameSelection(this.liveSelection, normalized)) return
     try {
       this.facade.session.append('model/selection', { ...normalized })
     } catch (error) {
@@ -91,5 +106,17 @@ export class ClaudeModelSelectionController {
         { details: { causeCode: 'MODEL_SELECTION_RECORD_FAILED' } },
       )
     }
+    this.liveSelection = { ...normalized }
+    this.liveSelectionSet = true
+  }
+
+  /** Driver-internal: adopt a refreshed committed binding as the new baseline. */
+  adoptBindingSelection(selection) {
+    const next = selection === undefined ? undefined : normalizeSelection(selection)
+    if (this.liveSelectionSet && sameSelection(this.liveSelection, this.initialSelection)) {
+      this.liveSelectionSet = false
+      this.liveSelection = undefined
+    }
+    this.initialSelection = next
   }
 }

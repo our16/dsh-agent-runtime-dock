@@ -19,7 +19,13 @@ import { detectRuntimeCli } from './cli-discovery.mjs'
 import { RUNTIME_STATUS, evaluateRuntimeHealth, summarizeRuntimes } from './health.mjs'
 import { DshModelSource, RuntimeModelResolver, describeModelConfig } from './model-resolver.mjs'
 import { BUILTIN_MODEL_ADAPTERS, ModelAdapterRegistry } from './model-adapters.mjs'
-import { MemoryModelBindingStore, ModelBindingService } from './model-binding.mjs'
+import { MemoryModelBindingStore, ModelBindingService, buildModelBinding } from './model-binding.mjs'
+import {
+  modelSelectionFromBinding,
+  normalizeModelSwitchSelection,
+  previewModelSwitch,
+  resolveModelSwitchCredential,
+} from './model-switch.mjs'
 import { RuntimeLauncher, redactText } from './runtime-launcher.mjs'
 import { cloneVersionSupport, evaluateVersionSupport } from '../version-support.mjs'
 
@@ -408,6 +414,8 @@ export class AgentRuntimeManager {
       runtimeVersion: detail.version,
       env: options.env ?? this.env,
       cwd: options.cwd,
+      // O8: non-sensitive session digest for the temp-dir ownership marker.
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
     })
     this._log(runtimeId, 'info', 'launch specification prepared', {
       adapter: adapter.id,
@@ -517,6 +525,69 @@ export class AgentRuntimeManager {
 
   async switchSessionModel(input) {
     return this.bindingService.switchModel(input)
+  }
+
+  /**
+   * Explicitly refresh an existing Session Model Binding from the current DSH
+   * model configuration (1.4 O7). Default resume never calls this: it is an
+   * opt-in operation for endpoint/parameter/credential-reference changes. The
+   * provider/model identity must stay the same; changing the model must use an
+   * explicit model switch instead.
+   */
+  async refreshSessionModelBinding(input = {}) {
+    const { sessionId, runtimeId, driverId, selection } = input
+    if (typeof sessionId !== 'string' || sessionId.length === 0) fail('MODEL_BINDING_MISSING', 'sessionId is required')
+    if (typeof runtimeId !== 'string' || runtimeId.length === 0 || typeof driverId !== 'string' || driverId.length === 0) {
+      fail('MODEL_BINDING_MISSING', 'runtimeId and driverId are required')
+    }
+    const existing = await this.bindingService.getBinding(sessionId)
+    if (existing === undefined) fail('MODEL_BINDING_MISSING', `Session "${sessionId}" has no model binding to refresh`)
+    if (existing.runtimeId !== runtimeId || existing.driverId !== driverId) {
+      fail('MODEL_SWITCH_FORBIDDEN', `Session "${sessionId}" is bound to ${existing.runtimeId}/${existing.driverId}; refusing to refresh on ${runtimeId}/${driverId}`, {
+        sessionId,
+        bound: { runtimeId: existing.runtimeId, driverId: existing.driverId },
+        requested: { runtimeId, driverId },
+      })
+    }
+    const targetSelection = selection === undefined ? modelSelectionFromBinding(existing) : normalizeModelSwitchSelection(selection)
+    if (targetSelection === undefined
+      || targetSelection.provider !== existing.model.providerId
+      || targetSelection.model !== existing.model.modelId) {
+      fail('MODEL_SWITCH_FORBIDDEN', `explicit binding refresh must keep provider/model ${existing.model.providerId}/${existing.model.modelId}; use an explicit model switch to change models`, {
+        sessionId,
+        bound: { providerId: existing.model.providerId, modelId: existing.model.modelId },
+        ...(targetSelection === undefined ? {} : { requested: { providerId: targetSelection.provider, modelId: targetSelection.model } }),
+      })
+    }
+    const target = await previewModelSwitch({
+      manager: this,
+      runtimeId,
+      driverId,
+      selection: targetSelection,
+      ...(input.runtimeVersion === undefined ? {} : { compatibilityOptions: { runtimeVersion: input.runtimeVersion } }),
+    })
+    // Refresh must not commit a binding whose credential cannot actually be resolved.
+    await resolveModelSwitchCredential({ manager: this, target })
+    const now = this.now()
+    const binding = buildModelBinding({
+      sessionId,
+      runtimeId,
+      driverId,
+      modelConfig: target.config,
+      bindingMode: 'switched',
+      previous: existing,
+      now,
+      refreshReason: 'explicit-config-refresh',
+    })
+    const written = await this.bindingService.store.write(JSON.parse(JSON.stringify(binding)))
+    return {
+      binding: JSON.parse(JSON.stringify(written ?? binding)),
+      source: 'refresh',
+      switched: true,
+      refreshReason: 'explicit-config-refresh',
+      previousRevision: existing.model.source?.revision,
+      compatibility: target.compatibility,
+    }
   }
 
   /** Persist the pending binding once the live DSH Agent/Session exists. */

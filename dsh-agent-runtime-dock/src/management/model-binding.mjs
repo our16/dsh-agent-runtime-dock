@@ -53,6 +53,7 @@ export function buildModelBinding(input) {
     createdAt: input.previous?.createdAt ?? now,
     updatedAt: now,
     ...(input.previous?.credentialRefreshedAt === undefined ? {} : { credentialRefreshedAt: input.previous.credentialRefreshedAt }),
+    ...(input.refreshReason === undefined ? {} : { refreshReason: input.refreshReason }),
   }
   return assertModelBinding(binding)
 }
@@ -72,6 +73,7 @@ export function assertModelBinding(binding, expected = {}) {
   }
   if (expected.sessionId !== undefined && binding.sessionId !== expected.sessionId) failBinding('model binding belongs to another session')
   if (expected.driverId !== undefined && binding.driverId !== expected.driverId) failBinding('model binding belongs to another driver')
+  if (expected.runtimeId !== undefined && binding.runtimeId !== expected.runtimeId) failBinding('model binding belongs to another runtime')
   return binding
 }
 
@@ -102,14 +104,14 @@ export class MemoryModelBindingStore {
   }
 }
 
-function sameModelIdentity(a, b) {
+export function sameModelIdentity(a, b) {
   return a.providerId === b.providerId
     && a.modelId === b.modelId
     && (a.endpoint ?? null) === (b.endpoint ?? null)
     && a.source?.configId === b.source?.configId
 }
 
-function sameBindingModel(a, b) {
+export function sameBindingModel(a, b) {
   return sameModelIdentity(a, b)
     && JSON.stringify(a.parameters ?? {}) === JSON.stringify(b.parameters ?? {})
     && (a.credentials?.secretRef ?? null) === (b.credentials?.secretRef ?? null)
@@ -184,34 +186,53 @@ export class ModelBindingService {
           requested: { runtimeId, driverId },
         })
       }
-      const current = await this._resolveConfig({ selection, currentConfig })
+      // Binding-first resume: the bound snapshot is the compatibility/credential
+      // baseline. Resolving the current DSH config is best-effort and only used
+      // to refresh the credential reference when the model identity is unchanged.
+      let current
+      let currentResolveError
+      try {
+        current = await this._resolveConfig({ selection, currentConfig })
+      } catch (error) {
+        if (allowSwitch) throw error
+        currentResolveError = error
+        current = undefined
+      }
       let binding = existing
       let switched = false
       let credentialRefreshed = false
+      let credentialRefresh = currentResolveError === undefined ? 'skipped' : 'unavailable'
 
-      if (allowSwitch && !sameBindingModel(existing.model, cloneConfigSnapshot(current))) {
-        binding = buildModelBinding({
-          sessionId, runtimeId, driverId, modelConfig: current,
-          bindingMode: 'switched', previous: existing, now,
-        })
-        switched = true
-      } else if (!allowSwitch) {
-        const sameIdentity = sameModelIdentity(existing.model, cloneConfigSnapshot(current))
-        const currentRef = current.credentials?.secretRef
-        const boundRef = existing.model.credentials?.secretRef
-        if (sameIdentity && typeof currentRef === 'string' && currentRef.length > 0 && currentRef !== boundRef) {
+      if (allowSwitch) {
+        // Explicit switch: adopt the resolved current config snapshot.
+        if (!sameBindingModel(existing.model, cloneConfigSnapshot(current))) {
           binding = buildModelBinding({
-            sessionId, runtimeId, driverId,
-            modelConfig: {
-              ...existing.model,
-              credentials: { ...existing.model.credentials, secretRef: currentRef },
-            },
-            bindingMode: 'resumed',
-            previous: { ...existing, credentialRefreshedAt: now },
-            now,
+            sessionId, runtimeId, driverId, modelConfig: current,
+            bindingMode: 'switched', previous: existing, now,
           })
-          credentialRefreshed = true
-        } else {
+          switched = true
+        }
+      } else {
+        if (current !== undefined) {
+          const sameIdentity = sameModelIdentity(existing.model, cloneConfigSnapshot(current))
+          const currentRef = current.credentials?.secretRef
+          const boundRef = existing.model.credentials?.secretRef
+          if (sameIdentity && typeof currentRef === 'string' && currentRef.length > 0 && currentRef !== boundRef) {
+            binding = buildModelBinding({
+              sessionId, runtimeId, driverId,
+              modelConfig: {
+                ...existing.model,
+                credentials: { ...existing.model.credentials, secretRef: currentRef },
+              },
+              bindingMode: 'resumed',
+              previous: { ...existing, credentialRefreshedAt: now },
+              now,
+            })
+            credentialRefreshed = true
+            credentialRefresh = 'refreshed'
+          }
+        }
+        if (!credentialRefreshed) {
           binding = buildModelBinding({
             sessionId, runtimeId, driverId, modelConfig: existing.model,
             bindingMode: 'resumed', previous: existing, now,
@@ -233,6 +254,7 @@ export class ModelBindingService {
         source: 'session',
         switched,
         credentialRefreshed,
+        credentialRefresh,
         switchReason: switched ? switchReason : undefined,
         compatibility,
       }

@@ -78,7 +78,7 @@ export function claudeCapabilities() {
       steer: true,
       inject: true,
       followupQueue: true,
-      maintenance: false,
+      maintenance: true,
       cancelOnDispose: true,
     },
     native: {

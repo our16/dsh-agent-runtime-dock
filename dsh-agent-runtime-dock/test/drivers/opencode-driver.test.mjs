@@ -7,10 +7,26 @@ import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 import { createTestHost } from '../../test-support/l1-host.mjs'
 import { createMockLlm, FAKE_SECRET, OPENCODE_EXE, hasOpenCode } from '../../test-support/opencode.mjs'
 import { SESSION_LINK_RECORD_TYPE } from '../../src/link.mjs'
+import { deriveCompatLevel, validateDriverManifest } from '../../src/protocol.mjs'
+import { openCodeCapabilities, openCodeManifest } from '../../src/drivers/opencode/capabilities.mjs'
 
 const available = hasDshPackages() && hasOpenCode()
 if (hasDshPackages()) registerDshResolver()
 const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH packages or OpenCode 2.6.7 not available' }, fn)
+
+test('O9 OpenCode capabilities: scoped native callIdCorrelation + effort derive L2; Host Tool correlation stays unavailable', () => {
+  const caps = openCodeCapabilities()
+  assert.equal(caps.permissions.callIdCorrelation, true)
+  assert.equal(caps.models.effort, true)
+  assert.equal(caps.tools.hostBridge, 'full')
+  assert.equal(caps.lifecycle.maintenance, true)
+  assert.equal(caps.lifecycle.inject, true)
+  assert.equal(deriveCompatLevel(caps), 'L2')
+  const manifest = openCodeManifest()
+  assert.equal(manifest.compatLevel, 'L2')
+  assert.equal(deriveCompatLevel(manifest.capabilities), 'L2')
+  assert.deepEqual(validateDriverManifest(manifest), [])
+})
 
 function eventsOf(agent, type) {
   return agent.session.snapshotEvents().filter((event) => event.type === type)
@@ -55,7 +71,9 @@ dshTest('M3-B1 OpenCode Driver: explicit routing, embedded SDK host, streaming, 
   try {
     assert.equal(dock.getDefaultDriver(), 'native')
     assert.ok(dock.getDriver('opencode'))
-    assert.equal(dock.getDriver('opencode').manifest.compatLevel, 'L1')
+    assert.equal(dock.getDriver('opencode').manifest.compatLevel, 'L2')
+    assert.equal(dock.getDriver('opencode').manifest.capabilities.permissions.callIdCorrelation, true)
+    assert.equal(dock.getDriver('opencode').manifest.capabilities.models.effort, true)
     const sessionId = 'sess-opencode-l1'
     dock.selectDriver(sessionId, 'opencode')
     handle = await host.ctx.agents.create({ sessionId, meta: { cwd: dir }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
@@ -145,10 +163,14 @@ dshTest('M3-B1 OpenCode Driver: two sessions isolated, failure reported, native 
     assert.equal(b.agent.status, 'idle')
     assert.doesNotThrow(() => b.agent.model.select({ provider: 'm1-ping', model: 'other-model' }))
     assert.deepEqual(b.agent.model.current(), { provider: 'm1-ping', model: 'other-model' })
-    // B2.1: steer/inject supported; maintenance remains explicitly refused.
-    assert.doesNotThrow(() => b.agent.steer(host.userMessage('steer after idle degenerates to followup')))
+    // B2.1 + 1.4 O3: steer/inject supported; maintenance runs from true idle
+    // and refuses synchronously while the idle steer opened a turn.
+    assert.doesNotThrow(() => b.agent.steer(host.userMessage('steer after idle becomes a followup turn')))
     assert.doesNotThrow(() => b.agent.inject(host.userMessage('inject context')))
-    assert.throws(() => b.agent.runMaintenance(async () => {}))
+    assert.throws(() => b.agent.runMaintenance(async () => {}), (error) => error?.code === 'AGENT_BUSY')
+    await b.agent.whenIdle()
+    assert.equal(await b.agent.runMaintenance(async () => 'maintained'), 'maintained')
+    assert.equal(b.agent.status, 'idle')
 
     // Native Driver remains the default and still works after external sessions.
     const native = await host.ctx.agents.create({ sessionId: 'sess-native-still-works', meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })

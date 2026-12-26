@@ -25,6 +25,7 @@ import {
   sessionModelBindingFromEvents,
 } from '../../src/management/model-binding.mjs'
 import { RuntimeManagementError } from '../../src/management/errors.mjs'
+import { hostNodeModulesRoots, importPiAiModels } from '../../src/dsh-packages.mjs'
 
 function makeResolved(overrides = {}) {
   return Object.freeze({
@@ -386,4 +387,226 @@ test('model binding pure helpers: validation, plugin record extraction and secre
   ]
   assert.equal(sessionModelBindingFromEvents(events).bindingMode, 'switched')
   assert.equal(sessionModelBindingFromEvents([]), undefined)
+})
+
+test('RuntimeModelResolver: pi-ai per-model endpoint/protocol/efforts fallback and graceful degradation', async () => {
+  const catalog = {
+    'opencode-go': {
+      'deepseek-v4.1-flash': { api: 'openai-completions', baseUrl: 'https://opencode.ai/inference/go/openai/v1', provider: 'opencode-go' },
+      'minimax-m3': { api: 'anthropic-messages', baseUrl: 'https://opencode.ai/inference/go/anthropic', provider: 'opencode-go' },
+    },
+  }
+  const { source, state } = makeFakeSource()
+  state.selection = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' }
+  state.providers = [{ provider: 'opencode-go', displayName: 'OpenCode Go', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'opencode-go'] }]
+  state.settings = [{ ns: 'llm-pi-ai', revision: 7, value: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY' } } } }]
+  state.modelInfo = {
+    provider: 'opencode-go', id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash',
+    context: { contextWindow: 1000000 }, maxTokens: 384000,
+    reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+  }
+  state.credentialStatus = async (ref) => ({ secretRef: ref, configured: ref === 'OPENCODE_GO_API_KEY', source: 'store' })
+
+  const registry = new ModelAdapterRegistry()
+  const resolved = await new RuntimeModelResolver({ source, piAiCatalog: catalog }).resolveCurrent()
+  assert.equal(resolved.providerId, 'opencode-go')
+  assert.equal(resolved.modelId, 'deepseek-v4.1-flash')
+  assert.equal(resolved.endpoint, 'https://opencode.ai/inference/go/openai/v1')
+  assert.equal(resolved.metadata.protocol, 'openai-completions')
+  assert.deepEqual(resolved.metadata.reasoningEfforts, ['low', 'high', 'max'])
+  assert.equal(resolved.parameters.reasoningEffort, 'high')
+  assert.equal(resolved.parameters.maxTokens, undefined)
+  assert.equal(resolved.credentials.secretRef, 'OPENCODE_GO_API_KEY')
+  assert.equal(resolved.credentials.configured, true)
+  assert.equal(JSON.stringify(resolved).includes('sk-'), false)
+  assert.match(resolved.source.revision, /^r[0-9a-f]{16}$/)
+
+  // Protocol-incompatible Claude stays fail-closed; OpenCode accepts the resolved model.
+  const claude = registry.checkCompatibility('claude', resolved)
+  assert.equal(claude.compatible, false)
+  assert.ok(claude.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  const opencode = registry.checkCompatibility('opencode', resolved, { runtimeVersion: '2.6.7' })
+  assert.equal(opencode.compatible, true, JSON.stringify(opencode))
+  assert.deepEqual(opencode.unsupportedParameters, [])
+  assert.ok(openCodeModelAdapter.supportedProviders.includes('opencode-go'))
+
+  // Without the catalog the endpoint stays undefined and the fingerprint changes.
+  const degraded = await new RuntimeModelResolver({ source, loadPiAiCatalog: async () => undefined }).resolveCurrent()
+  assert.equal(degraded.endpoint, undefined)
+  assert.equal(degraded.metadata.protocol, undefined)
+  assert.notEqual(degraded.source.revision, resolved.source.revision)
+
+  // Loader/import failures degrade without throwing.
+  const failedLoader = await new RuntimeModelResolver({ source, loadPiAiCatalog: () => { throw new Error('pi-ai import failed') } }).resolveCurrent()
+  assert.equal(failedLoader.endpoint, undefined)
+
+  // A profile baseURL still wins over the catalog fallback; catalog protocol/efforts remain metadata.
+  state.settings = [{ ns: 'llm-pi-ai', revision: 8, value: { providers: { 'opencode-go': { baseURL: 'http://127.0.0.1:4321/v1', apiKeyEnv: 'OPENCODE_GO_API_KEY' } } } }]
+  const overridden = await new RuntimeModelResolver({ source, piAiCatalog: catalog }).resolveCurrent()
+  assert.equal(overridden.endpoint, 'http://127.0.0.1:4321/v1')
+  assert.equal(overridden.metadata.protocol, 'openai-completions')
+
+  // Anthropic-protocol opencode-go models resolve the /anthropic endpoint and pass both adapters.
+  state.settings = [{ ns: 'llm-pi-ai', revision: 9, value: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY' } } } }]
+  state.selection = { provider: 'opencode-go', model: 'minimax-m3', reasoningEffort: 'high' }
+  state.modelInfo = { provider: 'opencode-go', id: 'minimax-m3', name: 'MiniMax-M3', context: { contextWindow: 1000000 }, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }, { id: 'medium' }] } }
+  const anthropic = await new RuntimeModelResolver({ source, piAiCatalog: catalog }).resolveCurrent()
+  assert.equal(anthropic.endpoint, 'https://opencode.ai/inference/go/anthropic')
+  assert.equal(anthropic.metadata.protocol, 'anthropic-messages')
+  assert.equal(registry.checkCompatibility('claude', anthropic).compatible, true)
+  assert.equal(registry.checkCompatibility('opencode', anthropic, { runtimeVersion: '2.6.7' }).compatible, true)
+})
+
+test('OpenCode adapter: opencode-go support, protocol package selection and reasoningEffort variants', () => {
+  const registry = new ModelAdapterRegistry()
+  const base = makeResolved({
+    providerId: 'opencode-go',
+    modelId: 'deepseek-v4.1-flash',
+    endpoint: 'https://opencode.ai/inference/go/openai/v1',
+    credentials: { source: 'dsh', secretRef: 'OPENCODE_GO_API_KEY', configured: true },
+    parameters: { maxTokens: 16384, contextWindow: 1000000, reasoningEffort: 'high' },
+    metadata: { modelName: 'DeepSeek V4.1 Flash', providerName: 'OpenCode Go', protocol: 'openai-completions', reasoningEfforts: ['low', 'high', 'max'] },
+  })
+  const compat = registry.checkCompatibility('opencode', base, { runtimeVersion: '2.6.7' })
+  assert.equal(compat.compatible, true, JSON.stringify(compat))
+  assert.equal(compat.adapterVerified, true)
+  assert.deepEqual(compat.unsupportedParameters, [])
+  const generated = openCodeModelAdapter.ensureConfig(base, {})
+  assert.equal(generated.model, 'dsh-opencode-go/deepseek-v4.1-flash')
+  const provider = generated.providers['dsh-opencode-go']
+  assert.equal(provider.package, '@opencode/ai/providers/openai-compatible')
+  assert.deepEqual(provider.models['deepseek-v4.1-flash'].variants, [
+    { id: 'low', settings: { reasoningEffort: 'low' } },
+    { id: 'high', settings: { reasoningEffort: 'high' } },
+    { id: 'max', settings: { reasoningEffort: 'max' } },
+  ])
+  const sdk = openCodeModelAdapter.buildSdkConfig(base, { secretValue: 'sk-secret-value-123456', runtimeVersion: '2.6.7' })
+  assert.equal(sdk.modelRef, 'dsh-opencode-go/deepseek-v4.1-flash')
+  assert.equal(sdk.generatedConfig.providers['dsh-opencode-go'].models['deepseek-v4.1-flash'].variants.length, 3)
+  assert.equal(sdk.appliedParameters.map((item) => item.name).sort().join(','), 'contextWindow,maxTokens,reasoningEffort')
+  assert.deepEqual(sdk.unsupportedParameters, [])
+  assert.equal(JSON.stringify(sdk.generatedConfig).includes('sk-secret-value-123456'), false, 'the safe generated config copy must not carry the secret')
+  assert.equal(sdk.content.includes('sk-secret-value-123456'), true, 'only the transient in-memory SDK config carries the injected secret')
+
+  // Measured allowlist only: medium/ultra/off stay fail-closed with CHECK_REASONING_EFFORT.
+  for (const effort of ['medium', 'ultra', 'off']) {
+    const invalid = registry.checkCompatibility('opencode', { ...base, parameters: { ...base.parameters, reasoningEffort: effort } }, { runtimeVersion: '2.6.7' })
+    assert.equal(invalid.compatible, false, effort)
+    assert.ok(invalid.reasons.some((reason) => reason.code === 'CHECK_REASONING_EFFORT'), effort)
+  }
+  assert.throws(() => openCodeModelAdapter.ensureConfig({ ...base, parameters: { ...base.parameters, reasoningEffort: 'medium' } }, {}), (error) => error.code === 'MODEL_INCOMPATIBLE')
+
+  // Without metadata, low/high/max are the measured default allowlist.
+  const { metadata: _metadata, ...withoutMetadata } = base
+  const fallback = openCodeModelAdapter.ensureConfig({ ...withoutMetadata, parameters: { ...base.parameters, reasoningEffort: 'high' } }, {})
+  assert.deepEqual(fallback.providers['dsh-opencode-go'].models['deepseek-v4.1-flash'].variants.map((variant) => variant.id), ['low', 'high', 'max'])
+  for (const effort of ['medium', 'off', 'ultra']) {
+    const invalid = registry.checkCompatibility('opencode', { ...withoutMetadata, parameters: { ...base.parameters, reasoningEffort: effort } }, { runtimeVersion: '2.6.7' })
+    assert.equal(invalid.compatible, false, effort)
+    assert.ok(invalid.reasons.some((reason) => reason.code === 'CHECK_REASONING_EFFORT'), effort)
+  }
+
+  // Anthropic-protocol opencode-go model: anthropic-compatible package + effort variants.
+  const anthropic = {
+    ...base,
+    modelId: 'minimax-m3',
+    endpoint: 'https://opencode.ai/inference/go/anthropic',
+    metadata: { modelName: 'MiniMax-M3', providerName: 'OpenCode Go', protocol: 'anthropic-messages', reasoningEfforts: ['low', 'medium', 'high'] },
+  }
+  const anthropicCompat = registry.checkCompatibility('opencode', anthropic, { runtimeVersion: '2.6.7' })
+  assert.equal(anthropicCompat.compatible, true, JSON.stringify(anthropicCompat))
+  const anthropicConfig = openCodeModelAdapter.ensureConfig(anthropic, {})
+  const anthropicProvider = anthropicConfig.providers['dsh-opencode-go']
+  assert.equal(anthropicProvider.package, '@opencode/ai/providers/anthropic-compatible')
+  assert.deepEqual(anthropicProvider.models['minimax-m3'].variants, [
+    { id: 'low', settings: { effort: 'low' } },
+    { id: 'high', settings: { effort: 'high' } },
+  ])
+  // Catalog protocol selects the package even without an /anthropic URL marker.
+  const protocolOnly = { ...base, endpoint: 'https://opencode.ai/inference/go/custom', metadata: { ...base.metadata, protocol: 'anthropic-messages' } }
+  assert.equal(openCodeModelAdapter.ensureConfig(protocolOnly, {}).providers['dsh-opencode-go'].package, '@opencode/ai/providers/anthropic-compatible')
+})
+
+test('O5 OpenCode adapter: optional modelCatalog writes same-provider models with variants/limits and leaves the default unchanged', () => {
+  const base = makeResolved({
+    providerId: 'opencode-go',
+    modelId: 'deepseek-v4.1-flash',
+    endpoint: 'https://opencode.ai/inference/go/openai/v1',
+    credentials: { source: 'dsh', secretRef: 'OPENCODE_GO_API_KEY', configured: true },
+    parameters: { maxTokens: 16384, contextWindow: 1000000, reasoningEffort: 'high' },
+    metadata: { modelName: 'DeepSeek V4.1 Flash', providerName: 'OpenCode Go', protocol: 'openai-completions', reasoningEfforts: ['low', 'high', 'max'] },
+  })
+  const catalog = [
+    { modelId: 'deepseek-v4.1-pro', metadata: { modelName: 'DeepSeek V4.1 Pro' }, parameters: { maxTokens: 32768, contextWindow: 200000 } },
+    // duplicates, invalid ids and other provider routes never enter this host config
+    { modelId: 'deepseek-v4.1-flash', metadata: { modelName: 'duplicate' } },
+    { modelId: 'bad model id' },
+    { modelId: 'other-endpoint', endpoint: 'https://other.example/v1' },
+    { modelId: 'other-secret', secretRef: 'OTHER_API_KEY' },
+    { modelId: 'other-provider', providerId: 'openai' },
+    { modelId: 'other-package', package: '@opencode/ai/providers/anthropic-compatible' },
+    null,
+  ]
+
+  // Default (no modelCatalog): exactly the bound model, byte-for-byte old shape.
+  const plain = openCodeModelAdapter.ensureConfig(base, {})
+  assert.deepEqual(Object.keys(plain.providers['dsh-opencode-go'].models), ['deepseek-v4.1-flash'])
+  const plainSdk = openCodeModelAdapter.buildSdkConfig(base, { secretValue: 'sk-secret-value-123456', runtimeVersion: '2.6.7' })
+  assert.deepEqual(plainSdk.catalogModelIds, ['deepseek-v4.1-flash'])
+  assert.deepEqual(plainSdk.catalog, [{ modelId: 'deepseek-v4.1-flash', variantIds: ['low', 'high', 'max'] }])
+
+  const generated = openCodeModelAdapter.ensureConfig(base, { modelCatalog: catalog })
+  const provider = generated.providers['dsh-opencode-go']
+  assert.equal(generated.model, 'dsh-opencode-go/deepseek-v4.1-flash')
+  assert.deepEqual(Object.keys(provider.models), ['deepseek-v4.1-flash', 'deepseek-v4.1-pro'])
+  assert.deepEqual(provider.models['deepseek-v4.1-flash'].limit, { context: 1000000, output: 16384 })
+  assert.equal(provider.models['deepseek-v4.1-pro'].name, 'DeepSeek V4.1 Pro')
+  assert.deepEqual(provider.models['deepseek-v4.1-pro'].limit, { context: 200000, output: 32768 })
+  // Every catalog model shares the bound model's measured variant allowlist.
+  assert.deepEqual(provider.models['deepseek-v4.1-pro'].variants, provider.models['deepseek-v4.1-flash'].variants)
+  assert.deepEqual(provider.models['deepseek-v4.1-pro'].variants.map((variant) => variant.id), ['low', 'high', 'max'])
+  assert.deepEqual(provider.models['deepseek-v4.1-pro'].variants[0], { id: 'low', settings: { reasoningEffort: 'low' } })
+
+  const sdk = openCodeModelAdapter.buildSdkConfig(base, { secretValue: 'sk-secret-value-123456', runtimeVersion: '2.6.7', modelCatalog: catalog })
+  assert.deepEqual(sdk.catalogModelIds, ['deepseek-v4.1-flash', 'deepseek-v4.1-pro'])
+  assert.deepEqual(sdk.catalog, [
+    { modelId: 'deepseek-v4.1-flash', variantIds: ['low', 'high', 'max'] },
+    { modelId: 'deepseek-v4.1-pro', variantIds: ['low', 'high', 'max'] },
+  ])
+  assert.equal(JSON.stringify(sdk.generatedConfig).includes('sk-secret-value-123456'), false, 'safe generated config/catalog must not carry the secret')
+  assert.equal(JSON.stringify(sdk.catalog).includes('sk-secret-value-123456'), false)
+  assert.equal(sdk.content.includes('sk-secret-value-123456'), true, 'only the transient SDK config string carries the in-memory credential')
+  assert.equal(sdk.content.includes('deepseek-v4.1-pro'), true)
+
+  // Anthropic package keeps the `effort` variant settings key for catalog entries too.
+  const anthropic = {
+    ...base,
+    modelId: 'minimax-m3',
+    endpoint: 'https://opencode.ai/inference/go/anthropic',
+    metadata: { modelName: 'MiniMax-M3', providerName: 'OpenCode Go', protocol: 'anthropic-messages', reasoningEfforts: ['low', 'high'] },
+  }
+  const anthropicCatalog = openCodeModelAdapter.ensureConfig(anthropic, { modelCatalog: [{ modelId: 'minimax-m4', parameters: { maxTokens: 4096 } }] })
+  const anthropicModels = anthropicCatalog.providers['dsh-opencode-go'].models
+  assert.deepEqual(Object.keys(anthropicModels), ['minimax-m3', 'minimax-m4'])
+  assert.deepEqual(anthropicModels['minimax-m4'].variants, [
+    { id: 'low', settings: { effort: 'low' } },
+    { id: 'high', settings: { effort: 'high' } },
+  ])
+  assert.deepEqual(anthropicModels['minimax-m4'].limit, { output: 4096 })
+})
+
+test('importPiAiModels: reads an installed pi-ai catalog fixture and degrades when absent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-piai-catalog-'))
+  try {
+    const dir = path.join(root, '@earendil-works', 'pi-ai', 'dist')
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'models.generated.js'), 'export const MODELS = { "opencode-go": { "deepseek-v4.1-flash": { api: "openai-completions", baseUrl: "https://opencode.ai/inference/go/openai/v1" } } }\n')
+    const models = await importPiAiModels({ nodeModulesRoots: [root] })
+    assert.equal(models['opencode-go']['deepseek-v4.1-flash'].baseUrl, 'https://opencode.ai/inference/go/openai/v1')
+    assert.equal(models['opencode-go']['deepseek-v4.1-flash'].api, 'openai-completions')
+    assert.equal(await importPiAiModels({ nodeModulesRoots: [path.join(root, 'missing')] }), undefined)
+    assert.ok(hostNodeModulesRoots({ env: { DSH_NODE_MODULES: root } }).includes(root))
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
 })

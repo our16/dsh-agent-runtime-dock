@@ -423,6 +423,202 @@ test('client entry: classic browser script registers the Agent Runtime settings 
   assert.ok(pkg.files.includes('client.js'))
 })
 
+function createMiniHookRuntime() {
+  const slots = []
+  let index = 0
+  let pendingEffects = []
+  const depsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => Object.is(value, b[i]))
+  const React = {
+    createElement(type, props, ...children) {
+      const flat = []
+      const visit = (child) => {
+        if (Array.isArray(child)) { for (const item of child) visit(item); return }
+        if (child === null || child === undefined || child === true || child === false) return
+        flat.push(child)
+      }
+      visit(children)
+      return { type, props: props ?? {}, children: flat }
+    },
+    useRef(initial) {
+      const i = index++
+      if (!(i in slots)) slots[i] = { current: initial }
+      return slots[i]
+    },
+    useState(initial) {
+      const i = index++
+      if (!(i in slots)) slots[i] = { value: typeof initial === 'function' ? initial() : initial }
+      const slot = slots[i]
+      return [slot.value, (next) => { slot.value = typeof next === 'function' ? next(slot.value) : next }]
+    },
+    useCallback(fn, deps) {
+      const i = index++
+      const slot = slots[i]
+      if (slot && depsEqual(slot.deps, deps)) return slot.fn
+      slots[i] = { fn, deps }
+      return fn
+    },
+    useEffect(fn, deps) {
+      const i = index++
+      const slot = slots[i]
+      if (slot && depsEqual(slot.deps, deps)) return
+      slots[i] = { deps }
+      pendingEffects.push({ i, fn })
+    },
+  }
+  function render(component, props) {
+    index = 0
+    pendingEffects = []
+    const expand = (node) => {
+      if (node === null || node === undefined || typeof node !== 'object') return node
+      if (Array.isArray(node)) return node.map(expand)
+      if (typeof node.type === 'function') return expand(node.type(node.props ?? {}))
+      return { ...node, children: (node.children ?? []).map(expand) }
+    }
+    const tree = expand(component(props))
+    const effects = pendingEffects
+    pendingEffects = []
+    for (const effect of effects) {
+      const slot = slots[effect.i]
+      if (typeof slot.cleanup === 'function') { try { slot.cleanup() } catch { /* ignore */ } }
+      const cleanup = effect.fn()
+      if (typeof cleanup === 'function') slot.cleanup = cleanup
+      else delete slot.cleanup
+    }
+    return tree
+  }
+  return { React, render }
+}
+
+function walkNodes(tree, predicate, found = []) {
+  if (tree === null || tree === undefined || typeof tree !== 'object') return found
+  if (Array.isArray(tree)) { for (const item of tree) walkNodes(item, predicate, found); return found }
+  if (predicate(tree)) found.push(tree)
+  for (const child of tree.children ?? []) walkNodes(child, predicate, found)
+  return found
+}
+
+function textOfNode(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOfNode).join('')
+  if (node && typeof node === 'object') return (node.children ?? []).map(textOfNode).join('')
+  return ''
+}
+
+function mountClientWidget({ React, sandboxExtra = {}, fetchImpl }) {
+  const registrations = []
+  const window = { innerWidth: 1024, innerHeight: 768, __ModuleLoader__: { load(registration) { registrations.push(registration) } } }
+  const document = { baseURI: 'http://localhost/', addEventListener() {}, removeEventListener() {} }
+  const sandbox = { window, URL, fetch: fetchImpl, document, setInterval: () => 1, clearInterval() {}, ...sandboxExtra }
+  vm.runInNewContext(fs.readFileSync(CLIENT_PATH, 'utf8'), sandbox, { filename: 'client.js' })
+  assert.equal(registrations.length, 1)
+  const plugin = registrations[0].factory((name) => {
+    if (name === 'react') return React
+    throw new Error('unexpected shared module ' + name)
+  })
+  const slots = { items: [], inject(_name, callback) { return callback() }, register(definition, component) { this.items.push({ definition, component }); return () => {} } }
+  plugin.apply({ slots })
+  return { slots }
+}
+
+test('client: SessionDriverChip renders a visible, dismissible role=alert hint after a failed switch and keeps it across polling', async () => {
+  const runtime = createMiniHookRuntime()
+  const HINT = '当前 DSH 模型 opencode-go/deepseek-v4.1-flash 的参数不被 OpenCode 支持：reasoningEffort（当前 reasoningEffort=medium）。请在 DSH 模型选择器改用兼容模型，或改选 dsh 驱动。'
+  const state = {
+    drivers: [{ id: 'native', displayName: 'dsh' }, { id: 'claude', displayName: 'Claude Code' }, { id: 'opencode', displayName: 'OpenCode' }],
+    defaultDriver: 'native',
+    sessionDrivers: {},
+    session: { id: 's-1', selectedDriver: 'native', bindingDriver: 'native', effectiveDriver: 'native', blank: true, locked: false },
+  }
+  let pollCallback
+  const requests = []
+  const fetchImpl = async (url, init) => {
+    requests.push({ url: String(url), init })
+    if (init && init.method === 'POST') {
+      return {
+        ok: false, status: 500,
+        async json() {
+          return { error: { code: 'MODEL_INCOMPATIBLE', message: 'DSH model opencode-go/deepseek-v4.1-flash is not compatible with the opencode runtime', hint: HINT, details: { hint: HINT } } }
+        },
+      }
+    }
+    return { ok: true, status: 200, async json() { return JSON.parse(JSON.stringify(state)) } }
+  }
+  const { slots } = mountClientWidget({ React: runtime.React, fetchImpl, sandboxExtra: { setInterval: (fn) => { pollCallback = fn; return 1 } } })
+  const chip = slots.items.find((item) => item.definition.name === 'conversation.session.header.actions').component
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  let tree = runtime.render(chip, { sessionId: 's-1' })
+  await flush()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 0)
+  const chipButton = walkNodes(tree, (node) => node.type === 'button' && node.props['aria-haspopup'] === 'listbox')[0]
+  assert.ok(chipButton, 'chip trigger button must render')
+  chipButton.props.onClick()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  const opencodeOption = walkNodes(tree, (node) => node.props.role === 'option' && textOfNode(node).includes('opencode'))[0]
+  assert.ok(opencodeOption, 'driver menu must offer opencode')
+  opencodeOption.props.onClick()
+  await flush()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  const alerts = walkNodes(tree, (node) => node.props.role === 'alert')
+  assert.equal(alerts.length, 1, 'failed switch must render one visible role=alert tip')
+  assert.ok(textOfNode(alerts[0]).includes(HINT), 'tip must show the server hint text, not only a title tooltip')
+  assert.ok(textOfNode(alerts[0]).includes('DSH model opencode-go/deepseek-v4.1-flash is not compatible'), 'tip keeps the original error message visible')
+  assert.ok(walkNodes(alerts[0], (node) => node.type === 'button' && node.props['aria-label'] === '关闭错误提示').length === 1, 'tip must expose a close button')
+  // Polling session state must not silently wipe the failed-switch tip.
+  assert.equal(typeof pollCallback, 'function')
+  pollCallback()
+  await flush()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 1)
+  const close = walkNodes(tree, (node) => node.type === 'button' && node.props['aria-label'] === '关闭错误提示')[0]
+  close.props.onClick()
+  tree = runtime.render(chip, { sessionId: 's-1' })
+  assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 0, 'close button must dismiss the tip')
+  assert.equal(requests.some((request) => request.init && request.init.method === 'POST' && JSON.parse(request.init.body).driverId === 'opencode'), true)
+})
+
+test('client: SettingsSection shows a visible, dismissible role=alert tip when changing the default driver fails', async () => {
+  const runtime = createMiniHookRuntime()
+  const HINT = '所选驱动未注册或当前不可用。请刷新页面后重新选择驱动。'
+  const state = {
+    drivers: [{ id: 'native', displayName: 'dsh', features: [] }, { id: 'claude', displayName: 'Claude Code', features: [] }],
+    defaultDriver: 'native',
+    sessionDrivers: {},
+    session: null,
+  }
+  const fetchImpl = async (url, init) => {
+    if (init && init.method === 'POST') {
+      return { ok: false, status: 400, async json() { return { error: { code: 'DRIVER_UNKNOWN', message: 'Driver "claude" is not registered', hint: HINT } } } }
+    }
+    return { ok: true, status: 200, async json() { return JSON.parse(JSON.stringify(state)) } }
+  }
+  const { slots } = mountClientWidget({ React: runtime.React, fetchImpl })
+  const settings = slots.items.find((item) => item.definition.name === 'settings.section').component
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  runtime.render(settings, {})
+  await flush()
+  let tree = runtime.render(settings, {})
+  assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 0)
+  const trigger = walkNodes(tree, (node) => node.type === 'button' && node.props.id === 'agent-runtime-dock-default-driver')[0]
+  assert.ok(trigger, 'default driver picker must render')
+  trigger.props.onClick()
+  tree = runtime.render(settings, {})
+  const claudeOption = walkNodes(tree, (node) => node.props.role === 'option' && textOfNode(node).includes('claude'))[0]
+  assert.ok(claudeOption, 'default driver menu must offer claude')
+  claudeOption.props.onClick()
+  await flush()
+  tree = runtime.render(settings, {})
+  const alerts = walkNodes(tree, (node) => node.props.role === 'alert')
+  assert.equal(alerts.length, 1, 'failed default-driver change must render a visible alert tip')
+  assert.ok(textOfNode(alerts[0]).includes(HINT), 'settings tip must show the server hint')
+  assert.ok(textOfNode(alerts[0]).includes('Driver "claude" is not registered'), 'settings tip keeps the original error message')
+  const close = walkNodes(alerts[0], (node) => node.type === 'button' && node.props['aria-label'] === '关闭错误提示')[0]
+  assert.ok(close, 'settings tip must have a close button')
+  close.props.onClick()
+  tree = runtime.render(settings, {})
+  assert.equal(walkNodes(tree, (node) => node.props.role === 'alert').length, 0, 'settings close button must dismiss the tip')
+})
+
 test('console-ui: UI HTML contains Settings, Activity, Transcript and Question panels consuming the new APIs', () => {
   const html = fs.readFileSync(UI_PATH, 'utf8')
   for (const tab of ['runtime', 'settings', 'activity', 'transcript', 'question']) {

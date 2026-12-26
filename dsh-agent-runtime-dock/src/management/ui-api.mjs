@@ -201,6 +201,189 @@ function sendJson(res, status, body) {
   res.end(text)
 }
 
+const PROTOCOL_LABELS = Object.freeze({
+  'anthropic-messages': 'Anthropic Messages',
+  'openai-completions': 'OpenAI Completions',
+  'openai-responses': 'OpenAI Responses',
+  'google-generative-ai': 'Google Generative AI',
+})
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function pushUnique(list, value) {
+  if (typeof value === 'string' && value.length > 0 && !list.includes(value)) list.push(value)
+}
+
+/** Collect non-sensitive diagnostic facts from an error and its cause/details chain. */
+function collectUiErrorFacts(error) {
+  const facts = {
+    codes: [], reasons: [], reasonMessages: [], unsupportedParameters: [],
+    providerId: undefined, modelId: undefined, endpoint: undefined, protocol: undefined,
+    secretRef: undefined, reasoningEffort: undefined, driverId: undefined, boundDriverId: undefined,
+  }
+  const seen = new Set()
+  const readCompatibility = (compat) => {
+    if (!isPlainObject(compat)) return
+    if (Array.isArray(compat.reasons)) {
+      for (const reason of compat.reasons) {
+        if (typeof reason === 'string') pushUnique(facts.reasons, reason)
+        else if (isPlainObject(reason)) {
+          pushUnique(facts.reasons, reason.code)
+          pushUnique(facts.reasonMessages, reason.message)
+        }
+      }
+    }
+    if (Array.isArray(compat.unsupportedParameters)) {
+      for (const item of compat.unsupportedParameters) pushUnique(facts.unsupportedParameters, item)
+    }
+  }
+  const readBinding = (value) => {
+    if (!isPlainObject(value)) return
+    const model = isPlainObject(value.model) ? value.model : value
+    if (typeof model.providerId === 'string') facts.providerId ??= model.providerId
+    if (typeof model.modelId === 'string') facts.modelId ??= model.modelId
+    if (typeof model.endpoint === 'string') facts.endpoint ??= model.endpoint
+    if (typeof model.metadata?.protocol === 'string') facts.protocol ??= model.metadata.protocol
+    if (typeof model.parameters?.reasoningEffort === 'string') facts.reasoningEffort ??= model.parameters.reasoningEffort
+    if (typeof model.metadata?.reasoningEffort === 'string') facts.reasoningEffort ??= model.metadata.reasoningEffort
+    if (typeof model.credentials?.secretRef === 'string') facts.secretRef ??= model.credentials.secretRef
+    if (typeof value.driverId === 'string') facts.boundDriverId ??= value.driverId
+    if (typeof value.runtimeId === 'string') facts.boundDriverId ??= value.runtimeId
+  }
+  const visit = (current, depth) => {
+    if (!isPlainObject(current) || seen.has(current) || depth > 6) return
+    seen.add(current)
+    pushUnique(facts.codes, current.code)
+    if (isPlainObject(current.details)) {
+      const details = current.details
+      pushUnique(facts.codes, details.causeCode)
+      pushUnique(facts.codes, details.cause)
+      if (typeof details.providerId === 'string') facts.providerId ??= details.providerId
+      if (typeof details.modelId === 'string') facts.modelId ??= details.modelId
+      if (typeof details.secretRef === 'string') facts.secretRef ??= details.secretRef
+      if (typeof details.driverId === 'string') facts.driverId ??= details.driverId
+      readCompatibility({ reasons: details.reasons })
+      if (isPlainObject(details.compatibility)) readCompatibility(details.compatibility)
+      if (details.binding !== undefined) readBinding(details.binding)
+      if (details.modelConfig !== undefined) readBinding(details.modelConfig)
+    }
+    if (isPlainObject(current.compatibility)) readCompatibility(current.compatibility)
+    if (current.binding !== undefined) readBinding(current.binding)
+    if (current.modelConfig !== undefined) readBinding(current.modelConfig)
+    if (current.cause !== undefined && typeof current.cause === 'object') visit(current.cause, depth + 1)
+  }
+  visit(error, 0)
+  for (const message of facts.reasonMessages) {
+    const params = /unsupported model parameters:\s*([^\n]+)/i.exec(message)
+    if (params) for (const item of params[1].split(',')) pushUnique(facts.unsupportedParameters, item.trim())
+    const effort = /reasoningEffort\s+"([^"]+)"/i.exec(message)
+    if (effort) facts.reasoningEffort ??= effort[1]
+  }
+  return facts
+}
+
+function inferUiErrorDriver(facts) {
+  if (facts.codes.some((code) => code.startsWith('CLAUDE_'))) return 'claude'
+  if (facts.codes.some((code) => code.startsWith('OPENCODE_'))) return 'opencode'
+  const bound = facts.boundDriverId ?? facts.driverId
+  if (bound === 'claude' || bound === 'claude-code') return 'claude'
+  if (bound === 'opencode') return 'opencode'
+  if (bound === 'native') return 'native'
+  return undefined
+}
+
+function driverDisplayName(driver) {
+  if (driver === 'claude') return 'Claude Code'
+  if (driver === 'opencode') return 'OpenCode'
+  if (driver === 'native') return 'dsh'
+  return '所选驱动'
+}
+
+/**
+ * Build a readable, actionable Chinese hint for a failed Agent Runtime UI API
+ * call (driver switch / default driver). Never includes secret values.
+ */
+export function buildUiApiErrorHint(error) {
+  const facts = collectUiErrorFacts(error)
+  const hasCode = (code) => facts.codes.includes(code)
+  const hasReason = (reason) => facts.reasons.includes(reason)
+  const driver = inferUiErrorDriver(facts)
+  const driverName = driverDisplayName(driver)
+  const label = facts.providerId && facts.modelId
+    ? `${facts.providerId}/${facts.modelId}`
+    : (facts.modelId ?? facts.providerId ?? '当前 DSH 模型')
+  const protocolLabel = facts.protocol === undefined ? undefined : (PROTOCOL_LABELS[facts.protocol] ?? facts.protocol)
+
+  if (hasCode('DRIVER_SWITCH_FORBIDDEN')) {
+    return '当前会话已经开始或不是空白会话，驱动已锁定，不能切换。只有尚未发送消息的空白新会话可以切换 Agent Loop 驱动；如需使用其他驱动，请新建会话后重试。'
+  }
+  if (hasCode('MODEL_SWITCH_FORBIDDEN')) {
+    return '不能在切换 Agent Loop 驱动的同时切换模型。请新建空白会话后重试，或先在 DSH 模型选择器中确认模型与目标驱动兼容。'
+  }
+  if (hasCode('DRIVER_UNKNOWN')) return '所选驱动未注册或当前不可用。请刷新页面后重新选择驱动。'
+  if (hasCode('UI_API_INVALID')) return '请求参数无效。请刷新页面后重试。'
+
+  if (hasCode('MODEL_SECRET_UNAVAILABLE') || hasReason('CHECK_CREDENTIAL') || /credential/i.test(String(error?.message ?? ''))) {
+    const ref = facts.secretRef === undefined ? '' : `（${facts.secretRef}）`
+    return `当前 DSH 模型的凭证不可用${ref}：凭证引用缺失、未配置或无法解析。请到 DSH 设置 → 模型/凭证中为该 Provider 配置对应的 API Key，然后重试。`
+  }
+  if (hasCode('MODEL_CONFIG_UNAVAILABLE')) {
+    return `无法读取当前 DSH 模型配置${facts.providerId || facts.modelId ? `（${label}）` : ''}。请确认 DSH 模型选择器中已选择有效模型，并检查该 Provider 的 endpoint/baseURL 配置；或到 DSH 模型选择器改用其他模型后重试。`
+  }
+  if (hasReason('MODEL_ADAPTER_UNKNOWN')) {
+    return `没有为 ${driverName} 注册模型适配器，无法切换。请改用 dsh 驱动，或重新加载插件后重试。`
+  }
+  if (hasCode('MODEL_ADAPTER_UNVERIFIED') || hasReason('MODEL_ADAPTER_UNVERIFIED') || /not verified|unverified/i.test(String(error?.message ?? ''))) {
+    return '所选驱动或运行时版本尚未验证，已拒绝启动。请使用已验证版本（如 OpenCode 2.6.7、Claude Agent SDK 0.3.358），或改用 dsh 驱动后重试。'
+  }
+  if (hasCode('MODEL_BINDING_COMMIT_FAILED') || hasCode('MODEL_BINDING_PERSIST_FAILED')) {
+    return '模型绑定未能保存到当前 DSH 会话。请重试；若持续失败，请检查 DSH 会话存储状态，或改用 dsh 驱动。'
+  }
+
+  const parameterIssue = hasReason('CHECK_PARAMETERS') || hasReason('CHECK_REASONING_EFFORT') || facts.unsupportedParameters.length > 0
+  const endpointOrProviderIssue = hasReason('CHECK_ENDPOINT') || hasReason('CHECK_PROVIDER') || hasReason('CHECK_MODEL_ID')
+    || hasReason('CHECK_CONTEXT_WINDOW') || hasReason('CHECK_TOOLCALLS') || hasReason('CHECK_STREAMING')
+  if (parameterIssue) {
+    const params = facts.unsupportedParameters.length > 0
+      ? facts.unsupportedParameters
+      : (hasReason('CHECK_REASONING_EFFORT') ? ['reasoningEffort'] : [])
+    const paramText = params.length > 0 ? params.join(', ') : '模型参数'
+    const effortText = facts.reasoningEffort === undefined ? '' : `（当前 reasoningEffort=${facts.reasoningEffort}）`
+    return `当前 DSH 模型 ${label} 的参数不被 ${driverName} 支持：${paramText}${effortText}。请在 DSH 模型选择器改用不带这些参数（或调整/降低 reasoningEffort）的模型，或改选 dsh 驱动后重试。`
+  }
+  if (endpointOrProviderIssue || hasCode('MODEL_INCOMPATIBLE')) {
+    const detail = `${facts.endpoint === undefined ? '' : `，endpoint：${facts.endpoint}`}${protocolLabel === undefined ? '' : `，协议：${protocolLabel}`}`
+    if (driver === 'claude') {
+      if (hasReason('CHECK_PROVIDER')) {
+        return `当前 DSH 模型 ${label} 的 Provider 不受 Claude Code 支持。请到 DSH 模型选择器改用 Anthropic Messages 协议模型（如 deepseek-official，或 opencode-go 的 minimax-m3 等 /anthropic 端点模型），或改选 OpenCode / dsh 驱动后重试。`
+      }
+      return `当前 DSH 模型 ${label}${detail} 与 Claude Code 不兼容：Claude Code 只支持 Anthropic Messages 协议端点。请到 DSH 模型选择器改用 Anthropic 协议模型（如 deepseek-official 的模型，或 opencode-go 的 minimax-m3 等 /anthropic 端点模型），或改选 OpenCode / dsh 驱动后重试。`
+    }
+    if (hasReason('CHECK_ENDPOINT') && facts.endpoint === undefined) {
+      return `无法为当前 DSH 模型 ${label} 解析可用的 endpoint${protocolLabel === undefined ? '' : `（协议：${protocolLabel}）`}。请检查 DSH 中该 Provider 的 endpoint/baseURL 配置，或到 DSH 模型选择器改用其他模型；也可改选 dsh 驱动后重试。`
+    }
+    if (hasReason('CHECK_ENDPOINT')) {
+      return `当前 DSH 模型 ${label}${detail} 的 endpoint 不被 ${driverName} 支持。请到 DSH 模型选择器改用兼容模型（Claude Code 需要 Anthropic Messages 协议端点；OpenCode 需可用的 http(s) endpoint），或改选 dsh 驱动后重试。`
+    }
+    if (hasReason('CHECK_PROVIDER')) {
+      return `当前 DSH 模型 ${label} 的 Provider 不受 ${driverName} 支持。请到 DSH 模型选择器改用受支持的 Provider/模型，或改选 dsh 驱动后重试。`
+    }
+    if (hasReason('CHECK_CONTEXT_WINDOW')) {
+      return `当前 DSH 模型 ${label} 的上下文窗口低于 ${driverName} 的要求。请到 DSH 模型选择器改用上下文更大的模型，或改选 dsh 驱动后重试。`
+    }
+    if (hasReason('CHECK_MODEL_ID')) {
+      return `当前 DSH 模型 ID（${label}）无效或包含不支持的字符。请到 DSH 模型选择器改用其他模型，或改选 dsh 驱动后重试。`
+    }
+    return `当前 DSH 模型 ${label}${detail} 与 ${driverName} 不兼容。请到 DSH 模型选择器改用兼容模型（Claude Code 需要 Anthropic Messages 协议端点；OpenCode 需可用的 http(s) endpoint），或改选 dsh 驱动后重试。`
+  }
+  if (facts.reasons.some((reason) => reason.startsWith('CHECK_'))) {
+    return `当前 DSH 模型 ${label} 未通过 ${driverName} 的兼容性检查（${facts.reasons.join(', ')}）。请到 DSH 模型选择器改用兼容模型，或改选 dsh 驱动后重试。`
+  }
+  return '操作失败。请查看错误信息后重试；若与驱动/模型切换有关，请确认当前 DSH 模型（provider/model/endpoint）、凭证配置与所选驱动是否兼容，或改用 dsh 驱动。'
+}
+
 async function readJsonBody(req) {
   const chunks = []
   let size = 0
@@ -251,7 +434,9 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind 
     } catch (error) {
       const code = typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR'
       const status = code === 'DRIVER_SWITCH_FORBIDDEN' ? 409 : code === 'DRIVER_UNKNOWN' || code === 'UI_API_INVALID' ? 400 : 500
-      sendJson(res, status, { error: { code, message: String(error?.message ?? error), ...(error?.details === undefined ? {} : { details: error.details }) } })
+      const hint = buildUiApiErrorHint(error)
+      const details = isPlainObject(error?.details) ? { ...error.details, hint } : error?.details
+      sendJson(res, status, { error: { code, message: String(error?.message ?? error), hint, ...(details === undefined ? {} : { details }) } })
     }
   }
 }

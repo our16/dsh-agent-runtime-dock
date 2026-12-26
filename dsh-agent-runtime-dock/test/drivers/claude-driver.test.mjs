@@ -445,7 +445,9 @@ dshTest('C03 steer/inject: current-turn pushable SDKUserMessage stream, prioriti
     const interactionSnapshot = handle.runtime.snapshot()
     assert.equal(interactionSnapshot.steerSeq, 2)
     assert.deepEqual(interactionSnapshot.interactions.map((i) => i.status), ['delivered', 'delivered'])
-    assert.throws(() => handle.agent.runMaintenance(async () => {}), (error) => error?.code === 'DRIVER_CAPABILITY_UNSUPPORTED')
+    // 1.4 O3: maintenance is implemented by the facade; it refuses only when
+    // the agent is not truly idle (a turn is active here).
+    assert.throws(() => handle.agent.runMaintenance(async () => {}), (error) => error?.code === 'AGENT_BUSY')
     // P2: model selection is recorded synchronously; it must not disturb the running turn.
     assert.doesNotThrow(() => handle.agent.model.select({ provider: 'm1-ping', model: 'ping' }))
     gate.resolve()

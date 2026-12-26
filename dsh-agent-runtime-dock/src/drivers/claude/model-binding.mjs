@@ -7,12 +7,24 @@
  *   resolve DSH config -> adapter compatibility -> resolve credential ->
  *   build SDK launch -> commit binding
  *
+ * 1.4 O4: config resolution, adapter compatibility, credential resolution and
+ * binding commit are delegated to the shared `management/model-switch.mjs`
+ * coordinator so Claude and OpenCode cannot drift. Failures keep the stable
+ * Claude prefix (`CLAUDE_MODEL_BINDING_FAILED`) with the shared `MODEL_*`
+ * code preserved in `details.causeCode`.
+ *
  * No secret value is ever stored in a binding, link, snapshot, log or error.
  * The SDK child environment is built transiently from process.env + non-model
  * queryOptions env + adapter env; adapter keys override ambient values.
  */
 
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
+import {
+  commitModelSwitch,
+  previewModelSwitch,
+  resolveModelSwitchCredential,
+  summarizeModelBinding,
+} from '../../management/model-switch.mjs'
 
 const RESERVED_MODEL_ENV_KEYS = Object.freeze([
   'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
@@ -153,15 +165,8 @@ export function claudeSelectionMatchesBinding(binding, selection) {
 
 /** Safe, non-sensitive binding summary for link/snapshot diagnostics. */
 export function summarizeClaudeModelBinding(bindingOrConfig) {
-  const model = bindingOrConfig?.model ?? bindingOrConfig
-  if (!isPlainObject(model) || !hasStringValue(model.providerId) || !hasStringValue(model.modelId)) return undefined
-  const reasoningEffort = model.parameters?.reasoningEffort ?? model.metadata?.reasoningEffort
-  return {
-    providerId: model.providerId,
-    modelId: model.modelId,
-    ...(typeof reasoningEffort === 'string' && reasoningEffort.length > 0 ? { reasoningEffort } : {}),
-    ...(typeof model.source?.revision === 'string' && model.source.revision.length > 0 ? { revision: model.source.revision } : {}),
-  }
+  // Claude link/snapshot summaries intentionally expose no secretRef or endpoint fingerprint.
+  return summarizeModelBinding(bindingOrConfig, { includeSecretRef: false, includeConfigFingerprint: false })
 }
 
 function requireManager(manager) {
@@ -172,82 +177,15 @@ function requireManager(manager) {
   }
 }
 
-async function resolveCompatibleConfig({ manager, runtimeId, selection }) {
-  requireManager(manager)
-  let config
-  try {
-    config = await manager.resolver.resolveCurrent(selection)
-  } catch (error) {
-    throw bindingError(
-      error?.code ?? 'MODEL_CONFIG_UNAVAILABLE',
-      `Claude Model Binding could not resolve DSH model config: ${error?.message ?? error}`,
-      {
-        ...(selection?.provider === undefined ? {} : { providerId: selection.provider }),
-        ...(selection?.model === undefined ? {} : { modelId: selection.model }),
-      },
-    )
-  }
-  if (!isPlainObject(config) || !hasStringValue(config.providerId) || !hasStringValue(config.modelId)) {
-    throw bindingError('MODEL_CONFIG_UNAVAILABLE', 'Claude Model Binding resolved an invalid DSH model config')
-  }
-  let compatibility
-  try {
-    compatibility = manager.adapters.checkCompatibility(runtimeId, config)
-  } catch (error) {
-    throw bindingError(
-      error?.code ?? 'MODEL_INCOMPATIBLE',
-      `Claude Model Adapter compatibility check failed: ${error?.message ?? error}`,
-      { providerId: config.providerId, modelId: config.modelId },
-    )
-  }
-  if (!compatibility || compatibility.compatible !== true) {
-    throw bindingError(
-      'MODEL_INCOMPATIBLE',
-      `DSH model ${config.providerId}/${config.modelId} is not compatible with the Claude runtime`,
-      {
-        providerId: config.providerId,
-        modelId: config.modelId,
-        reasons: Array.isArray(compatibility?.reasons) ? compatibility.reasons.map((item) => item?.code ?? 'CHECK_FAILED') : [],
-      },
-    )
-  }
-  return { config, compatibility }
-}
-
-async function resolveCredential(manager, config) {
-  const secretRef = config.credentials?.secretRef
-  if (!hasStringValue(secretRef)) {
-    throw bindingError(
-      'MODEL_SECRET_UNAVAILABLE',
-      `DSH credential reference is missing for ${config.providerId}/${config.modelId}`,
-      { providerId: config.providerId, modelId: config.modelId },
-    )
-  }
-  if (typeof manager.resolver.resolveSecret !== 'function') {
-    throw bindingError(
-      'MODEL_SECRET_UNAVAILABLE',
-      'DSH credential resolver is unavailable for Claude Model Binding',
-      { providerId: config.providerId, modelId: config.modelId, secretRef },
-    )
-  }
-  let secretValue
-  try {
-    secretValue = await manager.resolver.resolveSecret(secretRef)
-  } catch {
-    throw bindingError(
-      'MODEL_SECRET_UNAVAILABLE',
-      `DSH credential could not be resolved for ${config.providerId}/${config.modelId}`,
-      { providerId: config.providerId, modelId: config.modelId, secretRef },
-    )
-  }
-  if (!hasStringValue(secretValue)) {
-    throw bindingError(
-      'MODEL_SECRET_UNAVAILABLE',
-      `DSH credential is not configured for ${config.providerId}/${config.modelId}`,
-      { providerId: config.providerId, modelId: config.modelId, secretRef },
-    )
-  }
-  return secretValue
+/** Wrap a shared MODEL_* switch failure in the stable Claude binding error. */
+function wrapModelSwitchError(error, message) {
+  if (error?.code === 'CLAUDE_MODEL_BINDING_FAILED') return error
+  return bindingError(
+    hasStringValue(error?.code) ? error.code : 'MODEL_BINDING_COMMIT_FAILED',
+    `${message}: ${error?.message ?? error}`,
+    isPlainObject(error?.details) ? error.details : {},
+    error,
+  )
 }
 
 function buildSdkLaunch({ manager, runtimeId, config, secretValue, baseEnv, extraEnv }) {
@@ -336,7 +274,12 @@ export async function buildClaudeTurnLaunch({ manager, runtimeId, config, baseEn
       },
     )
   }
-  const secretValue = await resolveCredential(manager, config)
+  let secretValue
+  try {
+    secretValue = await resolveModelSwitchCredential({ manager, target: { config } })
+  } catch (error) {
+    throw wrapModelSwitchError(error, 'Claude Model Binding credential check failed')
+  }
   const launch = buildSdkLaunch({ manager, runtimeId, config, secretValue, baseEnv, extraEnv })
   return launch
 }
@@ -359,41 +302,34 @@ export async function preflightClaudeModelBinding({
   if (typeof manager.resolveModelForSession !== 'function') {
     throw bindingError('MODEL_CONFIG_UNAVAILABLE', 'AgentRuntimeManager.resolveModelForSession is unavailable')
   }
-  const { config, compatibility } = await resolveCompatibleConfig({ manager, runtimeId, selection })
-  // Credential + SDK launch preflight happen before any binding commit.
-  const secretValue = await resolveCredential(manager, config)
-  buildSdkLaunch({ manager, runtimeId, config, secretValue, baseEnv, extraEnv })
-
-  let resolved
+  let target
   try {
-    resolved = await manager.resolveModelForSession({
-      sessionId,
-      runtimeId,
-      driverId,
-      mode: 'create',
-      ...(selection === undefined ? {} : { selection }),
-      currentConfig: config,
+    target = await previewModelSwitch({ manager, runtimeId, driverId, selection })
+  } catch (error) {
+    throw wrapModelSwitchError(error, 'Claude Model Binding preflight failed')
+  }
+  let secretValue
+  try {
+    secretValue = await resolveModelSwitchCredential({ manager, target })
+  } catch (error) {
+    throw wrapModelSwitchError(error, 'Claude Model Binding preflight failed')
+  }
+  // SDK launch preflight happens before any binding commit.
+  buildSdkLaunch({ manager, runtimeId, config: target.config, secretValue, baseEnv, extraEnv })
+  let binding
+  try {
+    binding = await commitModelSwitch({
+      manager, runtimeId, driverId, sessionId, selection, config: target.config, mode: 'create',
     })
   } catch (error) {
-    throw bindingError(
-      error?.code ?? 'MODEL_BINDING_COMMIT_FAILED',
-      `Claude Model Binding could not be committed: ${error?.message ?? error}`,
-      { providerId: config.providerId, modelId: config.modelId },
-    )
-  }
-  if (!isPlainObject(resolved?.binding)) {
-    throw bindingError(
-      'MODEL_BINDING_COMMIT_FAILED',
-      'Claude Model Binding returned no versioned binding snapshot',
-      { providerId: config.providerId, modelId: config.modelId },
-    )
+    throw wrapModelSwitchError(error, 'Claude Model Binding could not be committed')
   }
   return {
-    config,
-    binding: resolved.binding,
-    compatibility,
-    source: resolved.source,
-    bindingMode: resolved.binding.bindingMode,
+    config: target.config,
+    binding,
+    compatibility: target.compatibility,
+    source: binding.bindingMode === 'created' ? 'current' : 'session',
+    bindingMode: binding.bindingMode,
   }
 }
 
@@ -414,38 +350,32 @@ export async function switchClaudeModelBinding({
   if (typeof manager.switchSessionModel !== 'function') {
     throw bindingError('MODEL_CONFIG_UNAVAILABLE', 'AgentRuntimeManager.switchSessionModel is unavailable')
   }
-  const { config, compatibility } = await resolveCompatibleConfig({ manager, runtimeId, selection })
-  const secretValue = await resolveCredential(manager, config)
-  const launch = buildSdkLaunch({ manager, runtimeId, config, secretValue, baseEnv, extraEnv })
-  let resolved
+  let target
   try {
-    resolved = await manager.switchSessionModel({
-      sessionId,
-      runtimeId,
-      driverId,
-      selection,
-      currentConfig: config,
-      reason: 'session-model-selection',
+    target = await previewModelSwitch({ manager, runtimeId, driverId, selection })
+  } catch (error) {
+    throw wrapModelSwitchError(error, 'Claude Model Binding switch preflight failed')
+  }
+  let secretValue
+  try {
+    secretValue = await resolveModelSwitchCredential({ manager, target })
+  } catch (error) {
+    throw wrapModelSwitchError(error, 'Claude Model Binding switch preflight failed')
+  }
+  const launch = buildSdkLaunch({ manager, runtimeId, config: target.config, secretValue, baseEnv, extraEnv })
+  let binding
+  try {
+    binding = await commitModelSwitch({
+      manager, runtimeId, driverId, sessionId, selection, config: target.config, reason: 'session-model-selection', mode: 'switch',
     })
   } catch (error) {
-    throw bindingError(
-      error?.code ?? 'MODEL_BINDING_COMMIT_FAILED',
-      `Claude Model Binding could not be switched: ${error?.message ?? error}`,
-      { providerId: config.providerId, modelId: config.modelId },
-    )
-  }
-  if (!isPlainObject(resolved?.binding)) {
-    throw bindingError(
-      'MODEL_BINDING_COMMIT_FAILED',
-      'Claude Model Binding switch returned no versioned binding snapshot',
-      { providerId: config.providerId, modelId: config.modelId },
-    )
+    throw wrapModelSwitchError(error, 'Claude Model Binding could not be switched')
   }
   return {
-    config,
-    binding: resolved.binding,
-    switched: resolved.switched === true,
-    compatibility,
+    config: target.config,
+    binding,
+    switched: binding.bindingMode === 'switched',
+    compatibility: target.compatibility,
     launch,
   }
 }

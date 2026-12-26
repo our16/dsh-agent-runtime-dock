@@ -394,3 +394,64 @@ dshTest('B2.2.1-C: two concurrent pending approvals route by nativeRequestId, du
     await host.dispose()
   }
 })
+
+// O9 (callIdCorrelation, scoped): one provider tool-call id flows through
+// tool/call, assistant tool-call blocks, tool/result and native approvals for
+// both the allowed and the rejected path. MCP Host Tool correlation stays
+// unavailable (covered by opencode-host-tool-execution.test.mjs).
+dshTest('O9 native tool callId correlation: allowed + rejected calls keep one provider id across tool/assistant/approval events', async () => {
+  const providerIds = ['call_o9_native_1', 'call_o9_native_2']
+  const mock = await createMockLlm({
+    script: (prompt, body) => {
+      const messages = Array.isArray(body?.messages) ? body.messages : []
+      const results = messages.filter((m) => m?.role === 'user' && Array.isArray(m.content) && m.content.some((c) => c?.type === 'tool_result')).length
+      if (results === 0) return { deltas: [], tools: [{ id: providerIds[0], name: 'shell', input: { command: 'echo O9_NATIVE_ALLOWED' } }] }
+      if (results === 1) return { deltas: [], tools: [{ id: providerIds[1], name: 'shell', input: { command: 'echo O9_NATIVE_DENIED' } }] }
+      return { deltas: ['O9_CALLID_DONE'], tools: [] }
+    },
+  })
+  const { host, dock, approvals } = await setupHost(mock.url, { decision: (req, count) => (count === 1 ? 'allowed-once' : 'rejected') })
+  let handle
+  try {
+    handle = await createSession(host, dock, 'o9-native-callid')
+    handle.agent.followup(host.userMessage('O9_CALLID run two native shell calls'))
+    await handle.agent.whenIdle()
+    // OpenCode ends the execution as interrupted once a native tool is rejected;
+    // the tool/result error and the ids below stay correlated on that path too.
+    assert.deepEqual(eventsOf(handle.agent, 'turn/end').map((e) => e.data.reason), [{ kind: 'aborted', reason: { kind: 'user' } }])
+    assert.equal(handle.agent.status, 'idle')
+
+    // tool/call, assistant tool-call blocks and tool/result all carry the provider id.
+    const toolCalls = eventsOf(handle.agent, 'tool/call')
+    assert.deepEqual(toolCalls.map((e) => e.data.callId), providerIds)
+    const assistantIds = eventsOf(handle.agent, 'assistant/message')
+      .flatMap((e) => e.data.message.content.filter((b) => b.type === 'tool-call').map((b) => b.id))
+    assert.deepEqual(assistantIds, providerIds)
+    const toolResults = eventsOf(handle.agent, 'tool/result')
+    assert.deepEqual(toolResults.map((e) => e.data.message.toolCallId), providerIds)
+    assert.equal(toolResults[0].data.message.isError, false)
+    assert.equal(toolResults[1].data.message.isError, true, 'rejected native tool must surface as an error result with the same id')
+    const toolResultIndex = handle.agent.session.snapshotEvents().findIndex((e) => e.type === 'tool/result')
+    assert.ok(toolResultIndex > handle.agent.session.snapshotEvents().findIndex((e) => e.type === 'tool/call'), 'tool/call precedes tool/result')
+
+    // Native approvals share the same callId; the DSH audit request id stays independent.
+    const asked = eventsOf(handle.agent, 'approval/asked')
+    const decided = eventsOf(handle.agent, 'approval/decided')
+    assert.equal(asked.length, 2)
+    assert.equal(decided.length, 2)
+    assert.deepEqual(asked.map((e) => e.data.callId), providerIds)
+    assert.deepEqual(approvals.map((a) => a.callId), providerIds)
+    assert.deepEqual(decided.map((e) => e.data.outcome), ['allowed-once', 'rejected'])
+    for (let index = 0; index < 2; index += 1) {
+      assert.equal(decided[index].data.id, asked[index].data.id, 'approval/decided pairs with approval/asked')
+      assert.notEqual(asked[index].data.id, asked[index].data.callId, 'DSH approval audit id must differ from the native call id')
+    }
+    const bridge = approvalBridgeOf(handle)
+    assert.equal(bridge.snapshot().mismatches.length, 0)
+    assert.equal(bridge.snapshot().active.length, 0)
+  } finally {
+    await handle?.dispose?.().catch(() => {})
+    await mock.close()
+    await host.dispose()
+  }
+})
