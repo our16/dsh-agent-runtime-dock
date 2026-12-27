@@ -183,11 +183,22 @@ test('case-03: create/resume/createFromData handle failures and link-store failu
   assert.equal(dock.getBinding('s-err'), undefined)
   assert.equal(await dock.linkStore.read('s-err'), undefined)
 
-  // Invalid handle shape is rejected and labeled DRIVER_INVALID.
-  const bad = makeDriver({ id: 'bad-handle', methods: { createAgent: async () => ({ agent: {} }) } })
+  // Invalid handle shape is rejected and labeled DRIVER_INVALID, and a
+  // handle that still exposes dispose() is cleaned up.
+  let badDisposed = 0
+  const bad = makeDriver({ id: 'bad-handle', methods: { createAgent: async () => ({ agent: {}, dispose: async () => { badDisposed += 1 } }) } })
   const dock2 = createAgentRuntimeDock({ defaultDriver: 'bad-handle' })
   dock2.registerDriver(bad)
   await assert.rejects(() => dock2.createAgent({}, { sessionId: 's-bad' }), DriverInvalidError)
+  assert.equal(badDisposed, 1)
+  let badResumeDisposed = 0
+  const badResumeStore = createMemoryLinkStore()
+  const badResume = makeDriver({ id: 'bad-resume', methods: { resume: async () => ({ agent: {}, dispose: async () => { badResumeDisposed += 1 } }) } })
+  const dockBadResume = createAgentRuntimeDock({ defaultDriver: 'bad-resume', linkStore: badResumeStore })
+  dockBadResume.registerDriver(badResume)
+  await badResumeStore.write({}, makePreviousLink('s-bad-resume', 'bad-resume'))
+  await assert.rejects(() => dockBadResume.resume({}, { resumeSessionId: 's-bad-resume' }), DriverInvalidError)
+  assert.equal(badResumeDisposed, 1)
 
   // A link-store write failure disposes the driver handle and does not bind.
   const alpha = makeFakeDriver('alpha')

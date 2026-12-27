@@ -83,6 +83,13 @@ function createControlledRuntime(options = {}) {
       if (options.notReady === true) return { activeTurnId: null }
       return { activeTurnId: activeTurn, queryActive: activeTurn !== null }
     },
+    boundMaxTokens() {
+      const source = runtime.ctx?.modelConfig ?? runtime.ctx?.modelBinding
+      if (source === null || typeof source !== 'object') return undefined
+      const model = source.model !== null && typeof source.model === 'object' ? source.model : source
+      const value = model?.parameters?.maxTokens
+      return Number.isSafeInteger(value) && value > 0 ? value : undefined
+    },
   }
   if (options.withoutSteer === true) delete runtime.steer
   if (options.withoutInject === true) delete runtime.inject

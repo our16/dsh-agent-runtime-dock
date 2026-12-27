@@ -3,12 +3,13 @@
  *
  * It binds to loopback only and exposes the same safe snapshots as
  * AgentRuntimeManager. It never exposes prepareLaunch() or any secret value.
- * When a token is configured, every /api request must present it.
+ * Every /api request must present the configured management token (fail-closed).
  */
 
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { RuntimeManagementError } from './errors.mjs'
 import { redactText } from './runtime-launcher.mjs'
@@ -71,11 +72,19 @@ function readJsonBody(req, limit = 64 * 1024) {
   })
 }
 
+function constantTimeEqual(left, right) {
+  if (typeof left !== 'string' || typeof right !== 'string') return false
+  const a = Buffer.from(left)
+  const b = Buffer.from(right)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 function authorized(req, token) {
-  if (token === undefined || token === null || token === '') return true
+  if (typeof token !== 'string' || token.length === 0) return false
   const header = req.headers['x-management-token']
+  if (constantTimeEqual(header, token)) return true
   const bearer = req.headers.authorization
-  return header === token || bearer === `Bearer ${token}`
+  return typeof bearer === 'string' && bearer.startsWith('Bearer ') && constantTimeEqual(bearer.slice(7), token)
 }
 const UI_SECRET_KEY_PATTERN =
   /^(authorization|proxy-authorization|cookie|set-cookie|password|passwd|token|access_token|accessToken|refresh_token|refreshToken|authToken|idToken|apiKey|api_key|secret|secretValue|secretKey|clientSecret|privateKey|private_key)$/i

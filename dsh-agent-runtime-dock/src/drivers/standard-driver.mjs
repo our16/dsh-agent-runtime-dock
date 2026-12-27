@@ -140,6 +140,11 @@ export class StandardDriverRuntime {
 
   async dispose() {}
 
+  /** Bound maxTokens from the driver-owned live model context, when known. */
+  boundMaxTokens() {
+    return undefined
+  }
+
   snapshot() {
     return { driverId: this.driverId, runtimeId: this.runtimeId, sessionId: this.sessionId }
   }

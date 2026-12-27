@@ -102,20 +102,11 @@ function pickBaseOptions(agentOptions) {
   return out
 }
 
-/**
- * Read the live Binding limits from the runtime-owned context without touching
- * credentials. Claude keeps the bound model config on ctx.modelConfig and
- * OpenCode keeps it on ctx.modelBinding; both update it after a committed switch.
- */
+/** Read the live Binding maxTokens through the Runtime's generic hook. */
 function readBoundMaxTokens(runtime) {
-  const ctx = runtime?.ctx
-  const sources = [ctx?.modelConfig, ctx?.modelBinding, runtime?.modelConfig, runtime?.modelBinding]
-  for (const source of sources) {
-    if (source === null || typeof source !== 'object') continue
-    const model = source.model !== null && typeof source.model === 'object' ? source.model : source
-    const value = model?.parameters?.maxTokens
-    if (Number.isSafeInteger(value) && value > 0) return value
-  }
+  try {
+    if (typeof runtime?.boundMaxTokens === 'function') return runtime.boundMaxTokens()
+  } catch { /* diagnostics/options view must stay readable */ }
   return undefined
 }
 
@@ -681,10 +672,21 @@ export async function createExternalAgentHandle(options) {
     await data.close?.().catch(() => {})
     throw error
   }
-  const preparation = SessionPreparation.create(session)
-  const facade = new ExternalAgentFacade({ loopCtx, session, agentOptions, driverRuntime, driverId, modelController })
-  const scope = createScope(loopCtx, facade)
-  facade.attachScope(scope)
+  let preparation
+  let facade
+  let scope
+  try {
+    preparation = SessionPreparation.create(session)
+    facade = new ExternalAgentFacade({ loopCtx, session, agentOptions, driverRuntime, driverId, modelController })
+    scope = createScope(loopCtx, facade)
+    facade.attachScope(scope)
+  } catch (error) {
+    try { await scope?.dispose?.() } catch { /* best effort */ }
+    try { await facade?.dispose?.() } catch { /* best effort */ }
+    try { preparation?.[Symbol.dispose]?.() } catch { /* best effort */ }
+    try { await data.close?.() } catch { /* best effort */ }
+    throw error
+  }
   let detachSession
   let detachAgent
   let unfollowScope
@@ -706,11 +708,11 @@ export async function createExternalAgentHandle(options) {
       await Promise.all([unfollowOwner?.(), unfollowScope?.()].map((item) => Promise.resolve(item).catch(() => {})))
     }
   }
-  const ownerDisposer = ownerCtx?.effect?.(function* () {
-    yield () => { void dispose().catch(() => {}) }
-  }, 'externalAgent.owner(' + sessionId + ')')
-  unfollowOwner = () => Promise.resolve(ownerDisposer?.())
   try {
+    const ownerDisposer = ownerCtx?.effect?.(function* () {
+      yield () => { void dispose().catch(() => {}) }
+    }, 'externalAgent.owner(' + sessionId + ')')
+    unfollowOwner = () => Promise.resolve(ownerDisposer?.())
     if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('agent ' + sessionId + ' creation aborted')
     unfollowScope = loopCtx.effect(function* () {
       yield scope.rawDispose
@@ -733,6 +735,6 @@ export async function createExternalAgentHandle(options) {
     await dispose().catch(() => {})
     throw error
   } finally {
-    preparation[Symbol.dispose]()
+    preparation?.[Symbol.dispose]?.()
   }
 }

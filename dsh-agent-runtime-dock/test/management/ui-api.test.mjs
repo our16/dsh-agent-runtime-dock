@@ -115,10 +115,11 @@ test('ui-api: default driver mutation persists and is restored on the next start
   assert.equal(readUiConfig(configPath).defaultDriver, 'opencode')
 })
 
-async function invoke(handler, { method = 'GET', url, body } = {}) {
+async function invoke(handler, { method = 'GET', url, body, headers = {} } = {}) {
   const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
   req.method = method
   req.url = url
+  req.headers = headers
   return await new Promise((resolve) => {
     const res = {
       status: 0,
@@ -128,6 +129,30 @@ async function invoke(handler, { method = 'GET', url, body } = {}) {
     Promise.resolve(handler(req, res)).catch((error) => resolve({ status: 500, error }))
   })
 }
+
+test('ui-api: HTTP write route rejects cross-origin and non-JSON browser requests', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  const handler = createAgentRuntimeDockUiApi({ dock, configPath })
+  const cross = await invoke(handler, {
+    method: 'POST', url: UI_API_PREFIX + '/session-driver', body: { sessionId: 'blank-1', driverId: 'claude' },
+    headers: { origin: 'https://evil.example', host: 'localhost:3000', 'sec-fetch-site': 'cross-site' },
+  })
+  assert.equal(cross.status, 403)
+  assert.equal(cross.body.error.code, 'UI_API_FORBIDDEN')
+  const form = await invoke(handler, {
+    method: 'POST', url: UI_API_PREFIX + '/default-driver', body: { driverId: 'opencode' },
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+  })
+  assert.equal(form.status, 403)
+  assert.equal(dock.getSelectedDriver('blank-1'), undefined)
+  assert.equal(dock.getDefaultDriver(), 'native')
+  const sameOrigin = await invoke(handler, {
+    method: 'POST', url: UI_API_PREFIX + '/default-driver', body: { driverId: 'opencode' },
+    headers: { origin: 'http://localhost:3000', host: 'localhost:3000', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+  })
+  assert.equal(sameOrigin.status, 200)
+})
 
 test('ui-api: HTTP route serves state, mutates default/session driver and maps forbidden to 409', async () => {
   const dock = makeFakeDock()

@@ -2,6 +2,15 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## Unreleased — lifecycle hardening, security and lazy OpenCode startup
+
+- **资源与失败清理**：OpenCode 创建/恢复/reattach 失败统一 dispose 已发布 DSH handle；detached host 由 driver dispose 直接关闭；Dock `createAgent`/`resume` 在 invalid handle 时释放 handle；`createExternalAgentHandle` 初始化失败关闭 SessionData/scope。
+- **rebind 下沉**：空白会话切换移入 `AgentRuntimeDock.rebindBlankSession()`，修复 sessionData open 失败无回滚，plugin 只注入 blank/openData/recreate/isLive hooks。
+- **安全加固**：console-server 无 token 改为 fail-closed、`timingSafeEqual` 比较、移除 UI URL query token；插件 UI API 拒绝跨站 POST 和非 JSON 写请求（403 `UI_API_FORBIDDEN`）。
+- **契约与解耦**：`AgentRuntimeManager` 显式保存 `ctx` / `dock`；`boundMaxTokens` 改为 Runtime 通用 hook；`plugin` / `native-driver` / `link-store` 统一经 `importDshPackage()` 加载 DSH 包；同步修正 AGENTS/README/docs08 的过期口径。
+- **OpenCode 空白会话懒启动**：`createFromData` 切换时只做 runtime/模型/凭证预检、提交 Model Binding 并写入 `nativeSessionId: null` 的 lazy Link；第一条消息才创建嵌入 host/SQLite/event stream/native session，并补写带真实 `nativeSessionId` 的 Link；未发送即切换/关闭不启动 host；空白 lazy 会话重启恢复会回退到安全的 blank 草稿恢复路径。
+- **测试**：新增 P0/P1/安全/lazy 回归（OpenCode 失败清理、Dock invalid handle、lazy 首消息/首个 Link 刷新、lazy 空白 resume、UI CSRF、console fail-closed）。真实 DSH 0.4 套件与默认套件均通过。
+
 ## 2.0.0 — 2026-12-27
 
 2.0.0 为 DSH **0.4.0-rc.1** 适配版本：支持范围改为 `>=0.4.0-rc.1 <0.5.0-0`，不再兼容 DSH 0.3（宿主范围不兼容变更，按 SemVer 升为 MAJOR）。内部 Driver 契约（`createAgent` / `resume` / `createFromData` / `dispose`）保持不变，改动集中在宿主边界：

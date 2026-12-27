@@ -36,6 +36,8 @@ function fail(code, message, details, cause) {
 
 export class AgentRuntimeManager {
   constructor(options = {}) {
+    this.ctx = options.ctx
+    this.dock = options.dock
     this.now = options.now ?? Date.now
     this.platform = options.platform ?? process.platform
     this.env = options.env ?? process.env

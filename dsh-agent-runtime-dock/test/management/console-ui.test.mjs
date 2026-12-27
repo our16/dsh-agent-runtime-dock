@@ -646,3 +646,14 @@ test('console-ui: inline management console script parses cleanly', () => {
   assert.ok(match, 'console script block must exist')
   assert.doesNotThrow(() => new vm.Script(match[1], { filename: 'console.html#script' }))
 })
+
+test('console-ui: missing management token fails closed instead of allowing anonymous API access', async () => {
+  const handle = await createManagementConsole({ manager: { getModelStatus: async () => ({ available: false }) }, host: '127.0.0.1', port: 0 })
+  try {
+    const res = await fetch(handle.url + 'api/management/model')
+    assert.equal(res.status, 401)
+    assert.equal((await res.json()).error.code, 'CONSOLE_UNAUTHORIZED')
+  } finally {
+    await handle.close()
+  }
+})

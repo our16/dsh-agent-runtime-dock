@@ -166,7 +166,7 @@ Set-Location dsh-agent-runtime-dock
 - 2 空格缩进、单引号、无分号；与周围文件保持一致。
 - 导出函数与复杂逻辑写简洁 JSDoc；注释用英文、说明“为什么/不变量”，不要复述代码。
 - 错误应带有稳定 `code`（如 `DRIVER_*`、`CLAUDE_*`、`OPENCODE_*`、`MODEL_*`）与必要 `details`，保留原始 `cause`；清理/关闭错误不得吞掉主错误，但清理失败不得掩盖原始异常。
-- 不新增第三方依赖，除非用户明确要求并评估许可证/体积/安全；当前运行时依赖固定为 `@anthropic-ai/claude-agent-sdk@0.3.358`、`zod@4.6.7`。
+- 不新增第三方依赖，除非用户明确要求并评估许可证/体积/安全；当前运行时依赖固定为 `@anthropic-ai/claude-agent-sdk@0.3.358`、`@opencode/sdk@2.6.7`、`zod@4.6.7`。
 - 不修改 `client.js` 的既有 UI 注入/选择器语义除非任务明确要求；UI 逻辑遵守 DSH 客户端现有 `h()`/portal/样式约定。
 
 ### 6.2 模块职责

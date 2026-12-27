@@ -1,5 +1,7 @@
 # M4/M5 Unified Harness Completion Architecture
 
+> **历史文档**：以下内容基于 DSH 0.3 时期的设计决策；当前 0.4 适配状态与能力以 `docs/2.0.0/acceptance-report.md` 和当前源码为准（Pi Driver 仍未实现）。
+>
 > **文档性质**：正式架构设计文档（design-only）。本轮**不修改任何生产代码、测试代码或 profile 配置**；仅输出统一契约、模块依赖、阶段重规划与验收标准，决策冻结版 v2；实施顺序为阶段 A–G。
 > **版本**：决策冻结版 v2 · 2026-12-25（Asia/Shanghai）
 > **目标宿主**：DSH `0.3.0-rc.5`（Desktop `app.asar` 实测）；Contract `0.1.0`。

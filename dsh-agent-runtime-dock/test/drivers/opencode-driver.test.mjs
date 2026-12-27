@@ -6,7 +6,7 @@ import path from 'node:path'
 import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 import { createTestHost } from '../../test-support/l1-host.mjs'
 import { createMockLlm, FAKE_SECRET, OPENCODE_EXE, hasOpenCode } from '../../test-support/opencode.mjs'
-import { SESSION_LINK_RECORD_TYPE } from '../../src/link.mjs'
+import { SESSION_LINK_RECORD_TYPE, sessionLinkFromEvents } from '../../src/link.mjs'
 import { deriveCompatLevel, validateDriverManifest } from '../../src/protocol.mjs'
 import { openCodeCapabilities, openCodeManifest } from '../../src/drivers/opencode/capabilities.mjs'
 
@@ -125,6 +125,115 @@ dshTest('M3-B1 OpenCode Driver: explicit routing, embedded SDK host, streaming, 
     await handle?.dispose?.().catch(() => {})
     await mock.close()
     await host.dispose()
+  }
+})
+
+dshTest('M3-B1 OpenCode Driver: failed post-publish model binding releases the DSH handle and write lease', async () => {
+  const mock = await createMockLlm()
+  const { host, manager, dock } = await setupHost(mock.url)
+  const dir = fs.mkdtempSync(path.join(host.root, 'opencode-failed-publish-'))
+  const sessionId = 'sess-opencode-failed-publish'
+  try {
+    dock.selectDriver(sessionId, 'opencode')
+    const originalFlush = manager.flushModelBinding.bind(manager)
+    manager.flushModelBinding = () => false
+    await assert.rejects(
+      () => host.ctx.agents.create({ sessionId, meta: { cwd: dir }, agentOptions: { provider: 'm1-ping', model: 'ping' } }),
+      (error) => error?.code === 'OPENCODE_MODEL_BINDING_FAILED',
+    )
+    assert.equal(host.ctx.agents.get(sessionId), undefined, 'failed publish must not leave a ghost agent')
+    assert.equal(dock.liveHandles.has(sessionId), false)
+    const data = await host.ctx.sessionData.open(sessionId, { mode: 'write' })
+    await data.close?.()
+    manager.flushModelBinding = originalFlush
+  } finally {
+    await host.dispose()
+    await mock.close()
+  }
+})
+
+dshTest('M3-B1 OpenCode Driver: blank-session rebind is lazy until the first message and then refreshes the link', async () => {
+  const mock = await createMockLlm({ script: () => ({ deltas: ['LAZY_OK'], tools: [] }) })
+  const { host, manager, dock } = await setupHost(mock.url)
+  const sessionId = 'sess-opencode-lazy-rebind'
+  try {
+    const native = await host.ctx.agents.create({
+      sessionId,
+      meta: { cwd: host.root },
+      agentOptions: { provider: 'm1-ping', model: 'ping' },
+    })
+    assert.equal(native.driverId, 'native')
+    await dock.rebindBlankSession(sessionId, 'opencode', {
+      isBlank: async () => true,
+      openData: (id) => host.ctx.sessionData.open(id, { mode: 'write' }),
+      recreate: (data, options) => host.ctx.agents.createFromData(data, options),
+      isLive: (id) => host.ctx.agents.get(id) !== undefined,
+    })
+    const agent = host.ctx.agents.get(sessionId)
+    assert.ok(agent, 'lazy rebind still publishes an Agent')
+    assert.equal(dock.getBinding(sessionId), 'opencode')
+    const wrapped = dock.liveHandles.get(sessionId).handle
+    const lazySnapshot = wrapped.runtime.snapshot()
+    assert.equal(lazySnapshot.lazy, true)
+    assert.equal(lazySnapshot.nativeSessionId, null, 'no native session is created before the first message')
+    assert.equal(lazySnapshot.sseStatus, 'not_started')
+    assert.equal(dock.getDriver('opencode').inspect().activeSessions, 0)
+    const lazyLink = sessionLinkFromEvents(agent.session.snapshotEvents())
+    assert.equal(lazyLink.extra.lazy, true)
+    assert.equal(lazyLink.nativeSessionId, null)
+    assert.equal((await manager.getModelBinding(sessionId)).model.providerId, 'm1-ping')
+    assert.equal(mock.requests.length, 0)
+
+    agent.followup(host.userMessage('LAZY_FIRST_MESSAGE'))
+    await agent.whenIdle()
+    assert.deepEqual(host.agentErrors, [])
+    assert.equal(assistantText(agent), 'LAZY_OK')
+    const startedSnapshot = wrapped.runtime.snapshot()
+    assert.match(startedSnapshot.nativeSessionId, /^ses_/)
+    assert.equal(startedSnapshot.lazy, undefined)
+    const startedLink = sessionLinkFromEvents(agent.session.snapshotEvents())
+    assert.match(startedLink.nativeSessionId, /^ses_/)
+    assert.equal(startedLink.extra.lazy, undefined)
+    assert.equal(startedLink.extra.nativeSessionId, startedLink.nativeSessionId)
+    assert.equal(dock.getDriver('opencode').inspect().activeSessions, 1)
+    assert.equal(mock.requests.length >= 1, true)
+  } finally {
+    await host.dispose()
+    await mock.close()
+  }
+})
+
+dshTest('M3-B1 OpenCode Driver: a lazy blank rebind resumes cleanly before its first message', async () => {
+  const mock = await createMockLlm({ script: () => ({ deltas: ['RESUME_LAZY_OK'], tools: [] }) })
+  const { host, dock } = await setupHost(mock.url)
+  const sessionId = 'sess-opencode-lazy-resume'
+  let resumed
+  try {
+    await host.ctx.agents.create({
+      sessionId,
+      meta: { cwd: host.root },
+      agentOptions: { provider: 'm1-ping', model: 'ping' },
+    })
+    await dock.rebindBlankSession(sessionId, 'opencode', {
+      isBlank: async () => true,
+      openData: (id) => host.ctx.sessionData.open(id, { mode: 'write' }),
+      recreate: (data, options) => host.ctx.agents.createFromData(data, options),
+      isLive: (id) => host.ctx.agents.get(id) !== undefined,
+    })
+    assert.equal(dock.liveHandles.get(sessionId).handle.runtime.snapshot().lazy, true)
+    await dock.liveHandles.get(sessionId).handle.dispose()
+    assert.equal(host.ctx.agents.get(sessionId), undefined)
+    resumed = await dock.resume(host.ctx, { resumeSessionId: sessionId })
+    assert.match(resumed.link.nativeSessionId, /^ses_/)
+    assert.equal(sessionLinkFromEvents(resumed.agent.session.snapshotEvents()).extra.lazy, undefined)
+    resumed.agent.followup(host.userMessage('LAZY_RESUME_MESSAGE'))
+    await resumed.agent.whenIdle()
+    assert.deepEqual(host.agentErrors, [])
+    assert.equal(assistantText(resumed.agent), 'RESUME_LAZY_OK')
+  } finally {
+    await resumed?.dispose?.().catch(() => {})
+    await host.dispose()
+    await mock.close()
   }
 })
 

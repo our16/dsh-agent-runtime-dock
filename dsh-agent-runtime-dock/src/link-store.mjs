@@ -6,8 +6,10 @@
  * from the persistence backend (or directly from SessionData).
  */
 
-import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
+import { importDshPackage } from './dsh-packages.mjs'
 import { SESSION_LINK_RECORD_TYPE, sessionLinkFromEvents } from './link.mjs'
+
+const { appendPluginRecord } = await importDshPackage('dsh-session-store')
 
 export class SessionLinkStore {
   /**

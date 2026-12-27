@@ -13,7 +13,7 @@
 
 import os from 'node:os'
 import path from 'node:path'
-import { AgentLoop } from '@deepseek-ai/dsh-agent-loop'
+import { importDshPackage } from './dsh-packages.mjs'
 import { createAgentRuntimeDock } from './dock.mjs'
 import { assertDshHostCompatible } from './dsh-compat.mjs'
 import { DOCK_SERVICE_NAME } from './protocol.mjs'
@@ -27,6 +27,8 @@ import { createManagementConsole } from './management/console-server.mjs'
 import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
 import { createOpenCodeDriver, loadOpenCodeSdk } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
+
+const { AgentLoop } = await importDshPackage('dsh-agent-loop')
 
 export const name = 'agent-runtime-dock'
 export const inject = Object.freeze([
@@ -114,6 +116,7 @@ export async function apply(ctx, config = {}) {
     })
     manager = new AgentRuntimeManager({
       ctx,
+      dock,
       registry: runtimeRegistry,
       bindingStore,
       listRegisteredDrivers: () => dock.listDrivers().map((driver) => driver.id),
@@ -196,66 +199,15 @@ export async function apply(ctx, config = {}) {
         return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
       } catch { return false }
     }
-    const forbiddenSwitch = (sessionId, driverId) => Object.assign(
-      new Error('Session "' + sessionId + '" is bound and cannot switch to driver "' + driverId + '"'),
-      { code: 'DRIVER_SWITCH_FORBIDDEN' },
-    )
-    const rebindBlankSession = async (sessionId, driverId) => {
-      const record = dock.liveHandles?.get?.(sessionId)
-      if (record === undefined || !(await sessionIsBlank(sessionId))) throw forbiddenSwitch(sessionId, driverId)
-      // Dispose the live agent (removes its session from the host store), then
-      // recreate it on the same session id/data under the newly selected driver.
-      await record.handle.dispose()
-      let data
-      try {
-        data = await ctx.sessionData.open(sessionId, { mode: 'write' })
-      } catch (error) {
-        throw Object.assign(new Error('blank rebind could not reopen session data: ' + String(error?.message ?? error)), { code: 'DRIVER_SWITCH_FORBIDDEN', cause: error })
-      }
-      const previousSelection = dock.getSelectedDriver(sessionId)
-      const rollbackDriverId = previousSelection ?? dock.getBinding?.(sessionId) ?? dock.getDefaultDriver?.()
-      dock.sessionDrivers.set(sessionId, driverId)
-      try {
-        // The session data writer flushes its own buffered events; calling
-        // data.flush() again here re-appends the same batch and triggers an
-        // append-seq mismatch (expected N+2, got N). Do not flush manually.
-        await ctx.agents.createFromData(data, {
-          agentOptions: record.agentOptions,
-          setup: record.setup,
-        })
-      } catch (error) {
-        // DSH's client removes its per-session projection store when a Session
-        // is disposed; after a successful rollback the recreated Session needs
-        // a fresh client projection store too (otherwise the model picker stays
-        // on the pre-switch model). Report that only a reload can refresh it.
-        let rollbackRecreated = false
-        // The factory owns `data`, but close defensively in case a driver
-        // rejected in preflight before closing it; otherwise the rollback open
-        // below fails with SessionAlreadyOwnedError and strands the session.
-        await Promise.resolve(data.close?.()).catch(() => {})
-        if (rollbackDriverId !== undefined) dock.sessionDrivers.set(sessionId, rollbackDriverId)
-        else dock.sessionDrivers.delete(sessionId)
-        // Best-effort rollback to the previous driver so the blank session is
-        // not stranded without a live Agent or an open write lease.
-        try {
-          const retry = await ctx.sessionData.open(sessionId, { mode: 'write' })
-          await ctx.agents.createFromData(retry, {
-            agentOptions: record.agentOptions,
-            setup: record.setup,
-          })
-          rollbackRecreated = ctx.agents?.get?.(sessionId) !== undefined
-        } catch { /* original error wins */ }
-        if (previousSelection === undefined) dock.sessionDrivers.delete(sessionId)
-        else dock.sessionDrivers.set(sessionId, previousSelection)
-        if (error !== null && typeof error === 'object') {
-          try {
-            const existingDetails = error.details !== null && typeof error.details === 'object' ? error.details : {}
-            error.details = { ...existingDetails, sessionId, driverId, sessionRecreated: rollbackRecreated }
-          } catch { /* diagnostics flag is best-effort; the original error wins */ }
-        }
-        throw error
-      }
-    }
+    const rebindBlankSession = (sessionId, driverId) => dock.rebindBlankSession(sessionId, driverId, {
+      isBlank: sessionIsBlank,
+      openData: (id) => ctx.sessionData.open(id, { mode: 'write' }),
+      // The session data writer flushes its own buffered events; calling
+      // data.flush() again here re-appends the same batch and triggers an
+      // append-seq mismatch (expected N+2, got N). Do not flush manually.
+      recreate: (data, options) => ctx.agents.createFromData(data, options),
+      isLive: (id) => ctx.agents?.get?.(id) !== undefined,
+    })
     // The client polls this UI state right after the session view has loaded.
     // Use that signal (not plugin startup) to warm the OpenCode runtime
     // detection: spawning `opencode --version` while DSH was still loading its

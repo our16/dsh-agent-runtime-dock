@@ -190,8 +190,12 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@medium rebind
     assert.equal(dock.getBinding(sessionId), 'opencode')
     assert.ok(dock.liveHandles.has(sessionId))
     assert.equal(probeCalls, 0, 'the recent detection from setup must be reused on the switch path')
-    const bridge = dock.liveHandles.get(sessionId).handle.runtime.ctx.hostToolBridge
-    assert.equal(bridge.snapshot().state, 'starting', 'the switch must not block on Host Tool discovery')
+    const lazyRuntime = dock.liveHandles.get(sessionId).handle.runtime
+    const lazySnapshot = lazyRuntime.snapshot()
+    assert.equal(lazySnapshot.lazy, true, 'blank-session rebind stays lazy until the first message')
+    assert.equal(lazySnapshot.nativeSessionId, null)
+    assert.equal(lazySnapshot.sseStatus, 'not_started')
+    assert.equal(lazySnapshot.hostTools, undefined, 'no Host Tool handshake runs before the host exists')
     mcpServerClass.prototype.start = originalMcpStart
     originalMcpStart = undefined
 
@@ -212,6 +216,8 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@medium rebind
     assert.ok(chat.length >= 1, 'OpenCode must issue a mocked chat/completions request')
     assert.equal(chat.at(-1).model, 'deepseek-v4.1-flash')
     assert.equal(chat.at(-1).reasoning_effort, 'medium')
+    const bridge = lazyRuntime.ctx.hostToolBridge
+    assert.ok(bridge, 'the first send starts the embedded OpenCode host and bridge')
     assert.equal(bridge.snapshot().state, 'ready', 'the first send must await deferred Host Tool discovery')
     assert.ok(JSON.stringify(chat.at(-1).body).includes('dsh_o11_rebind_probe'), 'the first turn must see the deferred Host Tool snapshot')
     const events = agent.session.snapshotEvents()

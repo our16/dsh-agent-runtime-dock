@@ -400,6 +400,30 @@ async function readJsonBody(req) {
   } catch { throw codedError('UI_API_INVALID', 'request body must be a JSON object') }
 }
 
+function assertSameOriginJsonPost(req) {
+  if (req.method !== 'POST') return
+  const headers = req.headers ?? {}
+  const site = headers['sec-fetch-site']
+  if (typeof site === 'string' && site.length > 0 && site !== 'same-origin' && site !== 'none') {
+    throw codedError('UI_API_FORBIDDEN', 'cross-site write requests are not allowed')
+  }
+  if (site !== 'same-origin') {
+    const origin = headers.origin
+    if (typeof origin === 'string' && origin.length > 0) {
+      let originHost
+      try { originHost = new URL(origin).host } catch { originHost = undefined }
+      const host = headers.host
+      if (originHost === undefined || typeof host !== 'string' || originHost !== host) {
+        throw codedError('UI_API_FORBIDDEN', 'cross-origin write requests are not allowed')
+      }
+    }
+  }
+  const contentType = headers['content-type']
+  if (typeof contentType === 'string' && contentType.length > 0 && !/^application\/json\b/i.test(contentType)) {
+    throw codedError('UI_API_FORBIDDEN', 'write requests must use application/json')
+  }
+}
+
 /** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
 export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest }) {
   const hooks = { isBlank, rebind, onStateRequest }
@@ -412,6 +436,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind,
   }
   return async function handleUiRequest(req, res) {
     try {
+      assertSameOriginJsonPost(req)
       const url = new URL(req.url ?? '/', 'http://localhost')
       const rest = url.pathname.startsWith(UI_API_PREFIX)
         ? url.pathname.slice(UI_API_PREFIX.length).replace(/^\/+/, '')
@@ -436,7 +461,7 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind,
       sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'unknown agent-runtime-dock UI endpoint' } })
     } catch (error) {
       const code = typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR'
-      const status = code === 'DRIVER_SWITCH_FORBIDDEN' ? 409 : code === 'DRIVER_UNKNOWN' || code === 'UI_API_INVALID' ? 400 : 500
+      const status = code === 'UI_API_FORBIDDEN' ? 403 : code === 'DRIVER_SWITCH_FORBIDDEN' ? 409 : code === 'DRIVER_UNKNOWN' || code === 'UI_API_INVALID' ? 400 : 500
       const hint = buildUiApiErrorHint(error)
       const details = isPlainObject(error?.details) ? { ...error.details, hint } : error?.details
       sendJson(res, status, { error: { code, message: String(error?.message ?? error), hint, ...(details === undefined ? {} : { details }) } })

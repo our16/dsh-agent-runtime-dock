@@ -272,9 +272,6 @@
     return badge(label, kind);
   };
   const timeText = (ms) => { if (!ms) return '—'; try { return new Date(ms).toLocaleTimeString(); } catch { return String(ms); } };
-  const urlToken = new URLSearchParams(location.search).get('token');
-  if (urlToken) state.token = urlToken;
-
   function setBanner(message) {
     const el = $('banner');
     if (!message) { el.classList.remove('show'); el.textContent = ''; return; }

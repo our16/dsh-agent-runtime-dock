@@ -60,6 +60,14 @@ export class ClaudeSessionRuntime extends StandardDriverRuntime {
     context.onCanonical = (canonical) => this._onCanonical(canonical)
   }
 
+  boundMaxTokens() {
+    const source = this.ctx?.modelConfig ?? this.ctx?.modelBinding
+    if (source === null || typeof source !== 'object') return undefined
+    const model = source.model !== null && typeof source.model === 'object' ? source.model : source
+    const value = model?.parameters?.maxTokens
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined
+  }
+
   _createHostToolTurn(turn, abortController) {
     return new ClaudeHostToolTurn({
       context: this.ctx.context,

@@ -328,7 +328,12 @@ export class AgentRuntimeDock {
       // Preserve the native factory's original error objects/messages.
       throw error
     }
-    validateHandle(handle, driverId)
+    try {
+      validateHandle(handle, driverId)
+    } catch (error) {
+      await Promise.resolve(handle?.dispose?.()).catch(() => {})
+      throw error
+    }
     const previous = undefined
     let link
     try {
@@ -414,7 +419,12 @@ export class AgentRuntimeDock {
       if (error instanceof DriverInvalidError) throw error
       throw error
     }
-    validateHandle(handle, driverId)
+    try {
+      validateHandle(handle, driverId)
+    } catch (error) {
+      await Promise.resolve(handle?.dispose?.()).catch(() => {})
+      throw error
+    }
     let link
     try {
       link = await this._persistLink(handle, {
@@ -432,6 +442,77 @@ export class AgentRuntimeDock {
     return this._trackLiveHandle(sessionId, this._wrapHandle(handle, { driverId, link }), options.agentOptions, {
       setup: options.setup,
     })
+  }
+
+  /**
+   * Rebind a blank session to another driver. The host supplies isBlank and
+   * data/agent recreation hooks; the Dock owns selection, teardown, rollback
+   * and the live-handle map.
+   */
+  async rebindBlankSession(sessionId, driverId, hooks = {}) {
+    nonEmptyString(sessionId, 'sessionId')
+    nonEmptyString(driverId, 'driverId')
+    this.drivers.require(driverId)
+    const record = this.liveHandles.get(sessionId)
+    if (record === undefined || typeof hooks.isBlank !== 'function' || !(await hooks.isBlank(sessionId))) {
+      throw new DriverSwitchForbiddenError(
+        `Session "${sessionId}" is bound and cannot switch to driver "${driverId}"`,
+        { details: { sessionId, driverId } },
+      )
+    }
+    if (typeof hooks.openData !== 'function' || typeof hooks.recreate !== 'function') {
+      throw new TypeError('rebindBlankSession requires openData and recreate hooks')
+    }
+    const previousSelection = this.sessionDrivers.get(sessionId)
+    const rollbackDriverId = previousSelection ?? this.bindings.get(sessionId) ?? this.defaultDriver
+    await record.handle.dispose()
+    const rollback = async () => {
+      if (rollbackDriverId === undefined) return false
+      this.sessionDrivers.set(sessionId, rollbackDriverId)
+      let data
+      try {
+        data = await hooks.openData(sessionId)
+        await hooks.recreate(data, { agentOptions: record.agentOptions, setup: record.setup })
+        return typeof hooks.isLive === 'function' ? hooks.isLive(sessionId) === true : true
+      } catch {
+        try { await Promise.resolve(data?.close?.()) } catch { /* best effort */ }
+        return false
+      } finally {
+        if (previousSelection === undefined) this.sessionDrivers.delete(sessionId)
+        else this.sessionDrivers.set(sessionId, previousSelection)
+      }
+    }
+    let data
+    try {
+      data = await hooks.openData(sessionId)
+    } catch (error) {
+      const rollbackRecreated = await rollback()
+      const wrapped = Object.assign(
+        new Error('blank rebind could not reopen session data: ' + String(error?.message ?? error)),
+        {
+          code: 'DRIVER_SWITCH_FORBIDDEN',
+          cause: error,
+          details: { sessionId, driverId, sessionRecreated: rollbackRecreated },
+        },
+      )
+      throw wrapped
+    }
+    this.sessionDrivers.set(sessionId, driverId)
+    try {
+      await hooks.recreate(data, { agentOptions: record.agentOptions, setup: record.setup })
+    } catch (error) {
+      try { await Promise.resolve(data.close?.()) } catch { /* best effort */ }
+      const rollbackRecreated = await rollback()
+      if (error !== null && typeof error === 'object') {
+        try {
+          const existing = error.details !== null && typeof error.details === 'object' ? error.details : {}
+          error.details = { ...existing, sessionId, driverId, sessionRecreated: rollbackRecreated }
+        } catch { /* diagnostics flag is best-effort; the original error wins */ }
+      }
+      throw error
+    } finally {
+      if (this.sessionDrivers.get(sessionId) === driverId) this.sessionDrivers.delete(sessionId)
+    }
   }
 
   _linkFromData(data, sessionId) {

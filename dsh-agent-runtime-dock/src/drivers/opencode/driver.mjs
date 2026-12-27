@@ -39,6 +39,8 @@ import { OpenCodeApprovalBridge } from './approval-bridge.mjs'
 import { HostToolBridge } from './host-tool-bridge.mjs'
 import { OpenCodeQuestionBridge } from './question-bridge.mjs'
 import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-adapter.mjs'
+import { buildDriverLink, sessionLinkFromEvents } from '../../link.mjs'
+import { SessionLinkStore } from '../../link-store.mjs'
 
 // 0 disables the overall turn timeout; explicit positive values still bound a turn.
 const EXECUTION_TIMEOUT_MS = 0
@@ -539,6 +541,14 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     this.inputChain = Promise.resolve()
     this.disposeController = new AbortController()
     context.onCanonical = (canonical) => this._onCanonical(canonical)
+  }
+
+  boundMaxTokens() {
+    const source = this.ctx?.modelConfig ?? this.ctx?.modelBinding
+    if (source === null || typeof source !== 'object') return undefined
+    const model = source.model !== null && typeof source.model === 'object' ? source.model : source
+    const value = model?.parameters?.maxTokens
+    return Number.isSafeInteger(value) && value > 0 ? value : undefined
   }
 
   _onCanonical(canonical) {
@@ -1282,11 +1292,12 @@ function buildOpenCodeDriver(options = {}) {
   const stateDirFor = (dshSessionId) => path.join(stateRoot, String(dshSessionId).replace(/[^A-Za-z0-9._-]/g, '_'))
   const active = new Map()
   const detached = new Map()
+  const lazySessions = new Map()
   const executionTimeoutMs = options.executionTimeoutMs ?? EXECUTION_TIMEOUT_MS
   const maxParallelToolCalls = options.maxParallelToolCalls ?? 1
   const approvalTimeoutMs = options.approvalTimeoutMs
 
-  async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions, resume }) {
+  async function startSessionRuntime({ dshSessionId, meta, agentOptions, managerOptions, resume, precommittedBinding }) {
     const explicitSelection = managerOptions?.modelSelection ?? normalizeOpenCodeSelection(agentOptions)
     const selection = explicitSelection
 
@@ -1301,8 +1312,8 @@ function buildOpenCodeDriver(options = {}) {
     }
     const detectedVersion = detected?.version
 
-    let preResolvedBinding
-    let creating = resume === undefined
+    let preResolvedBinding = precommittedBinding
+    let creating = resume === undefined && precommittedBinding === undefined
     if (resume !== undefined) {
       try {
         const resolved = await manager.resolveModelForSession({
@@ -1609,6 +1620,219 @@ function buildOpenCodeDriver(options = {}) {
     }
   }
 
+  async function disposeFailedHandle(handle, context, inputData) {
+    if (handle !== undefined) {
+      try {
+        await handle.dispose()
+        return
+      } catch { /* fall through to context cleanup */ }
+    }
+    try { await context?.dispose?.() } catch { /* best effort */ }
+    if (inputData !== undefined) {
+      try { await Promise.resolve(inputData.close?.()) } catch { /* best effort */ }
+    }
+  }
+
+  function buildLazyLink({ dshSessionId, cwd, binding }) {
+    return {
+      runtimeKind: 'opencode',
+      nativeSessionId: null,
+      nativeCwd: cwd,
+      nativeFormatVersion: OPENCODE_SDK_VERSION,
+      extra: {
+        driverId,
+        runtimeId,
+        runtimeMode: 'sdk',
+        sdkVersion: OPENCODE_SDK_VERSION,
+        dshSessionId,
+        nativeSessionId: null,
+        lazy: true,
+        projectDirectory: cwd,
+        modelBinding: summarizeOpenCodeModelBinding(binding.model) ?? {
+          providerId: binding.model.providerId,
+          modelId: binding.model.modelId,
+          secretRef: binding.model.credentials?.secretRef,
+        },
+      },
+    }
+  }
+
+  async function createLazyForSession(ownerCtx, options, inputData) {
+    const dshSessionId = options.sessionId ?? inputData?.header?.id
+    const meta = options.meta ?? (inputData === undefined ? undefined : { cwd: inputData.header?.cwd })
+    const cwd = typeof meta?.cwd === 'string' && meta.cwd.length > 0 ? meta.cwd : process.cwd()
+    const selection = options.modelSelection ?? normalizeOpenCodeSelection(options.agentOptions)
+    let detectedVersion
+    try {
+      const detected = await manager.detectRuntime(runtimeId, { reuseRecentMs: RUNTIME_DETECTION_REUSE_MS })
+      detectedVersion = detected?.version
+    } catch (error) {
+      throw openCodeError('OPENCODE_START_FAILED', `Could not detect OpenCode runtime: ${redactText(String(error?.message ?? error), [])}`, { cause: error })
+    }
+    let target
+    let binding
+    try {
+      try {
+        target = await previewModelSwitch({
+          manager, runtimeId, driverId, selection,
+          compatibilityOptions: { runtimeVersion: detectedVersion },
+          requireVerified: true,
+        })
+      } catch (error) {
+        throw openCodeModelBindingError(error, 'OpenCode model binding preflight failed')
+      }
+      try {
+        await resolveModelSwitchCredential({ manager, target })
+      } catch (error) {
+        throw openCodeModelBindingError(error, 'OpenCode model binding credential preflight failed')
+      }
+      try {
+        binding = await commitModelSwitch({
+          manager, runtimeId, driverId, sessionId: dshSessionId,
+          selection, config: target.config, mode: 'create',
+        })
+      } catch (error) {
+        throw openCodeModelBindingError(error, 'OpenCode Model Binding could not be committed')
+      }
+    } catch (error) {
+      throw error
+    }
+    const bindingCommitted = true
+    const lazyLink = buildLazyLink({ dshSessionId, cwd, binding })
+    let handle
+    let lazy
+    try {
+      lazy = {
+        ctx: { modelBinding: binding.model, projectDirectory: cwd },
+        facade: undefined,
+        handle: undefined,
+        runtime: undefined,
+        link: lazyLink,
+        starting: undefined,
+        disposed: false,
+        get activeTurnId() { return this.runtime?.activeTurnId ?? null },
+        async _ensure() {
+          if (this.runtime !== undefined) return this.runtime
+          if (this.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
+          if (this.starting !== undefined) return this.starting
+          const pending = this._start().finally(() => { if (this.starting === pending) this.starting = undefined })
+          this.starting = pending
+          return pending
+        },
+        async _start() {
+          let context
+          try {
+            context = await startSessionRuntime({
+              dshSessionId,
+              meta,
+              agentOptions: options.agentOptions,
+              managerOptions: options,
+              precommittedBinding: binding,
+            })
+            const runtime = new OpenCodeSessionRuntime(context, { executionTimeoutMs })
+            context.runtime = runtime
+            context.dshHandle = lazy.handle
+            context.disposeAgent = () => lazy.handle?.dispose?.()
+            context.creationMeta = meta
+            context.creationAgentOptions = options.agentOptions
+            context.attachFacade(lazy.facade)
+            const startedLink = buildLink(context)
+            context.link = startedLink
+            const previous = sessionLinkFromEvents(lazy.facade.session?.snapshotEvents?.() ?? [])
+            const nextLink = buildDriverLink({
+              driverId,
+              sessionId: dshSessionId,
+              bindingMode: previous?.bindingMode ?? 'created',
+              driverLink: startedLink,
+              header: lazy.facade.session?.header,
+              agentOptions: options.agentOptions,
+              previous,
+            })
+            await new SessionLinkStore({ ctx: loopCtx }).write(lazy.facade, nextLink)
+            context.link = nextLink
+            lazy.link = nextLink
+            lazy.context = context
+            lazy.runtime = runtime
+            lazy.ctx = context
+            lazySessions.delete(dshSessionId)
+            active.set(dshSessionId, context)
+            void context.hostToolBridge.start().catch(() => { /* send awaits and reports the stored failure */ })
+            return runtime
+          } catch (error) {
+            try { await context?.dispose?.() } catch { /* best effort */ }
+            throw error
+          }
+        },
+        async send(input) { const runtime = await this._ensure(); return runtime.send(input) },
+        async steer(input) { const runtime = await this._ensure(); return runtime.steer(input) },
+        async inject(input) { const runtime = await this._ensure(); return runtime.inject(input) },
+        async cancel(cause, cancelOptions) {
+          if (this.runtime !== undefined) return this.runtime.cancel(cause, cancelOptions)
+          return { cancelled: true }
+        },
+        async dispose() {
+          this.disposed = true
+          lazySessions.delete(dshSessionId)
+          if (this.starting !== undefined) {
+            try { await this.starting } catch { /* best effort */ }
+          }
+          if (this.runtime !== undefined) return this.runtime.dispose()
+          return undefined
+        },
+        snapshot() {
+          if (this.runtime !== undefined) return this.runtime.snapshot()
+          return {
+            driverId,
+            runtimeId,
+            runtimeMode: 'sdk',
+            sdkVersion: OPENCODE_SDK_VERSION,
+            dshSessionId,
+            nativeSessionId: null,
+            sseStatus: 'not_started',
+            activeTurnId: null,
+            pendingInputs: 0,
+            canonicalCount: 0,
+            modelBinding: summarizeOpenCodeModelBinding(binding.model) ?? null,
+            lazy: true,
+          }
+        },
+      }
+      lazySessions.set(dshSessionId, lazy)
+      handle = await createExternalAgentHandle({
+        loopCtx,
+        ownerCtx,
+        sessionId: dshSessionId,
+        meta,
+        agentOptions: options.agentOptions,
+        source: 'startup',
+        driverRuntime: lazy,
+        driverId,
+        link: lazyLink,
+        signal: options.signal,
+        data: inputData,
+        prepareMode: 'create',
+        modelController: (facade) => new OpenCodeModelSelectionController({
+          facade,
+          initialSelection: initialOpenCodeModelSelection(binding),
+        }),
+      })
+      lazy.handle = handle
+      lazy.facade = handle.agent
+      const flushed = await manager.flushModelBinding?.(handle.agent)
+      if (flushed !== true) {
+        throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode Model Binding was not persisted to the DSH Session')
+      }
+      return { ...handle, link: lazyLink, originalHandle: handle, lazy: true }
+    } catch (error) {
+      if (bindingCommitted) {
+        try { manager.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
+      }
+      lazySessions.delete(dshSessionId)
+      await disposeFailedHandle(handle, lazy ?? { dispose: async () => {} }, inputData)
+      throw error
+    }
+  }
+
   async function createForSession(ownerCtx, options, inputData, behavior = {}) {
     const dshSessionId = options.sessionId ?? inputData?.header?.id
     const meta = options.meta ?? (inputData === undefined ? undefined : { cwd: inputData.header?.cwd })
@@ -1617,8 +1841,9 @@ function buildOpenCodeDriver(options = {}) {
     context.runtime = runtime
     const link = buildLink(context)
     context.link = link
+    let handle
     try {
-      const handle = await createExternalAgentHandle({
+      handle = await createExternalAgentHandle({
         loopCtx,
         ownerCtx,
         sessionId: dshSessionId,
@@ -1637,6 +1862,7 @@ function buildOpenCodeDriver(options = {}) {
         }),
       })
       context.dshHandle = handle
+      context.disposeAgent = () => handle.dispose()
       context.creationMeta = meta
       context.creationAgentOptions = options.agentOptions
       context.attachFacade(handle.agent)
@@ -1660,7 +1886,7 @@ function buildOpenCodeDriver(options = {}) {
       if (context?.createdBindingPending === true) {
         try { manager.discardModelBinding?.(dshSessionId) } catch { /* best effort */ }
       }
-      await context.dispose()
+      await disposeFailedHandle(handle, context, inputData)
       throw error
     }
   }
@@ -1691,10 +1917,14 @@ function buildOpenCodeDriver(options = {}) {
         }),
       })
       parked.dshHandle = handle
+      parked.disposeAgent = () => handle.dispose()
       parked.attachFacade(handle.agent)
       await parked.hostToolBridge.start()
     } catch (error) {
-      await Promise.resolve(inputData?.close?.()).catch(() => {})
+      await disposeFailedHandle(handle, parked, inputData)
+      detached.delete(sessionId)
+      parked.facade = undefined
+      parked.dshHandle = undefined
       throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode reattach failed: ' + String(error?.message ?? error), {
         details: { sessionId, cause: error?.code },
       })
@@ -1708,7 +1938,9 @@ function buildOpenCodeDriver(options = {}) {
   async function restoreFromPersisted(ownerCtx, options, link) {
     const sessionId = options.resumeSessionId
     const nativeSessionId = link?.nativeSessionId
-    if (link === undefined || link === null || link.runtimeKind !== 'opencode' || typeof nativeSessionId !== 'string' || !nativeSessionId.startsWith('ses_')) {
+    const lazyLink = nativeSessionId === null
+    if (link === undefined || link === null || link.runtimeKind !== 'opencode'
+      || (!lazyLink && (typeof nativeSessionId !== 'string' || !nativeSessionId.startsWith('ses_')))) {
       throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode resume link is missing its native session', {
         details: { sessionId, linkDriverId: link?.driverId, runtimeKind: link?.runtimeKind },
       })
@@ -1728,7 +1960,7 @@ function buildOpenCodeDriver(options = {}) {
       })
     }
     const stateDb = path.join(stateDirFor(sessionId), 'opencode.db')
-    if (!fs.existsSync(stateDb)) {
+    if (lazyLink || !fs.existsSync(stateDb)) {
       let blank = false
       try {
         const events = typeof data.snapshotEvents === 'function' ? data.snapshotEvents() : []
@@ -1773,8 +2005,9 @@ function buildOpenCodeDriver(options = {}) {
     context.runtime = runtime
     const restoredLink = buildLink(context)
     context.link = restoredLink
+    let handle
     try {
-      const handle = await createExternalAgentHandle({
+      handle = await createExternalAgentHandle({
         loopCtx,
         ownerCtx,
         sessionId,
@@ -1794,6 +2027,7 @@ function buildOpenCodeDriver(options = {}) {
         }),
       })
       context.dshHandle = handle
+      context.disposeAgent = () => handle.dispose()
       context.creationMeta = meta
       context.creationAgentOptions = options.agentOptions
       context.attachFacade(handle.agent)
@@ -1808,8 +2042,7 @@ function buildOpenCodeDriver(options = {}) {
       active.set(sessionId, context)
       return { ...handle, link: restoredLink, originalHandle: handle }
     } catch (error) {
-      await Promise.resolve(data?.close?.()).catch(() => {})
-      await context.dispose()
+      await disposeFailedHandle(handle, context, data)
       throw new DriverResumeFailedError('DRIVER_RESUME_FAILED: OpenCode session restore failed: ' + String(error?.message ?? error), {
         cause: error, details: { sessionId, nativeSessionId, code: error?.code },
       })
@@ -1832,6 +2065,8 @@ function buildOpenCodeDriver(options = {}) {
     live.detaching = true
     try {
       if (live.dshHandle !== undefined) await live.dshHandle.dispose()
+      live.dshHandle = undefined
+      live.disposeAgent = undefined
       try { await live.approvalBridge?.dispose() } catch { /* ignore */ }
       try { await live.questionBridge?.dispose() } catch { /* ignore */ }
       try { await live.hostToolBridge?.dispose() } catch { /* ignore */ }
@@ -1907,19 +2142,29 @@ function buildOpenCodeDriver(options = {}) {
         }
         return { agent: live.facade, runtime: live.runtime, link: buildLink(live), dispose: () => live.dispose() }
       }
-      return createForSession(
+      return createLazyForSession(
         ownerCtx,
         { sessionId: data.header?.id, meta: { cwd: data.header?.cwd }, agentOptions: options?.agentOptions },
         data,
-        { deferHostToolBridgeStart: true },
       )
     },
 
     async dispose() {
-      const contexts = [...active.values(), ...detached.values()]
+      const activeContexts = [...active.values()]
+      const detachedContexts = [...detached.values()]
+      const lazies = [...lazySessions.values()]
       active.clear()
       detached.clear()
-      await Promise.allSettled(contexts.map((item) => item.dispose()))
+      lazySessions.clear()
+      await Promise.allSettled([
+        ...activeContexts.map((item) => (
+          typeof item.disposeAgent === 'function' ? item.disposeAgent() : item.dispose()
+        )),
+        // A detached context has no live DSH facade left; dispose its embedded
+        // host directly instead of replaying the already-disposed handle.
+        ...detachedContexts.map((item) => item.dispose()),
+        ...lazies.map((item) => item.handle?.dispose?.() ?? item.dispose?.()),
+      ])
     },
 
     /** Diagnostics used by tests; not part of the Driver contract. */

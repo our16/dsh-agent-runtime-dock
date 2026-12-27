@@ -7,9 +7,11 @@
  * `link`), and all selection/link persistence happens in `AgentRuntimeDock`.
  */
 
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DriverCapabilityUnsupportedError } from './errors.mjs'
+import { importDshPackage } from './dsh-packages.mjs'
 import { DSH_TESTED_VERSIONS } from './version-support.mjs'
+
+const { createUserMessage } = await importDshPackage('dsh-llm')
 
 export const NATIVE_DRIVER_ID = 'native'
 export const NATIVE_RUNTIME_KIND = 'dsh-native'
