@@ -20,25 +20,25 @@
 
 Environment: Node v25.1.0 (local), DSH 0.4.0-rc.1 packages installed from npm into `D:\project\dsh-0.4-test\node_modules` (`DSH_NODE_MODULES` used for the real-host suite). Verified on 2026-12-27. The temporary install directory was removed after verification; reinstall the 0.4.0-rc.1 packages (or point `DSH_NODE_MODULES` at a 0.4.0-rc.1 install) before rerunning the real-host suite.
 
-- `node --test` (default, no 0.4 host packages): **456 tests / 272 pass / 184 skipped / 0 fail** (DSH-dependent tests skip cleanly).
-- `DSH_NODE_MODULES=D:/project/dsh-0.4-test/node_modules node --test`: **456 tests / 452 pass / 4 skipped / 0 fail**. The 4 skipped tests require the `@earendil-works/pi-ai` catalog / OpenCode CLI E2E environment:
+- `node --test` (default, no external 0.4 host packages): **458 tests / 274 pass / 184 skipped / 0 fail** (DSH-dependent tests skip cleanly).
+- `DSH_NODE_MODULES=D:/project/dsh-0.4-test/node_modules node --test`: **458 tests / 454 pass / 4 skipped / 0 fail**. The 4 skipped tests require the `@earendil-works/pi-ai` catalog / OpenCode CLI E2E environment:
   - `1.5.0 E2E: opencode-go/deepseek-v4.1-flash rebinds to Claude via the Go Anthropic gateway and completes a turn`
   - `1.5.0 E2E: blank opencode-go session round-trips claude -> native and native model selection updates`
   - `E2E O11: blank session on opencode-go/deepseek-v4.1-flash@medium rebinds to OpenCode via UI API and sends reasoning_effort=medium`
   - `E2E O11: rebind to Claude fails closed for a custom non-Go endpoint, reports the rollback and restores a working native session`
-- `test/dsh-0.4-adaptation.test.mjs` (both modes): **10 tests / 10 pass / 0 skipped / 0 fail**.
+- `test/dsh-0.4-adaptation.test.mjs` (both modes): **12 tests / 12 pass / 0 skipped / 0 fail**.
 - Compatibility canary against DSH 0.4.0-rc.1: `[SUPPORTED]` for both the installed target packages and the source tree — `dsh-agent-loop:implements-start`, `dsh-agent:factory-start`, `enter/announce`, `appendPluginRecord`, `createUserMessage`, etc. (historical 0.3 source tree reports `[UNSUPPORTED]`, as expected).
 - `npm pack --dry-run` succeeds (77 files, package `dsh-agent-runtime-dock-1.5.2.tgz` dry-run; version bump pending before release).
 
-
 ## Live 0.4 Desktop regression fixes (2026-12-27)
 
-Real DSH Desktop 0.4.0-rc.1 testing (Claude / OpenCode new sessions, blank-session switching, AskUserQuestion and queued steering) surfaced two issues fixed after the first verification pass:
+Real DSH Desktop 0.4.0-rc.1 testing (Claude / OpenCode new sessions, blank-session switching, AskUserQuestion and queued steering) surfaced three issues fixed after the first verification pass:
 
-- **AskUserQuestion failed with `cannot get property "userQuestions" without inject`**: the shared `createQuestionBridge` read `ctx.userQuestions` through the Cordis proxy while `userQuestions` is not in the plugin's inject list (the facade scope cannot resolve it directly). It now resolves the service through the unchecked `ctx.get('userQuestions')` accessor with a guarded direct-property fallback; `OpenCodeQuestionBridge._service()` uses the same lookup.
+- **AskUserQuestion failed with `cannot get property "userQuestions" without inject`**: the shared `createQuestionBridge` read `ctx.userQuestions` through the Cordis proxy while `userQuestions` is not in the plugin's inject list (the facade scope cannot resolve it directly). It now resolves the service through the unchecked `ctx.get('userQuestions')` accessor with a guarded direct-property fallback; `OpenCodeQuestionBridge._service()` uses the same lookup. The 0.4 keyed question payload uses `wait: { callId }` (without a simultaneous `timeoutMs`, which the Host union rejects) so the Client card binds to the tool call; the local timer still enforces `timeoutMs` via the abort signal.
 - **False `CLAUDE_EXECUTION_FAILED` after consecutive priority-now steers**: when a second steer arrived while Claude Code was between the aborted stream and the queued human prompt, the SDK emitted an intermediate `result` with `subtype: 'error_during_execution'`, `is_error: true`, `queued_turn_count: 1`, `terminal_reason: 'aborted_streaming'`, `origin: { kind: 'human' }` and `errors: ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]`. `isClaudeNonTerminalResult` now treats this queued human-turn error result as non-terminal (keeping the query and DSH turn open) while terminal error results still fail the turn. New regressions: pure classification test and a real-DSH `B2 steer: consecutive priority-now pushes...` case in `test/drivers/claude-nonterminal-results.test.mjs`.
+- **Queued/steered message missing from the chat transcript**: the host delivered the message to the external runtime and `input.steered` was recorded as a plugin control event, but no DSH `user/message` was appended, so the UI showed the message neither queued nor sent. DSH native `AgentLoop.step()` appends each claimed next-step message as `user/message` with `surfaceOp: 'append'`; `ExternalAgentFacade._deliverOne()` now does the same after `inbox.claimById` succeeds (primary turn messages remain owned by each Driver's `beginTurn`). This replaces the earlier per-Driver steered-message append/dedupe and removes the extra OpenCode `input.steered` message payload. Regressions cover the facade once-only append in `test/dsh-0.4-adaptation.test.mjs`, the real-host facade routing sequence in `test/drivers/external-agent-facade-contract.test.mjs`, and the Claude B5 transcript now contains both primary and steered user messages. See [`follow-up-plan.md`](./follow-up-plan.md).
 
-Observed on the live host: default Native driver works, Claude and OpenCode new sessions work, blank-session driver switching works (DSH/Claude switching is effectively instant; OpenCode's first switch still waits for embedded host creation/runtime detection and is noticeably slower).
+Observed on the live host: default Native driver works, Claude and OpenCode new sessions work, blank-session driver switching works (DSH/Claude switching is effectively instant; OpenCode's first switch still waits for embedded host creation/runtime detection and is noticeably slower). The steered-message visibility fix still needs a Desktop restart + UI confirmation and OpenCode switch timing still needs measurement on a fresh blank session.
 
 ## Known follow-ups for the real 0.4 Desktop/Profile
 

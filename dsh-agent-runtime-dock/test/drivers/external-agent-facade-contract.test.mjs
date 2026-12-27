@@ -149,6 +149,13 @@ dshTest('T-F2 routing: followup FIFO, steer/inject delivery, idle inject parked 
     assert.deepEqual(runtime.calls.map((c) => [c.kind, c.text]), [['send', 'first'], ['inject', 'ctx-1'], ['steer', 'steer-1'], ['inject', 'ctx-2']])
     assert.deepEqual(idsOf(facade.inbox.nextStep), [])
     assert.deepEqual(idsOf(facade.inbox.nextTurn), [second.id])
+    // Next-step deliveries are claimed and recorded as user/message for the
+    // transcript (mirrors AgentLoop.step). The primary send() message is owned
+    // by each Driver's beginTurn projection, not the fake runtime used here.
+    assert.deepEqual(
+      facade.session.snapshotEvents().filter((e) => e.type === 'user/message').map((e) => e.data.id),
+      [ctx1.id, steer1.id, ctx2.id],
+    )
 
     // whenIdle does not settle while the queued follow-up is still pending/running.
     let idleResolved = false
@@ -168,6 +175,11 @@ dshTest('T-F2 routing: followup FIFO, steer/inject delivery, idle inject parked 
     assert.equal(idleResolved, true)
     assert.equal(runtime.gates.length, 0)
     assert.equal(facade.inbox.hasPending, false)
+    assert.deepEqual(
+      facade.session.snapshotEvents().filter((e) => e.type === 'user/message').map((e) => e.data.id),
+      [ctx1.id, steer1.id, ctx2.id],
+      'steer/inject messages are recorded exactly once across the turn',
+    )
   } finally {
     await handle?.dispose?.().catch(() => {})
     await host.dispose()

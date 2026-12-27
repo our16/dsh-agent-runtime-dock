@@ -485,6 +485,20 @@ export class ExternalAgentFacade {
     return true
   }
 
+  /**
+   * A next-step message delivered into a live turn is recorded as a DSH
+   * `user/message` after the inbox claim, mirroring AgentLoop.step() appending
+   * its claimed batch. The primary turn message is recorded by each Driver's
+   * beginTurn projection when `send` opens the turn.
+   */
+  _appendDeliveredNextStep(message, turn) {
+    try {
+      this.session.append('user/message', message, { surfaceOp: 'append' })
+    } catch (error) {
+      this._emitError(turn ?? this._phase.turn, 1, error)
+    }
+  }
+
   async _deliverOne(message) {
     const phase = this._phase
     const turn = this._deliveryTurn
@@ -511,8 +525,10 @@ export class ExternalAgentFacade {
           if (!isRetryableDeliveryError(error)) break
         }
         if (delivered) {
-          try { this._inbox.claimById(message.id, turn) } catch { /* message already gone or session closed */ }
+          let claimed
+          try { claimed = this._inbox.claimById(message.id, turn) } catch { /* message already gone or session closed */ }
           this._modes.delete(message.id)
+          if (claimed !== undefined) this._appendDeliveredNextStep(claimed, turn)
           return true
         }
       }

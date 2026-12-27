@@ -146,7 +146,9 @@ dshTest('B3 AskUserQuestion: canUseTool intercepts, DSH ctx.userQuestions.ask an
     const payload = askCalls[0]
     assert.equal(payload.agent, handle.agent, 'the exact live facade is passed as agent')
     assert.ok(payload.signal instanceof AbortSignal)
-    assert.equal(typeof payload.timeoutMs, 'number')
+    assert.equal(payload.timeoutMs, undefined, '0.4 keys the card by tool call instead of a host timeout')
+    assert.equal(typeof payload.wait?.callId, 'string')
+    assert.ok(payload.wait.callId.length > 0)
     assert.deepEqual(payload.questions.map((q) => q.id), ['q_0', 'q_1', 'q_2'])
     assert.equal(payload.questions[0].question, 'Choose a letter?')
     assert.equal(payload.questions[0].header, 'Letter')

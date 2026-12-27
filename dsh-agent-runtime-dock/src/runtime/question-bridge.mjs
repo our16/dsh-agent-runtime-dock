@@ -92,6 +92,12 @@ export function createQuestionBridge(options = {}) {
       const payload = { agent, questions, signal: controller.signal }
       if (askTimed && typeof service.askTimed === 'function') {
         payload.timeoutMs = timeoutMs
+      } else if (typeof request.callId === 'string' && request.callId.length > 0) {
+        // DSH 0.4: key the Client card by the tool call so it renders in the
+        // composer and can be reopened from the tool row. Our local timer still
+        // enforces timeoutMs through the abort signal (the Host union does not
+        // allow `wait` together with `timeoutMs`).
+        payload.wait = { callId: request.callId }
       } else if (timeoutMs > 0) {
         payload.timeoutMs = timeoutMs
       }

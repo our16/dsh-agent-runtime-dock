@@ -329,13 +329,16 @@ test('native driver: maps driver methods onto captured factory.start', async () 
 
 function makeFakeSession() {
   const events = []
+  const appends = []
   return {
     id: 'sess-wake',
     seq: 0,
+    appends,
     snapshotEvents(from = 0) { return events.slice(from) },
-    append(type, data) {
-      const event = { type, data, seq: events.length, time: Date.now() }
+    append(type, data, options) {
+      const event = { type, data, options, seq: events.length, time: Date.now() }
       events.push(event)
+      appends.push({ type, data, options })
       this.seq = events.length
       return event
     },
@@ -352,6 +355,8 @@ function makeFacade(options = {}) {
       calls.push(input.text)
       if (options.blockSend) await gate.promise
     },
+    async steer(input) { calls.push('steer:' + input.text) },
+    async inject(input) { calls.push('inject:' + input.text) },
     async dispose() {},
   }
   const ctx = { events: { dispatch: () => [] }, logger: { warn() {}, error() {} } }
@@ -473,4 +478,71 @@ test('isClaudeNonTerminalResult: queued prompts keep the query open, including a
   assert.equal(isClaudeNonTerminalResult({
     type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' }, queued_turn_count: 0,
   }), true)
+})
+
+test('question bridge: 0.4 host ask keys the Client card by wait.callId instead of timeoutMs', async () => {
+  const seen = []
+  const service = {
+    async ask(payload) {
+      seen.push(payload)
+      if (payload.wait !== undefined) return { answers: [{ id: 'q_0', selected: ['正常显示'] }] }
+      return { answers: [] }
+    },
+  }
+  const bridge = createQuestionBridge({ ctx: { get: () => service }, agent: { id: 'sess-q2' }, defaultTimeoutMs: 5000 })
+  await bridge.ask({
+    requestId: 'req-keyed',
+    callId: 'call_1',
+    questions: [{ id: 'q_0', question: 'Q?', options: [{ label: '正常显示' }] }],
+  })
+  assert.equal(seen[0].wait.callId, 'call_1')
+  assert.equal(seen[0].timeoutMs, undefined)
+  await bridge.ask({
+    requestId: 'req-unkeyed',
+    questions: [{ id: 'q_0', question: 'Q?', options: [{ label: '正常显示' }] }],
+  })
+  assert.equal(seen[1].wait, undefined)
+  assert.equal(typeof seen[1].timeoutMs, 'number')
+})
+
+
+/* ------------------------------------------------------------------ */
+/* Steered messages must be visible in the DSH transcript              */
+/* ------------------------------------------------------------------ */
+
+async function waitForFacade(predicate, timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 2))
+  }
+  return predicate()
+}
+
+test('facade: next-step steer/inject deliveries append user/message once after claim', async () => {
+  const { facade, calls, gate } = makeFacade({ blockSend: true })
+  const primary = userMessage('msg-primary', 'primary')
+  const steered = userMessage('msg-steer', 'steered')
+  const injected = userMessage('msg-inject', 'injected')
+
+  // An idle steer becomes the primary message sent through send(); its
+  // user/message is the Driver beginTurn projection's responsibility.
+  facade.steer(primary)
+  assert.deepEqual(calls, ['primary'])
+  assert.equal(facade.session.appends.filter((entry) => entry.type === 'user/message').length, 0)
+
+  facade.steer(steered)
+  facade.inject(injected)
+  assert.equal(await waitForFacade(() => calls.includes('steer:steered') && calls.includes('inject:injected')), true)
+
+  const userMessages = facade.session.appends.filter((entry) => entry.type === 'user/message')
+  assert.equal(userMessages.length, 2, 'only next-step deliveries are appended by the facade')
+  assert.deepEqual(userMessages.map((entry) => entry.data.id), [steered.id, injected.id])
+  for (const entry of userMessages) assert.deepEqual(entry.options, { surfaceOp: 'append' })
+  assert.deepEqual(facade.inbox.nextStep, [])
+
+  gate.resolve()
+  await facade.whenIdle()
+  assert.equal(facade.session.appends.filter((entry) => entry.type === 'user/message').length, 2, 'settling the turn never duplicates the messages')
+  await facade.dispose()
 })
