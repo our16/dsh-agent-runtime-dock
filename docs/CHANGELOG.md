@@ -13,6 +13,8 @@
 - **带图片/文件消息无法送达 Claude/OpenCode**：真实 DSH 宿主中插件未 inject `attachments`，Cordis 代理的 `ctx.attachments` 属性读取会抛出 「cannot get property attachments without inject」，导致 `send()` / `steer()` 在 `turn/start` 前失败、图片消息被 inbox 领取后丢弃且图像 steer 永不产生 `input.steered`。`readAttachmentBytes` 现优先使用未检查服务访问器 `ctx.get('attachments')`，再回退 `ctx.attachments`；Claude 与 OpenCode 的图片/文件输入同时修复。
 - **OpenCode 拒绝 DSH 声明的 `reasoningEffort`（`opencode-go/deepseek-v4.1-flash@medium` 切换报错）**：`opencodeAllowedEfforts` 在模型提供 `metadata.reasoningEfforts` 时改用 DSH 模型目录声明的 effort 集合（排除 `off`），不再与固定的 `low/high/max` 白名单取交集；`medium` 现映射为 `variant=medium`（openai-compatible 请求体 `reasoning_effort:'medium'`），通过切换预检；无 metadata 时仍回退 `low/high/max`。
 - **旧 steer 在重启后被当作 inject 自动注入新 turn**：用户 steer 因投递失败停在 next-step，重启后进程内 `_modes` 丢失，原用户 steer 会被当作 `inject` 注入之后任意新 turn（表现为只问“图片里面写了什么”，助手却自动开始排查旧报错）。恢复会话时现取消带 `rpcId` 的旧客户端用户 steer（durable discarded、不唤醒、不注入），非客户端 next-step 上下文仍按原语义保留；同一进程内新的唤醒 turn 也会丢弃之前残留的 steer-mode next-step，防止旧任务在后续 turn 自动复活。
+- **默认取消整轮 30 分钟执行超时**：Claude 与 OpenCode driver 的默认 `executionTimeoutMs` 由 `30 * 60_000` 改为 `0`（默认不设整轮上限），长任务可持续运行到用户停止、宿主 dispose 或模型/工具自身报错；仍支持显式正整数覆盖（`claude.executionTimeoutMs`、`openCode.executionTimeoutMs`）。模型请求、审批、steer/reconcile 等局部超时不受影响。
+- **npm 包补齐许可证与仓库元数据**：新增 `dsh-agent-runtime-dock/LICENSE`（MIT，与仓库根 `LICENSE` 一致）；`package.json` 增加 `repository`（`directory: dsh-agent-runtime-dock`）、`homepage`、`bugs`，并将 `LICENSE`、`README.en.md` 纳入发布文件；README 补充仓库、npm 与许可链接。
 
 ### 性能与启动
 
@@ -26,7 +28,8 @@
 - 新增 `test/drivers/claude-nonterminal-results.test.mjs`（B2 resume / steer 两项）；`test/drivers/claude-tool-display.test.mjs` 新增流式多工具响应合并用例；新增 `test/management/runtime-detection-cache.test.mjs`（缓存复用/失效与客户端首次 `/state` 预热）；`test/drivers/opencode-piai-e2e.test.mjs` 的 O11 覆盖延迟握手、检测复用与首个 `send()` 等待 Host Tool 快照；`test/management/state-gc.test.mjs` 增加无关临时目录跳过断言；`test-support/claude.mjs` 支持指定 `messageId`。
 - `test/drivers/claude-multimodal.test.mjs` 新增 “attachment service resolves through ctx.get when ctx.attachments needs an inject”；`test/management/model.test.mjs` 新增 DSH 声明 `medium` → variant 用例并更新 minimax-m3 variants；`test/drivers/opencode-piai-e2e.test.mjs` 的 O11 默认场景改为真实 DSH 目录的 `@medium` 并断言请求体 `reasoning_effort='medium'`。
 - `test/drivers/external-agent-facade-inbox.test.mjs` 新增两项：重启后恢复的旧客户端用户 steer（带 `rpcId`）被丢弃且不注入后续 turn；同进程内失败 steer 在后续唤醒 turn 前也被丢弃，不再回放。
-- 全量 **445/445 pass（0 fail、0 skip，35.70 s，Node 24.22.3）**；新增 `docs/1.5.2/acceptance-report.md`；README、docs/10 与协议文档同步 1.5.2。
+- `test/drivers/claude-control.test.mjs` / `test/drivers/opencode-control.test.mjs` 新增默认 `executionTimeoutMs === 0` 断言；Claude host-tool session/e2e 的显式 timeout 回归保持通过。
+- 全量 **445/445 pass（0 fail、0 skip，43.14 s，Node 24.22.3）**；新增 `docs/1.5.2/acceptance-report.md`；README、docs/10 与协议文档同步 1.5.2。
 
 ## 1.5.1 — 2026-12-26
 

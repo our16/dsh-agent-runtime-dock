@@ -2,6 +2,8 @@
 
 [中文](./README.zh-CN.md) | English
 
+[GitHub repository](https://github.com/our16/dsh-agent-runtime-dock) · [npm package](https://www.npmjs.com/package/dsh-agent-runtime-dock) · [MIT License](./LICENSE)
+
 > External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK). Both external drivers are now **L2** (`tools.hostBridge: 'full'`, `tools.parallelCalls: false`); see the [1.5.2 acceptance report](./docs/1.5.2/acceptance-report.md) for current capabilities, limitations and verification.
 
 ## Introduction

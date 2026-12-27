@@ -1,6 +1,6 @@
 # dsh-agent-runtime-dock 1.5.2 验收报告
 
-> 日期：2026-12-27 · 版本：**1.5.2** · 基线：1.5.1（`e8174cc` / tag `v1.5.1`，发布后文档提交 `f95630e`）· 范围：Claude 续跑/steer 结果丢失、Claude 流式工具多步投影、带图片消息无法送达、OpenCode `medium` reasoningEffort 切换报错、旧 steer 重启后自动重新注入、OpenCode 首次切换延迟与启动扫描
+> 日期：2026-12-27 · 版本：**1.5.2** · 基线：1.5.1（`e8174cc` / tag `v1.5.1`，发布后文档提交 `f95630e`）· 范围：Claude 续跑/steer 结果丢失、Claude 流式工具多步投影、带图片消息无法送达、OpenCode `medium` reasoningEffort 切换报错、旧 steer 重启后自动重新注入、默认整轮超时关闭、OpenCode 首次切换延迟与启动扫描
 
 ## 1. 结论
 
@@ -12,6 +12,8 @@
 - **带图片消息可正常送达外部 Runtime**：`readAttachmentBytes` 先通过 Cordis 未检查访问器 `ctx.get('attachments')` 取附件服务，再回退 `ctx.attachments`；修复真实 DSH 宿主中未 inject `attachments` 时属性读取抛错，导致图片 `followup` 在 `turn/start` 前失败、图片 `steer` 永不送达 SDK 的问题（Claude 与 OpenCode 共用）。
 - **OpenCode 接受 DSH 模型声明的 `medium` reasoningEffort**：`opencode-go/deepseek-v4.1-flash@medium` 不再因固定白名单仅有 `low/high/max` 被 `CHECK_REASONING_EFFORT` 拒绝；按模型 `metadata.reasoningEfforts` 生成变体，请求体发送 `reasoning_effort='medium'`。
 - **旧用户 steer 不再在重启后自动复活**：恢复会话时取消带 `rpcId` 的旧客户端用户 steer（durable discarded、不唤醒、不注入）；同一进程内新唤醒 turn 也会丢弃此前残留的 steer-mode next-step。只问“图片里面写了什么”的 turn 不再自动开始处理上一轮遗留的“切换opencode 报错”。
+- **默认不再按整轮 30 分钟强制超时**：Claude/OpenCode driver 的默认 `executionTimeoutMs` 改为 `0`（不设整轮上限），显式正整数配置仍可作为硬上限；长任务不再在 30 分钟整点被 `CLAUDE_EXECUTION_FAILED` 切断，用户停止、dispose 与局部审批/steer 超时保持原语义。
+- **npm 包补齐许可证与仓库元数据**：包内新增 MIT `LICENSE`，`package.json` 增加 `repository`（`directory: dsh-agent-runtime-dock`）/`homepage`/`bugs`，README 补充仓库、npm 与许可证链接，`npm pack` 已包含 `LICENSE` 与 `README.en.md`。
 
 ## 2. 问题与根因
 
@@ -49,6 +51,12 @@
 - 现象：14:37 发送图片 +「图片里面写了什么」，助手 14:37:28 回答完后**继续自动**执行 Bash 搜索并准备“修复 opencode 报错”；用户 14:38:05 手动停止。用户并未在本次 turn 要求修复。
 - 根因（两层叠加）：① 13:09:40 的用户 steer「切换opencode 报错」+ 图片因上一节附件读取 bug 一直停在 durable `next-step`，13:13 自动续跑时又因同样 bug 失败，之后随进程重启保留；② 14:37:04 重启恢复后进程内 `_modes` 丢失，14:37:19 新 turn 开始时该旧 steer 被按默认 `inject` 投递（`input.steered` mode=inject, priority=later）；③ 首次回答的 SDK result 带 `queued_turn_count:1`，1.5.2 的非终止结果处理让同一 DSH turn 继续，于是 SDK 自动执行队列中的旧“切换opencode 报错”消息，模型据此开始排查。
 - 修复：`ExternalAgentFacade` 新增 `discardRestoredUserSteers()`（恢复后取消 `source.kind==='user' && rpcId` 的 parked next-step）与 `_discardParkedSteers()`（phase idle 且收到新的唤醒输入时，先丢弃之前残留的 steer-mode next-step）；非客户端/system 的 next-step 上下文仍按原语义保留。
+
+### 2.7 长任务在 30 分钟整点被强制超时，没有最终结论
+
+- 现象：15:10:13 启动的 turn 9 在 15:40:15 正好 30 分钟整点以 `CLAUDE_EXECUTION_FAILED: Claude execution timed out` 失败；当时 step 61 的 Bash 被中断（生成 `Tool call was interrupted before a result was recorded`），UI 只显示“本轮运行失败 Claude execution timed out”与“继续”。
+- 根因：整轮 30 分钟上限是 driver 自己实现的 `executionTimeoutMs` 默认值（Claude 与 OpenCode 均为 `30 * 60_000`）；到点 `setTimeout` 主动 abort 当前 query 并写 `turn/end error`，模型没有机会输出最终结论。该 turn 的 assistant 内容为 0 个 text / 53 个 reasoning / 92 个 tool-call，本来就没有可展示的结论文本。
+- 处理：按用户要求将默认值改为不超时（`0`），保留显式 `claude.executionTimeoutMs` / `openCode.executionTimeoutMs` 正整数覆盖；不改变模型请求、审批、steer/reconcile 等局部超时。
 
 ## 3. 实现
 
@@ -92,6 +100,17 @@
 - `send()` 在 `wakeup===true && phase.kind==='idle'` 时先 `_discardParkedSteers()`：清除此前投递失败残留的 `_modes` 为 `steer` 的 next-step，防止后续新 turn 把旧 steer 当 steer/inject 回放。
 - 真实 7488 会话日志证据：14:37:19.637 `input.steered` 的 message 正是 13:09:40 的旧 `image(b97b68d5…) + text 切换opencode 报错`；14:37:28 的 result `queued_turn_count:1`；随后同一 turn step 2–9 自动执行 Bash/Read（只读检索，无文件修改），14:38:05 被用户 aborted。
 
+### 3.8 默认整轮超时关闭（`claude`/`opencode` driver 与 `plugin.mjs`）
+
+- `src/drivers/claude/driver.mjs` / `session.mjs` 与 `src/drivers/opencode/driver.mjs` 的默认 `executionTimeoutMs` 从 `30 * 60_000` 改为 `0`；两处 turn 计时器仅在 `Number.isFinite(executionTimeoutMs) && executionTimeoutMs > 0` 时创建。
+- `plugin.mjs` 新增 `openCode.executionTimeoutMs` 透传；`claude.executionTimeoutMs` 原有透传保留。`test/drivers/claude-control.test.mjs`、`test/drivers/opencode-control.test.mjs` 增加 `handle.runtime.executionTimeoutMs === 0` 断言；显式 40/60ms timeout 的 Claude host-tool 回归（含中断清理）继续通过。
+
+### 3.9 发布包许可证与仓库元数据（`dsh-agent-runtime-dock/LICENSE`、`package.json`、READMEs）
+
+- 仓库根 `LICENSE`（MIT，Copyright (c) 2026 monge）复制为 `dsh-agent-runtime-dock/LICENSE`，使 npm 安装包自带许可证（与根文件 SHA-256 一致：`fd7b6c29…15cb2`）。
+- `package.json` 增加 `repository`（`git+https://github.com/our16/dsh-agent-runtime-dock.git`，`directory: dsh-agent-runtime-dock`）、`homepage`、`bugs`，并在 `files` 中加入 `LICENSE`、`README.en.md`；中英文 README（仓库根与包内）补充仓库地址、npm 包与许可证链接。
+- `npm pack --dry-run` 确认包内包含 `LICENSE`、`README.md`、`README.en.md`、`package.json`，entryCount=77。
+
 ## 4. 验证
 
 - 定向回归（`node --test test/drivers/claude-nonterminal-results.test.mjs test/drivers/claude-tool-display.test.mjs test/management/runtime-detection-cache.test.mjs`）：**6/6 pass**（约 3.0 s）。
@@ -105,8 +124,10 @@
 - 新增 `OpenCode adapter: DSH metadata-declared medium effort maps to a variant for opencode-go/deepseek-v4.1-flash`：`metadata.reasoningEfforts=['low','medium','high']`、`reasoningEffort='medium'` 时兼容性通过并生成 `variant=medium`。
 - `test/drivers/opencode-piai-e2e.test.mjs` 的 O11 默认场景改为真实 DSH 模型目录的 `reasoningEffort='medium'`：经 UI API 从 native rebind 到 OpenCode，嵌入式 OpenCode + mock LLM 请求体确认 `reasoning_effort='medium'`，2/2 pass（约 8.2 s）。
 - `test/drivers/external-agent-facade-inbox.test.mjs` 新增两项（5/5 pass）：恢复后带 `rpcId` 的旧用户 steer 被 durable discarded、不唤醒不注入，非客户端 next-step 上下文仍被消费；同进程失败 steer 在后续新唤醒 turn 前被丢弃，不进入 `runtime.calls`。
-- 全量 `node --test`：**445/445 pass / 0 fail / 0 skip**（Node 24.22.3；35.70 s；相对 1.5.1 新增 9 项：B2 2 项、流式多工具 1 项、检测缓存 2 项、附件 `ctx.get` 1 项、OpenCode medium 1 项、旧 steer 清理 2 项）。
-- `node --check` 关键源码通过；`git diff --check` 通过；`npm pack --dry-run` 通过（76 files）。
+- 默认不超时断言：`claude-control.test.mjs`（C05 系列）与 `opencode-control.test.mjs` 的 `handle.runtime.executionTimeoutMs === 0` 通过；`claude-host-tool-session.test.mjs` / `claude-host-tool-e2e.test.mjs` 显式 `executionTimeoutMs: 40/60` 的超时中断、审批/工具清理断言仍通过。
+- 发布包检查：`npm pack --dry-run --json` entryCount=77，文件列表包含 `LICENSE`（1062 B）、`README.md`、`README.en.md` 与含 `repository/homepage/bugs` 的 `package.json`；包内 LICENSE 与仓库根 LICENSE SHA-256 一致。
+- 全量 `node --test`：**445/445 pass / 0 fail / 0 skip**（Node 24.22.3；43.14 s；相对 1.5.1 新增 9 项：B2 2 项、流式多工具 1 项、检测缓存 2 项、附件 `ctx.get` 1 项、OpenCode medium 1 项、旧 steer 清理 2 项）。
+- `node --check` 关键源码通过；`git diff --check` 通过；`npm pack --dry-run` 通过（77 files）。
 
 ## 5. 未验证 / 已知限制
 
@@ -117,10 +138,12 @@
 - 图片附件修复通过隔离 DSH 宿主 + 真实附件文件读取单元验证，并在 2026-12-27 14:37 的真实桌面重启后带图消息中确认（“图片里面写了什么”正确识别）；图片 steer 的真实桌面复测未单独做。
 - 旧 steer 清理通过 facade inbox 自动化测试验证；真实桌面上“旧 steer 被恢复后丢弃”的复现待下一次重启确认。
 - OpenCode `medium` 仅以本地 mock LLM 请求体验证 `reasoning_effort='medium'`；真实 OpenCode Go 上游是否接受该值未用付费凭据验证。
+- 整轮默认不超时后，卡死的回合依赖用户手动停止或宿主 dispose；需要硬上限的部署可显式配置 `claude.executionTimeoutMs` / `openCode.executionTimeoutMs`（毫秒）。
 
 ## 6. 提交与发布记录
 
 - 版本：`package.json` / `package-lock.json` 已更新为 `1.5.2`，`docs/CHANGELOG.md` 已添加 1.5.2 条目。
 - 修复提交：`307e387` — `fix(1.5.2): harden Claude results, image attachments, OpenCode effort and stale steers`。
-- 版本/文档提交：`chore(release): dsh-agent-runtime-dock 1.5.2`（本提交）；两笔提交按用户 2026-12-27 15:10 的指示推送到 `origin/main`。
-- **尚未执行 `git tag`、npm publish 或 GitHub Release**；等待用户明确指令后按 AGENTS.md §5.2 发布并回填 registry/tag/Release 验证结果。
+- 修复提交：`2b53cd1` — `fix(1.5.2): disable overall turn timeout by default`。
+- 版本/文档提交：`abd8bf2` — `chore(release): dsh-agent-runtime-dock 1.5.2`；后续 `docs(1.5.2): record no-timeout behavior, LICENSE and repository metadata`（本次提交）补充默认不超时、LICENSE 与仓库元数据。
+- 发布：按用户 2026-12-27 指示执行（tag `v1.5.2`、npm publish 1.5.2、GitHub Release），实际结果在发布完成后以 `docs: record 1.5.2 release results` 提交回填。

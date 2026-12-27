@@ -6,6 +6,8 @@ A DeepSeek Harness (DSH) 0.3 Agent Runtime plugin: choose **DSH Native**, **Clau
 
 > Current version: **1.5.2**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [1.5.2 acceptance report](../docs/1.5.2/acceptance-report.md) for verification and known limitations.
 
+Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm: <https://www.npmjs.com/package/dsh-agent-runtime-dock>
+
 ## Currently supported
 
 **Host version**: DeepSeek Harness 0.3.x, requiring `@deepseek-ai/dsh-agent-loop` **`>=0.3.0-rc.5 <0.4.0-0`**. Out-of-range or undetectable host versions fail closed; the plugin does not load and registers no services, drivers or factory.
@@ -83,4 +85,4 @@ The console URL is exposed through the `agentRuntimeConsole` service; it is disa
 - [M4 Claude Driver docs index](../docs/m4/README.md)
 - [Agent Driver contract](../docs/01-agent-driver-contract.md)
 
-MIT License
+MIT License — see [LICENSE](./LICENSE).

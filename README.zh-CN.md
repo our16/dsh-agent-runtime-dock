@@ -2,6 +2,8 @@
 
 中文 | [English](./README.md)
 
+[GitHub 仓库](https://github.com/our16/dsh-agent-runtime-dock) · [npm 包](https://www.npmjs.com/package/dsh-agent-runtime-dock) · [MIT 许可证](./LICENSE)
+
 > **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [1.5.2 验收报告](./docs/1.5.2/acceptance-report.md)。
 
 ## 项目简介

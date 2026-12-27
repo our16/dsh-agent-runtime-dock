@@ -6,6 +6,8 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 > 当前版本：**1.5.2**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)。
 
+仓库：<https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm：<https://www.npmjs.com/package/dsh-agent-runtime-dock>
+
 ## 当前支持
 
 **宿主版本**：DeepSeek Harness 0.3.x，要求 `@deepseek-ai/dsh-agent-loop` 满足 `>=0.3.0-rc.5 <0.4.0-0`。版本超出范围或无法识别时插件拒绝加载（不注册任何服务 / Driver / Factory）。
@@ -83,4 +85,4 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 - [M4 Claude Driver 文档索引](../docs/m4/README.md)
 - [Agent Driver 契约](../docs/01-agent-driver-contract.md)
 
-MIT License
+MIT License — 见 [LICENSE](./LICENSE)。
