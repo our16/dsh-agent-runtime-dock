@@ -4,7 +4,7 @@
 
 DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
-> 当前版本：**1.5.2**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)。
+> 当前版本：**2.0.0**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [2.0.0 验收报告](../docs/2.0.0/acceptance-report.md)。
 
 仓库：<https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm：<https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
@@ -21,6 +21,7 @@ DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 **已支持的能力**
 
+- **DSH 0.4 适配与实机修复（2.0.0）**：支持 DSH `>=0.4.0-rc.1 <0.5.0-0`（不再兼容 0.3）；适配 `AgentFactory.start`、`ctx.agents.resume` 与 `Agent.wake()`；AskUserQuestion 使用 `wait.callId` 提问卡片；排队/steer 消息在 Facade next-step claim 后写入 `user/message`，聊天记录正常显示。
 - **按会话路由**：一个 Session 只运行一个 Agent Loop；默认驱动用于新会话，未开始 turn 的会话可切换，开始后锁定。
 - **Claude Driver**：流式文本 / 推理 / 工具卡片、Host Tool Bridge、审批与提问桥接、图片 / 文件输入、steer / inject、DSH 模型与推理强度绑定；受控 hooks / MCP / plugins 为部分支持。
 - **OpenCode Driver**：每个 DSH 会话独立嵌入式 `@opencode/sdk` 宿主（无子进程 / 本地端口 / HTTP SSE）、DSH 模型与凭证隔离注入、审批与提问桥接、Host Tool Bridge、图片 / 文件输入、steer / interrupt；与 Claude Driver 共同继承标准 `StandardAgentDriver` 基础接口。
@@ -78,7 +79,7 @@ DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入
 ## 文档与许可
 
 - [版本变更记录](../docs/CHANGELOG.md)（历史版本与详细验证报告统一放在 `docs/`）
-- [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)（含 Claude 续跑/流式修复、OpenCode 切换提速与测试记录）；[1.5.1 报告](../docs/1.5.1/acceptance-report.md) 为历史发布记录
+- [2.0.0 验收报告](../docs/2.0.0/acceptance-report.md)（DSH 0.4 适配、实机修复与发布验证）；[0.4 适配报告](../docs/0.4/adaptation-report.md)、[1.5.2 报告](../docs/1.5.2/acceptance-report.md) 为历史/配套记录
 - [Agent Driver 接口标准](../docs/protocol/agent-driver-interface.md) / [事件映射标准](../docs/protocol/agent-event-mapping.md) / [标准 Agent Driver 接口定义](../docs/10-standard-agent-driver-interface.md)
 - [架构与 M2 文档索引](../docs/m2/README.md)
 - [M3 OpenCode 验收报告](../docs/m3/m3-acceptance-report.md)

@@ -11,8 +11,8 @@
 - [x] Keep the DSH 0.4 keyed question-card payload (`wait.callId`) and `ctx.get('userQuestions')` lookup.
 - [x] Add unit + real-DSH regressions for steered/injected message visibility and duplicate suppression.
 - [x] Run default suite and real DSH 0.4.0-rc.1 suite; clean temporary test install and scratch files.
-- [x] Update `docs/0.4/adaptation-report.md` and `docs/CHANGELOG.md` with the fixes, test counts and pending live verification.
-- [ ] After user restarts Desktop, verify queued → steer message appears in the transcript; measure OpenCode switch timing on a fresh blank session.
+- [x] Update `docs/0.4/adaptation-report.md` and `docs/CHANGELOG.md` with the fixes, test counts and live verification status.
+- [x] After user restarts Desktop, verify queued → steer message appears in the transcript; measure OpenCode switch timing on a fresh blank session.
 
 ## Status (2026-12-27)
 
@@ -20,7 +20,7 @@
 - Real DSH 0.4.0-rc.1 suite: **458 tests / 454 pass / 4 skipped / 0 fail** (the 4 skips are pi-ai catalog / OpenCode CLI E2E).
 - `test/dsh-0.4-adaptation.test.mjs`: **12/12 pass** in both modes.
 - Changed tests: `test/dsh-0.4-adaptation.test.mjs` (facade next-step append once), `test/drivers/external-agent-facade-contract.test.mjs` (real-host routing appends `ctx-1`/`steer-1`/`ctx-2` once), `test/drivers/claude-projection.test.mjs` (B5 transcript now shows primary + steered user message).
-- Pending live verification requires a Desktop restart and a fresh blank session for OpenCode switch timing.
+- Live Desktop confirmation (2026-12-27): queued → steer messages display normally after restart; OpenCode driver switching is noticeably faster (user-reported improvement, still slower than Claude; no exact timing recorded in this pass).
 
 ## Problem summary
 

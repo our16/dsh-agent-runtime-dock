@@ -4,7 +4,7 @@
 
 A DeepSeek Harness (DSH) 0.4 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
-> Current version: **1.5.2**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [1.5.2 acceptance report](../docs/1.5.2/acceptance-report.md) for verification and known limitations.
+> Current version: **2.0.0**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.0.0 acceptance report](../docs/2.0.0/acceptance-report.md) for verification and known limitations.
 
 Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm: <https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
@@ -21,6 +21,7 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 
 **Capabilities**
 
+- **DSH 0.4 adaptation and live fixes (2.0.0)**: supports DSH `>=0.4.0-rc.1 <0.5.0-0` (DSH 0.3 is no longer supported); adapts `AgentFactory.start`, `ctx.agents.resume` and `Agent.wake()`; AskUserQuestion uses the `wait.callId` Client card; queued/steer messages are appended as `user/message` after the facade's next-step claim so they appear in the transcript.
 - **Per-session routing**: one Agent Loop per session; the default driver is used for new sessions, blank sessions can switch, and sessions lock once a turn starts.
 - **Claude Driver**: streaming text / reasoning / tool cards, Host Tool Bridge, approval and question bridges, image / file input, steer / inject, DSH model and reasoning-effort binding; config-gated hooks / MCP / plugins are partially supported.
 - **OpenCode Driver**: one private embedded `@opencode/sdk` host per DSH session (no child process, local port or HTTP SSE), isolated DSH model and credential injection, approval and question bridges, Host Tool Bridge, image / file input, steer / interrupt; Claude and OpenCode drivers both inherit the shared `StandardAgentDriver` base interface.
@@ -78,7 +79,7 @@ The console URL is exposed through the `agentRuntimeConsole` service; it is disa
 ## Docs and license
 
 - [Changelog](../docs/CHANGELOG.md) — version history and verification reports live under `docs/`
-- [1.5.2 acceptance report](../docs/1.5.2/acceptance-report.md) (Claude resume/streaming fixes, OpenCode switch speed-ups and test record); the [1.5.1 report](../docs/1.5.1/acceptance-report.md) is a historical release record
+- [2.0.0 acceptance report](../docs/2.0.0/acceptance-report.md) (DSH 0.4 adaptation, live fixes and release verification); the [0.4 adaptation report](../docs/0.4/adaptation-report.md) and [1.5.2 report](../docs/1.5.2/acceptance-report.md) are accompanying/historical records
 - [Agent Driver interface standard](../docs/protocol/agent-driver-interface.md) / [event mapping standard](../docs/protocol/agent-event-mapping.md) / [standard Agent Driver interface definition](../docs/10-standard-agent-driver-interface.md)
 - [Architecture and M2 docs index](../docs/m2/README.md)
 - [M3 OpenCode acceptance report](../docs/m3/m3-acceptance-report.md)

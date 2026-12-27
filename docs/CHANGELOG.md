@@ -2,9 +2,9 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
-## Unreleased — DSH 0.4.0-rc.1 adaptation
+## 2.0.0 — 2026-12-27
 
-适配 DSH **0.4.0-rc.1**（`>=0.4.0-rc.1 <0.5.0-0`）；不再兼容 DSH 0.3。内部 Driver 契约（`createAgent` / `resume` / `createFromData` / `dispose`）保持不变，改动集中在宿主边界：
+2.0.0 为 DSH **0.4.0-rc.1** 适配版本：支持范围改为 `>=0.4.0-rc.1 <0.5.0-0`，不再兼容 DSH 0.3（宿主范围不兼容变更，按 SemVer 升为 MAJOR）。内部 Driver 契约（`createAgent` / `resume` / `createFromData` / `dispose`）保持不变，改动集中在宿主边界：
 
 - **宿主 Factory**：`AgentRegistry` 0.4 以 `AgentFactory.start(ownerCtx, request)`（`request.kind: 'create' | 'resume' | 'data'`）为唯一入口；`Dock.start()` 将其映射到内部 Driver 方法；`Native Driver` 将内部调用映射回捕获的官方 `factory.start`。`createFromData` 不再接受 `mode:'restore'`；持久化恢复统一走 `ctx.agents.resume({ resumeSessionId })`，Native Driver 对直接 data-restore fail-closed。
 - **Factory Capture**：`DELEGATED_AGENTS_METHODS` 移除 0.4 已删除的 `register`（只保留 `enter`/`announce`）；factory 校验从 `createAgent/resume/createFromData` 改为 `start`；兼容金丝雀同步更新，并对 0.4 源码树返回 SUPPORTED。
@@ -13,7 +13,7 @@
 - **版本与测试宿主**：`DSH_COMPAT_RANGE`、peerDependencies、native manifest 更新为 0.4；真实 DSH 测试宿主解析未打包的 0.4 包（`DSH_NODE_MODULES`），检测到 0.3 包时干净跳过；新增 `test/dsh-0.4-adaptation.test.mjs` 覆盖 capture / `Dock.start` / Native `factory.start` / `wake()` / question `wait.callId` / facade next-step `user/message`。
 - **文档**：README/AGENTS/活动契约文档更新至 0.4.0-rc.1；0.3 历史验收报告保留为历史记录。客户端 projection store 补丁在 0.4 的 `discardRemovedProjections` 语义下需要实机回归（当前保留特征检测与整页重载回退）。
 
-验证（2026-12-27）：默认无外部 0.4 宿主包 `node --test` 为 458 tests / 274 pass / 184 skipped / 0 fail；接入 DSH 0.4.0-rc.1 包后为 458 tests / 454 pass / 4 skipped / 0 fail（4 项跳过均为依赖 pi-ai 模型目录 / OpenCode CLI 的 E2E）；`test/dsh-0.4-adaptation.test.mjs` 两种模式下均 12/12 通过；兼容金丝雀对 0.4.0-rc.1 返回 `[SUPPORTED]`；`npm pack --dry-run` 成功（77 files）。真实 DSH Desktop 0.4.0-rc.1 上已验证 Native/Claude/OpenCode 新会话与空白会话切换，并修复实机发现的三个问题：AskUserQuestion 的 `ctx.userQuestions` 未 inject 访问改为 `ctx.get('userQuestions')` 并使用 0.4 的 `wait.callId` 提问卡片；连续 priority-now steer 产生的中间 `error_during_execution` 不再被误判为 `CLAUDE_EXECUTION_FAILED`；排队/steer 消息通过 Facade next-step claim 写入 `user/message` 并在聊天记录中显示。详见 [`0.4/adaptation-report.md`](./0.4/adaptation-report.md) 与 [`0.4/follow-up-plan.md`](./0.4/follow-up-plan.md)。
+验证（2026-12-27）：默认无外部 0.4 宿主包 `node --test` 为 458 tests / 274 pass / 184 skipped / 0 fail；接入 DSH 0.4.0-rc.1 包后为 458 tests / 454 pass / 4 skipped / 0 fail（4 项跳过均为依赖 pi-ai 模型目录 / OpenCode CLI 的 E2E）；`test/dsh-0.4-adaptation.test.mjs` 两种模式下均 12/12 通过；兼容金丝雀对 0.4.0-rc.1 返回 `[SUPPORTED]`；`npm pack --dry-run` 成功。真实 DSH Desktop 0.4.0-rc.1 上已验证 Native/Claude/OpenCode 新会话与空白会话切换，并修复实机发现的三个问题：AskUserQuestion 的 `ctx.userQuestions` 未 inject 访问改为 `ctx.get('userQuestions')` 并使用 0.4 的 `wait.callId` 提问卡片；连续 priority-now steer 产生的中间 `error_during_execution` 不再被误判为 `CLAUDE_EXECUTION_FAILED`；排队/steer 消息通过 Facade next-step claim 写入 `user/message` 并在聊天记录中显示。最终重启后已确认排队/steer 消息正常显示；OpenCode 切换耗时明显改善（仍比 Claude 慢，本轮未记录精确毫秒值）。详见 [`2.0.0/acceptance-report.md`](./2.0.0/acceptance-report.md)、[`0.4/adaptation-report.md`](./0.4/adaptation-report.md) 与 [`0.4/follow-up-plan.md`](./0.4/follow-up-plan.md)。
 
 ## 1.5.2 — 2026-12-27
 
