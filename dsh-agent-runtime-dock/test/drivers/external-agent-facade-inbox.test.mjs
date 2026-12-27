@@ -210,6 +210,84 @@ dshTest('T-F1 inbox command API: durable splices, events, official projection ag
   }
 })
 
+dshTest('T-F1 stale client steer: restored next-step user prompt with rpcId is discarded, not injected into a later turn', async () => {
+  const host = await setup()
+  let handle
+  try {
+    const id = 'sess-inbox-stale-steer'
+    const events = inboxEvents(host, id)
+    const runtime1 = createControlledRuntime()
+    handle = await makeHandle(host, id, runtime1)
+    const stale = { ...host.userMessage('stale-opencode-request'), id: 'msg_stale_steer', source: { kind: 'user', rpcId: 'rpc-stale-steer', clientTimeZone: 'Asia/Shanghai' } }
+    const context = host.userMessage('parked-inject-context')
+    handle.agent.inbox.append('next-step', stale)
+    handle.agent.inbox.append('next-step', context)
+    await handle.dispose()
+    handle = undefined
+    events.length = 0
+
+    const data = await host.ctx.sessionData.open(id, { mode: 'write' })
+    const runtime2 = createControlledRuntime()
+    handle = await makeHandle(host, id, runtime2, { data, prepareMode: 'restore' })
+    assert.deepEqual(idsOf(handle.agent.inbox.nextStep), [context.id], 'stale client steer is discarded; non-client next-step context stays parked')
+    assert.deepEqual(events.filter((e) => e.type === 'agent/inbox/discarded').map((e) => e.messageId), [stale.id])
+    assert.equal(runtime2.calls.length, 0, 'discarding a restored steer never wakes a turn')
+
+    handle.agent.followup(host.userMessage('new question'))
+    assert.deepEqual(runtime2.calls.slice(0, 1).map((c) => [c.kind, c.text]), [['send', 'new question']])
+    assert.ok(await waitFor(() => runtime2.calls.some((c) => c.kind === 'inject' && c.text === 'parked-inject-context')))
+    assert.equal(runtime2.calls.some((c) => c.text === 'stale-opencode-request'), false, 'the stale user steer is never delivered into the new turn')
+    runtime2.gates.shift()?.()
+    await handle.agent.whenIdle()
+    await handle.dispose()
+    handle = undefined
+  } finally {
+    await handle?.dispose?.().catch(() => {})
+    await host.dispose()
+  }
+})
+
+dshTest('T-F2 stale steer: a failed in-turn steer is not replayed into a later user turn after auto-continue fails', async () => {
+  const host = await setup()
+  let handle
+  try {
+    const id = 'sess-inbox-stale-steer-live'
+    const runtime = createControlledRuntime()
+    const originalSend = runtime.send
+    runtime.send = async (input) => {
+      if (input.text === 'stale-primary') throw new Error('stale auto-continue could not start')
+      return originalSend(input)
+    }
+    runtime.steer = async (input) => {
+      runtime.calls.push({ kind: 'steer-failed', text: input.text, id: input.message?.id })
+      throw new Error('steer delivery failed')
+    }
+    handle = await makeHandle(host, id, runtime)
+    const events = inboxEvents(host, id)
+    const primary = { ...host.userMessage('stale-primary'), id: 'msg_stale_primary', source: { kind: 'user', rpcId: 'rpc-stale-primary' } }
+    const secondary = { ...host.userMessage('stale-secondary'), id: 'msg_stale_secondary', source: { kind: 'user', rpcId: 'rpc-stale-secondary' } }
+    handle.agent.followup(host.userMessage('first'))
+    handle.agent.steer(primary)
+    handle.agent.steer(secondary)
+    assert.ok(await waitFor(() => runtime.calls.some((c) => c.kind === 'steer-failed' && c.text === 'stale-primary')))
+    runtime.gates.shift()?.()
+    assert.ok(await waitFor(() => handle.agent.status === 'idle'))
+    assert.deepEqual(idsOf(handle.agent.inbox.nextStep), [secondary.id], 'secondary remains parked after the failed auto-continue')
+    events.length = 0
+
+    handle.agent.followup(host.userMessage('fresh'))
+    assert.deepEqual(runtime.calls.filter((c) => c.kind === 'send').map((c) => c.text), ['first', 'fresh'])
+    assert.equal(runtime.calls.some((c) => c.text === 'stale-secondary'), false, 'the parked steer is not replayed into the fresh turn')
+    assert.deepEqual(events.filter((e) => e.type === 'agent/inbox/discarded').map((e) => e.messageId), [secondary.id])
+    assert.deepEqual(idsOf(handle.agent.inbox.nextStep), [])
+    runtime.gates.shift()?.()
+    await handle.agent.whenIdle()
+  } finally {
+    await handle?.dispose?.().catch(() => {})
+    await host.dispose()
+  }
+})
+
 test('T-F1 inbox fold: malformed persisted splices are rejected and claim states settle on turn boundaries', () => {
   const base = createInboxState()
   const msg = (id) => ({ id, role: 'user', content: [{ type: 'text', text: id }], source: { kind: 'user' } })

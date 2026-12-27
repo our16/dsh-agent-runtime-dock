@@ -401,8 +401,8 @@ async function readJsonBody(req) {
 }
 
 /** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
-export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind }) {
-  const hooks = { isBlank, rebind }
+export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest }) {
+  const hooks = { isBlank, rebind, onStateRequest }
   const stateFor = async (sessionId) => {
     let blank = false
     if (typeof isBlank === 'function' && typeof sessionId === 'string' && sessionId.length > 0) {
@@ -418,6 +418,9 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind 
         : url.pathname.replace(/^\/+/, '')
       if (req.method === 'GET' && rest === 'state') {
         sendJson(res, 200, await stateFor(url.searchParams.get('sessionId') || undefined))
+        // The client's first state poll means the session UI is up; callers may
+        // use it to warm caches without competing with host plugin startup.
+        try { hooks.onStateRequest?.() } catch { /* optional warm-up hook */ }
         return
       }
       if (req.method === 'POST' && rest === 'default-driver') {

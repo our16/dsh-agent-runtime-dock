@@ -110,6 +110,10 @@ test('O8: startup temp GC removes only stale marker-owned dirs with dead owners;
     fs.writeFileSync(path.join(invalid, OWNERSHIP_MARKER_FILE), '{not-json')
     const badSchema = path.join(root, 'dsh-runtime-launch-bad-schema')
     writeMarker(badSchema, { schema: 99 })
+    // Unrelated OS temp entries are never inspected, even when they carry a
+    // stale plugin marker inside.
+    const unrelated = path.join(root, 'other-app-cache')
+    writeMarker(unrelated)
     const strayFile = path.join(root, 'not-a-dir.txt')
     fs.writeFileSync(strayFile, 'x')
 
@@ -119,9 +123,10 @@ test('O8: startup temp GC removes only stale marker-owned dirs with dead owners;
     })
     assert.deepEqual(report.removed.map((item) => item.name), ['dsh-runtime-launch-stale'])
     assert.equal(fs.existsSync(stale), false)
-    for (const kept of [fresh, future, alive, active, unmarked, foreign, invalid, badSchema, strayFile]) {
+    for (const kept of [fresh, future, alive, active, unmarked, foreign, invalid, badSchema, unrelated, strayFile]) {
       assert.equal(fs.existsSync(kept), true, 'must keep ' + path.basename(kept))
     }
+    assert.equal(report.kept.some((item) => item.name === 'other-app-cache'), false, 'unrelated temp entries are skipped without report rows')
     const reasons = Object.fromEntries(report.kept.map((item) => [item.name, item.reason]))
     assert.equal(reasons['dsh-runtime-launch-fresh'], 'within-ttl')
     assert.equal(reasons['dsh-runtime-launch-future'], 'within-ttl')

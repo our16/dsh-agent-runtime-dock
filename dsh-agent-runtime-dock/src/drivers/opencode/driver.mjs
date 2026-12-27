@@ -42,6 +42,10 @@ import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-a
 
 const EXECUTION_TIMEOUT_MS = 30 * 60_000
 const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'])
+// A session start may reuse a full runtime detection this soon after any
+// detection (auto-detect, settings refresh, startup prewarm). The manager
+// revalidates the runtime config and the executable's mtime/size before reuse.
+const RUNTIME_DETECTION_REUSE_MS = 5 * 60_000
 
 function copyStateDir(from, to) {
   if (typeof from !== 'string' || typeof to !== 'string' || !fs.existsSync(from)) return false
@@ -813,7 +817,7 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     }
     let spec
     try {
-      const detail = await manager.detectRuntime(ctx.runtimeId)
+      const detail = await manager.detectRuntime(ctx.runtimeId, { reuseRecentMs: RUNTIME_DETECTION_REUSE_MS })
       spec = await manager.prepareLaunch(ctx.runtimeId, {
         detail,
         modelConfig: launchModelConfig,
@@ -995,7 +999,14 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     // is forbidden while a turn (and its in-flight tool calls) is running.
     this.turnStarting = true
     try {
-      if (ctx.hostToolBridge !== undefined) await ctx.hostToolBridge.waitForReady()
+      if (ctx.hostToolBridge !== undefined) {
+        // A blank-session rebind starts the bridge in the background; await it
+        // here so the first turn never prompts without Host Tool discovery.
+        // start() resolves immediately once ready and rethrows a create-time
+        // failure as the same OPENCODE_HOST_TOOL_BRIDGE_FAILED error.
+        await ctx.hostToolBridge.start()
+        await ctx.hostToolBridge.waitForReady()
+      }
       if (ctx.disposing || ctx.disposed) throw openCodeError('OPENCODE_DISPOSED', 'OpenCode runtime is disposed')
       if (ctx.stream.status === 'disconnected') throw openCodeError('OPENCODE_SSE_DISCONNECTED', 'OpenCode event stream is disconnected', { details: { reason: ctx.stream.disconnectReason } })
     } finally {
@@ -1281,7 +1292,7 @@ function buildOpenCodeDriver(options = {}) {
     // Binding is committed.
     let detected
     try {
-      detected = await manager.detectRuntime(runtimeId)
+      detected = await manager.detectRuntime(runtimeId, { reuseRecentMs: RUNTIME_DETECTION_REUSE_MS })
     } catch (error) {
       throw openCodeError('OPENCODE_START_FAILED', `Could not detect OpenCode runtime: ${redactText(String(error?.message ?? error), [])}`, { cause: error })
     }
@@ -1595,7 +1606,7 @@ function buildOpenCodeDriver(options = {}) {
     }
   }
 
-  async function createForSession(ownerCtx, options, inputData) {
+  async function createForSession(ownerCtx, options, inputData, behavior = {}) {
     const dshSessionId = options.sessionId ?? inputData?.header?.id
     const meta = options.meta ?? (inputData === undefined ? undefined : { cwd: inputData.header?.cwd })
     const context = await startSessionRuntime({ dshSessionId, meta, agentOptions: options.agentOptions, managerOptions: options })
@@ -1631,8 +1642,15 @@ function buildOpenCodeDriver(options = {}) {
         throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode Model Binding was not persisted to the DSH Session')
       }
       // B2.3.2: start Host Tool discovery before publishing the session runtime.
-      // Failure disposes the whole external context in the catch below.
-      await context.hostToolBridge.start()
+      // Failure disposes the whole external context in the catch below. A
+      // blank-session rebind instead starts it in the background (the Session is
+      // already published): waiting for the MCP handshake there dominated the
+      // driver-switch latency, and the first send() awaits the same start promise.
+      if (behavior.deferHostToolBridgeStart === true) {
+        void context.hostToolBridge.start().catch(() => { /* send() reports the stored failure */ })
+      } else {
+        await context.hostToolBridge.start()
+      }
       active.set(dshSessionId, context)
       return { ...handle, link, originalHandle: handle }
     } catch (error) {
@@ -1886,7 +1904,12 @@ function buildOpenCodeDriver(options = {}) {
         }
         return { agent: live.facade, runtime: live.runtime, link: buildLink(live), dispose: () => live.dispose() }
       }
-      return createForSession(ownerCtx, { sessionId: data.header?.id, meta: { cwd: data.header?.cwd }, agentOptions: options?.agentOptions }, data)
+      return createForSession(
+        ownerCtx,
+        { sessionId: data.header?.id, meta: { cwd: data.header?.cwd }, agentOptions: options?.agentOptions },
+        data,
+        { deferHostToolBridgeStart: true },
+      )
     },
 
     async dispose() {

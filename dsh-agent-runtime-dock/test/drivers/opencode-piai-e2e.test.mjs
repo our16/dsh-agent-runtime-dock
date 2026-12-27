@@ -1,6 +1,6 @@
 /**
  * O11 end-to-end regression: default DSH model opencode-go/deepseek-v4.1-flash
- * with reasoningEffort=high on a blank session, switched through the real UI API.
+ * with reasoningEffort=medium on a blank session, switched through the real UI API.
  *
  * Uses an isolated DSH host (temp DSH_HOME/state dirs), the real unpacked
  * pi-ai catalog for endpoint/protocol resolution, and a local mock LLM only.
@@ -72,7 +72,7 @@ async function setupPiaiHost(mockUrl) {
       settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'opencode-go'],
     }])
     host.ctx.provide('agentDefaultModel', {
-      currentSelection: () => ({ provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' }),
+      currentSelection: () => ({ provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'medium' }),
     })
     host.ctx.provide('settings', {
       describe: () => [{
@@ -88,7 +88,7 @@ async function setupPiaiHost(mockUrl) {
     goAdapter.resolveModel = async (provider, model) => ({
       provider, id: model, name: 'DeepSeek V4.1 Flash',
       context: { contextWindow: 1000000 }, defaultMaxTokens: 16384,
-      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] },
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }] },
     })
     host.ctx.llm.registerAdapter(['opencode-go'], goAdapter)
     let uiHandler
@@ -140,17 +140,46 @@ async function createDefaultBlankSession(host, sessionId) {
   const created = await host.ctx.agents.create({
     sessionId,
     meta: { cwd: host.root },
-    agentOptions: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' },
+    agentOptions: { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'medium' },
   })
   assert.equal(created.driverId, 'native')
 }
 
-e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@high rebinds to OpenCode via UI API and sends reasoning_effort=high', async () => {
+e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@medium rebinds to OpenCode via UI API and sends reasoning_effort=medium', async () => {
   const mock = await createOpenAiMock()
   let ctx
+  let unregisterTool
+  let originalMcpStart
+  let originalProbe
+  let mcpServerClass
   try {
     ctx = await setupPiaiHost(mock.url)
     const { host, dock, manager, uiHandler } = ctx
+    const dshTools = await import('@deepseek-ai/dsh-tools')
+    mcpServerClass = (await import('../../src/drivers/opencode/host-tool-mcp-server.mjs')).HostToolMcpServer
+    unregisterTool = host.ctx.tools.register(dshTools.defineTool({
+      name: 'o11_rebind_probe',
+      description: 'O11 deferred Host Tool discovery probe',
+      parameters: { text: { type: 'string' } },
+      output: {
+        schema: { type: 'object', additionalProperties: true },
+        render: (args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      },
+      execute: async (args) => ({ ok: true, echo: args?.text ?? '' }),
+    }))
+    // Hold the first MCP handshake open so the deferral contract is observable:
+    // the switch response returns while discovery is still running, and the
+    // first turn awaits the Host Tool snapshot before prompting.
+    const realMcpStart = mcpServerClass.prototype.start
+    originalMcpStart = realMcpStart
+    mcpServerClass.prototype.start = async function (...args) {
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+      return realMcpStart.apply(this, args)
+    }
+    let probeCalls = 0
+    originalProbe = manager.runProbe
+    manager.runProbe = async (input) => { probeCalls += 1; return originalProbe(input) }
+
     const sessionId = 'sess-piai-opencode'
     await createDefaultBlankSession(host, sessionId)
     host.sessionEvents.length = 0
@@ -160,14 +189,19 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@high rebinds 
     assert.equal(switched.body.session.effectiveDriver, 'opencode')
     assert.equal(dock.getBinding(sessionId), 'opencode')
     assert.ok(dock.liveHandles.has(sessionId))
+    assert.equal(probeCalls, 0, 'the recent detection from setup must be reused on the switch path')
+    const bridge = dock.liveHandles.get(sessionId).handle.runtime.ctx.hostToolBridge
+    assert.equal(bridge.snapshot().state, 'starting', 'the switch must not block on Host Tool discovery')
+    mcpServerClass.prototype.start = originalMcpStart
+    originalMcpStart = undefined
 
     const binding = await manager.getModelBinding(sessionId)
     assert.equal(binding.model.providerId, 'opencode-go')
     assert.equal(binding.model.modelId, 'deepseek-v4.1-flash')
     assert.equal(binding.model.endpoint, mock.url)
     assert.equal(binding.model.metadata.protocol, 'openai-completions')
-    assert.deepEqual(binding.model.metadata.reasoningEfforts, ['low', 'high', 'max'])
-    assert.equal(binding.model.parameters.reasoningEffort, 'high')
+    assert.deepEqual(binding.model.metadata.reasoningEfforts, ['low', 'medium', 'high'])
+    assert.equal(binding.model.parameters.reasoningEffort, 'medium')
 
     const agent = host.ctx.agents.get(sessionId)
     assert.ok(agent, 'rebind must publish the OpenCode agent')
@@ -177,10 +211,15 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@high rebinds 
     const chat = mock.requests.filter((request) => request.url.endsWith('/chat/completions'))
     assert.ok(chat.length >= 1, 'OpenCode must issue a mocked chat/completions request')
     assert.equal(chat.at(-1).model, 'deepseek-v4.1-flash')
-    assert.equal(chat.at(-1).reasoning_effort, 'high')
+    assert.equal(chat.at(-1).reasoning_effort, 'medium')
+    assert.equal(bridge.snapshot().state, 'ready', 'the first send must await deferred Host Tool discovery')
+    assert.ok(JSON.stringify(chat.at(-1).body).includes('dsh_o11_rebind_probe'), 'the first turn must see the deferred Host Tool snapshot')
     const events = agent.session.snapshotEvents()
     assert.ok(events.some((event) => event.type === 'turn/end' && event.data?.reason?.kind === 'completed'))
   } finally {
+    if (mcpServerClass !== undefined && originalMcpStart !== undefined) mcpServerClass.prototype.start = originalMcpStart
+    if (originalProbe !== undefined && ctx !== undefined) ctx.manager.runProbe = originalProbe
+    try { unregisterTool?.() } catch { /* ignore */ }
     await mock.close()
     if (ctx) await ctx.cleanup()
   }

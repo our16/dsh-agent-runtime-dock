@@ -14,6 +14,7 @@ import { StandardDriverRuntime } from '../standard-driver.mjs'
 import { claudeError, redactClaudeText, sanitizeClaudeCause } from './errors.mjs'
 import { ClaudeHostToolTurn } from './host-tool-bridge.mjs'
 import { convertCanonicalInputToClaudeBlocks, toCanonicalUserMessage } from './input-adapter.mjs'
+import { isClaudeNonTerminalResult } from './event-adapter.mjs'
 import { summarizeClaudeModelBinding } from './model-binding.mjs'
 
 const DEFAULT_EXECUTION_TIMEOUT_MS = 30 * 60_000
@@ -177,6 +178,15 @@ export class ClaudeSessionRuntime extends StandardDriverRuntime {
       for await (const message of record.query) {
         if (this.activeTurnId !== turn) break
         this._observeMessage(message)
+        if (isClaudeNonTerminalResult(message)) {
+          // The SDK can emit an intermediate result inside one DSH turn: a
+          // resumed session first drains background task notifications, or a
+          // steer aborts the stream while its queued user message runs next.
+          // Keep the query open and wait for the user's real result; closing
+          // here would drop that prompt and end the DSH turn with no reply.
+          ctx.adapter?.recordNonTerminalResult?.(message)
+          continue
+        }
         if (message?.type === 'result') {
           // Approval settlement and host-tool quiescence/close must be
           // observed before the result projects agent.error / turn.completed /

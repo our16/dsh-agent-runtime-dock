@@ -21,7 +21,7 @@ import { RuntimeManagementError } from './errors.mjs'
 
 const PARAM_KEYS = Object.freeze(['temperature', 'topP', 'maxTokens', 'contextWindow', 'reasoningEffort'])
 const STANDARD_ENV_VAR = 'DSH_RUNTIME_MODEL_KEY'
-/** Reasoning efforts verified against OpenCode 2.6.7 model variants (O6 spike). */
+/** Fallback reasoning efforts verified against OpenCode 2.6.7 variants (O6 spike). */
 export const OPENCODE_REASONING_VARIANTS = Object.freeze(['low', 'high', 'max'])
 
 function fail(code, message, details) {
@@ -371,7 +371,17 @@ function opencodeProtocolPackage(endpoint, protocol) {
 function opencodeAllowedEfforts(config) {
   const declared = config?.metadata?.reasoningEfforts
   if (Array.isArray(declared) && declared.length > 0) {
-    return OPENCODE_REASONING_VARIANTS.filter((effort) => declared.includes(effort))
+    // The DSH model catalog is authoritative for the effort values a model
+    // supports (opencode-go/deepseek-v4.1-flash declares low/medium/high). The
+    // variant mapping is pass-through for both provider protocols, so accept
+    // every declared value except the non-effort `off`. The O6 allowlist
+    // remains the fallback when DSH provides no metadata.
+    const allowed = []
+    for (const effort of declared) {
+      if (typeof effort !== 'string' || effort.length === 0 || effort === 'off' || allowed.includes(effort)) continue
+      allowed.push(effort)
+    }
+    if (allowed.length > 0) return allowed
   }
   return [...OPENCODE_REASONING_VARIANTS]
 }

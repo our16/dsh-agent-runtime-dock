@@ -13,6 +13,7 @@
  * launcher child environments for the duration of a process.
  */
 
+import fs from 'node:fs'
 import { RuntimeManagementError } from './errors.mjs'
 import { RuntimeRegistry } from './runtime-registry.mjs'
 import { detectRuntimeCli } from './cli-discovery.mjs'
@@ -62,6 +63,7 @@ export class AgentRuntimeManager {
     this.logLimit = options.logLimit ?? 100
     this.logs = new Map()
     this.cache = new Map()
+    this.recentDetections = new Map()
     this.disposed = false
   }
 
@@ -86,6 +88,39 @@ export class AgentRuntimeManager {
 
   getLogs(runtimeId) {
     return [...(this.logs.get(runtimeId) ?? [])]
+  }
+
+  /**
+   * Remember a full detection briefly so session starts do not spawn the CLI
+   * version probe again right after a health check, settings refresh or the
+   * plugin's startup warm-up. Reuse also requires the runtime config and the
+   * executable's mtime/size to be unchanged, so upgrading the binary or
+   * editing its settings still forces a fresh detection.
+   */
+  _rememberRuntimeDetection(runtimeId, detail) {
+    const executablePath = detail?.cli?.installed === true ? detail.cli.executablePath : undefined
+    if (detail?.version === undefined || typeof executablePath !== 'string' || executablePath.length === 0) return
+    try {
+      const stat = fs.statSync(executablePath)
+      // Read the config after recordDetection(): it may persist `knownPath`.
+      const configKey = JSON.stringify(this.registry.snapshot(runtimeId).config ?? null)
+      this.recentDetections.set(runtimeId, {
+        at: this.now(), configKey, detail: structuredClone(detail), executablePath, mtimeMs: stat.mtimeMs, size: stat.size,
+      })
+    } catch { /* the executable disappeared: nothing to reuse */ }
+  }
+
+  _reuseRuntimeDetection(runtimeId, reuseMs) {
+    const cached = this.recentDetections.get(runtimeId)
+    const configKey = JSON.stringify(this.registry.snapshot(runtimeId).config ?? null)
+    if (cached === undefined || cached.configKey !== configKey) return undefined
+    const age = this.now() - cached.at
+    if (!(age >= 0 && age <= reuseMs)) return undefined
+    try {
+      const stat = fs.statSync(cached.executablePath)
+      if (stat.mtimeMs !== cached.mtimeMs || stat.size !== cached.size) return undefined
+    } catch { return undefined }
+    return structuredClone(cached.detail)
   }
 
   /* ---------------------------------------------------------------- */
@@ -190,6 +225,14 @@ export class AgentRuntimeManager {
     const runtime = {
       ...snapshot,
       minVersion: snapshot.minVersion,
+    }
+    const reuseRecentMs = Number(options.reuseRecentMs)
+    if (Number.isFinite(reuseRecentMs) && reuseRecentMs > 0) {
+      const reusable = this._reuseRuntimeDetection(runtimeId, reuseRecentMs)
+      if (reusable !== undefined) {
+        this._log(runtimeId, 'info', `detected: reused recent detection version=${reusable.version ?? 'unknown'}`, { version: reusable.version, reused: true })
+        return reusable
+      }
     }
     const runProbeFlag = options.runProbe !== false
     const timeoutMs = options.timeoutMs ?? snapshot.config.timeoutMs ?? 10_000
@@ -306,6 +349,7 @@ export class AgentRuntimeManager {
     })
     detail.diagnostics.logs = this.getLogs(runtimeId)
     this.cache.set(runtimeId, detail)
+    if (runProbeFlag) this._rememberRuntimeDetection(runtimeId, detail)
     return detail
   }
 
@@ -356,6 +400,7 @@ export class AgentRuntimeManager {
   updateRuntimeConfig(runtimeId, patch) {
     const config = this.registry.updateConfig(runtimeId, patch)
     this.cache.delete(runtimeId)
+    this.recentDetections.delete(runtimeId)
     this._log(runtimeId, 'info', 'runtime management configuration updated', { keys: Object.keys(patch ?? {}) })
     return { id: runtimeId, config }
   }
@@ -608,6 +653,7 @@ export class AgentRuntimeManager {
     if (this.disposed) return
     this.disposed = true
     this.cache.clear()
+    this.recentDetections.clear()
     this.launcher.dispose()
   }
 }

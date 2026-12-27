@@ -111,6 +111,37 @@ function messageNativeType(message) {
   return typeof message?.type === 'string' && message.type.length > 0 ? message.type : 'unknown'
 }
 
+/**
+ * API message id shared by every per-content-block `assistant` event of one
+ * SDK response. With includePartialMessages, Claude Code streams one assistant
+ * event for each completed block (same message.id, stop_reason still null),
+ * interleaved with that response's stream events.
+ */
+function claudeAssistantResponseId(message) {
+  const id = message?.message?.id
+  if (typeof id === 'string' && id.length > 0) return id
+  const uuid = message?.uuid
+  return typeof uuid === 'string' && uuid.length > 0 ? uuid : undefined
+}
+
+/**
+ * Whether an SDK result is a non-terminal boundary inside the same DSH turn:
+ * - `task-notification`: at resume Claude Code replays unfinished background
+ *   tasks as a system turn and emits its own `result` before processing the
+ *   queued user prompt;
+ * - `queued_turn_count > 0`: a steered user message is waiting in the SDK
+ *   command queue. The CLI aborts the current stream and emits another result
+ *   for that queued turn without further input.
+ * Ending the DSH turn (and closing the query) on either result silently drops
+ * the user's prompt.
+ */
+export function isClaudeNonTerminalResult(message) {
+  if (message?.type !== 'result') return false
+  if (message.origin?.kind === 'task-notification') return true
+  const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype !== 'success')
+  return !isError && Number.isInteger(message.queued_turn_count) && message.queued_turn_count > 0
+}
+
 /** Convert an SDK tool_result content value into canonical ContentBlock[]. */
 export function toCanonicalClaudeContent(value) {
   if (typeof value === 'string') return value.length === 0 ? [] : [{ type: 'text', text: value }]
@@ -439,6 +470,11 @@ export class ClaudeDshEventProjection {
     if (this._commitStream(this.turn, this.step) !== null) this.assistantCommittedInStep = true
   }
 
+  /** Whether the open assistant response has mapped blocks/tool calls awaiting commit. */
+  hasPendingAssistantResponse() {
+    return this.pendingBlocks.length > 0 || this.pendingToolCalls.size > 0
+  }
+
   _startStream(turn, step) {
     if (this.stream !== undefined) return this.stream
     const attemptId = `${this.session.id}:${++this.attemptCounter}`
@@ -684,6 +720,7 @@ export class ClaudeEventAdapter {
       currentMessageId: null,
       currentToolCallId: null,
       currentToolNativeId: null,
+      assistantResponseId: undefined,
     }
     this.canonicalEvents = []
     this.lastTurnCompleted = false
@@ -700,12 +737,21 @@ export class ClaudeEventAdapter {
     this.state.currentMessageId = null
     this.state.currentToolCallId = null
     this.state.currentToolNativeId = null
+    this.state.assistantResponseId = undefined
     this.lastTurnCompleted = false
   }
 
   markInterrupted(cancelReason = { kind: 'user' }) {
     this.state.interrupted = true
     this.state.cancelReason = cancelReason
+  }
+
+  /** Keep a non-terminal result in the raw diagnostic log without closing the DSH turn. */
+  recordNonTerminalResult(message) {
+    try {
+      this._trackMessage(message)
+      this.emitCanonical('driver.raw', { nativeType: 'result.nonterminal' }, claudeNativeRef(message))
+    } catch { /* diagnostics are best effort */ }
   }
 
   /** Emit a contract-canonical event not caused by an SDK frame. */
@@ -779,11 +825,30 @@ export class ClaudeEventAdapter {
 
   ingest(message) {
     this._trackMessage(message)
-    if (message?.type === 'assistant') {
-      // A new SDK assistant response starts a fresh DSH step: close the prior
-      // step and sync the canonical payload step before mapping this message.
-      try { this.projection?.beforeSdkAssistantResponse?.() } catch { /* contained */ }
+    const flushAssistant = () => {
+      if (this.projection?.hasPendingAssistantResponse?.() !== true) return
+      try { this.projection?.afterSdkAssistantResponse?.() } catch { /* contained */ }
+    }
+    const isAssistant = message?.type === 'assistant'
+    if (isAssistant) {
+      const responseId = claudeAssistantResponseId(message)
+      const sameResponse = responseId !== undefined && responseId === this.state.assistantResponseId
+      if (!sameResponse) {
+        // A new API response starts a fresh DSH step. Flush the previous
+        // response's accumulated blocks/tool calls into its own step first.
+        flushAssistant()
+        try { this.projection?.beforeSdkAssistantResponse?.() } catch { /* contained */ }
+        this.state.assistantResponseId = responseId
+      }
       this.state.step = this.projection?.step ?? this.state.step
+    } else if (message?.type === 'user' || message?.type === 'result') {
+      // Tool results / the final result end the open assistant response. Flush
+      // before mapping so advertised tool calls precede their results.
+      flushAssistant()
+    } else if (message?.type === 'stream_event' && message.event?.type === 'message_stop') {
+      // End of the API message stream: commit its accumulated blocks and all
+      // tool calls of this response together as one DSH assistant message.
+      flushAssistant()
     }
     const inputs = mapClaudeSdkMessage(message, this.state)
     const results = []
@@ -815,9 +880,10 @@ export class ClaudeEventAdapter {
       try { this.onCanonical?.(envelope) } catch { /* contained */ }
       results.push(envelope)
     }
-    if (message?.type === 'assistant') {
-      // Commit the response's text/reasoning + tool-call blocks now, then emit
-      // its tool/call events immediately (live tool cards).
+    if (isAssistant && message.message?.stop_reason !== null && message.message?.stop_reason !== undefined) {
+      // A complete (non-streamed) assistant message signals its end through
+      // stop_reason. Streaming per-block events keep stop_reason null; they
+      // settle together at message_stop or the next user/result boundary.
       try { this.projection?.afterSdkAssistantResponse?.() } catch { /* contained */ }
       this.state.step = this.projection?.step ?? this.state.step
     }

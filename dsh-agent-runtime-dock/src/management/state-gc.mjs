@@ -25,6 +25,10 @@ export const OWNERSHIP_PLUGIN = 'agent-runtime-dock'
 export const DEFAULT_GC_TTL_MS = 60 * 60 * 1000
 export const DEFAULT_GC_RETRIES = 4
 export const DEFAULT_GC_RETRY_DELAY_MS = 100
+// RuntimeLauncher.createTempDir() creates every temp dir with this prefix.
+// Limiting the startup scan to it avoids enumerating the whole OS temp dir
+// (tens of thousands of unrelated entries) on every DSH start.
+const LAUNCHER_TEMP_DIR_PREFIX = 'dsh-runtime-launch-'
 const TRANSIENT_REMOVE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY', 'EMFILE'])
 
 export class StateGcError extends Error {
@@ -155,6 +159,7 @@ export async function gcStaleTempDirs(tempRoot, options = {}) {
   try { entries = fs.readdirSync(root, { withFileTypes: true }) } catch { return report }
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
+    if (!entry.name.startsWith(LAUNCHER_TEMP_DIR_PREFIX)) continue
     const dir = path.resolve(root, entry.name)
     if (dir === root || !dir.startsWith(root + path.sep)) continue
     if (!isDirectoryNotSymlink(dir)) { report.kept.push({ name: entry.name, reason: 'symlink' }); continue }

@@ -12,6 +12,7 @@ const {
   CLAUDE_IMAGE_MEDIA_TYPES,
   CLAUDE_DOCUMENT_MEDIA_TYPES,
 } = await import('../../src/drivers/claude/input-adapter.mjs')
+const { readAttachmentBytes } = await import('../../src/runtime/input-adapter.mjs')
 const { mapClaudeSdkMessage, claudeNativeRef, CLAUDE_RAW_RECORD_TYPE } = await import('../../src/drivers/claude/event-adapter.mjs')
 const { claudeCapabilities } = await import('../../src/drivers/claude/capabilities.mjs')
 
@@ -117,6 +118,23 @@ test('B4 input adapter: invalid or unsupported input fails closed, never downgra
     attachments: { readImage: async () => { throw new Error('corrupt attachment') } },
   }, /could not be read/)
   await rejects({ role: 'user', content: [{ type: 'file', attachment: { attachmentId: 'x', name: 'notes.txt', mediaType: 'application/zip' } }] }, ctx, /media type/)
+})
+
+test('B4 input adapter: attachment service resolves through ctx.get when ctx.attachments needs an inject', async () => {
+  const reads = []
+  const service = { readImage: async (ref) => { reads.push(ref); return { ref, data: PNG_BYTES } } }
+  const ctx = {
+    get(name) { return name === 'attachments' ? service : undefined },
+    get attachments() { throw new Error('cannot get property "attachments" without inject') },
+  }
+  const blocks = await convertCanonicalInputToClaudeBlocks({
+    role: 'user',
+    content: [{ type: 'image', attachment: IMAGE_REF }, { type: 'text', text: 'see image' }],
+  }, ctx)
+  assert.deepEqual(blocks.map((block) => block.type), ['image', 'text'])
+  assert.equal(blocks[0].source.data, PNG_B64)
+  assert.deepEqual(reads, [IMAGE_REF])
+  assert.equal((await readAttachmentBytes(ctx, IMAGE_REF, undefined)).data, PNG_BYTES)
 })
 
 test('B4 output projection: assistant image/file blocks keep metadata only, base64 never reaches durable records', () => {

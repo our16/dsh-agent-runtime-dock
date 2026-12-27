@@ -102,3 +102,70 @@ dshTest('Claude tool use projects DSH-valid tool/call + tool/result cards with c
     await host.dispose()
   }
 })
+
+dshTest('Claude streaming: per-block assistant events sharing one message id stay one step with all tool calls', async () => {
+  const host = await createTestHost()
+  await installClaudeTestModelServices(host)
+  const toolGate = Promise.withResolvers()
+  const sdk = createFakeClaudeSdk({
+    autoRespond: false,
+    onCall: async (call) => {
+      await call.firstPrompt.promise
+      call.pushInit()
+      call.streamToolUse({ id: 'toolu_multi_1', name: 'Bash', input: { command: 'echo one' }, index: 0 })
+      call.streamToolUse({ id: 'toolu_multi_2', name: 'Bash', input: { command: 'echo two' }, index: 1 })
+      // Real Claude Code with includePartialMessages emits one `assistant` event
+      // per content block of the same API message; stop_reason stays null.
+      call.pushAssistant([{ type: 'tool_use', id: 'toolu_multi_1', name: 'Bash', input: { command: 'echo one' } }], { stopReason: null, messageId: 'msg_multi_response' })
+      call.pushAssistant([{ type: 'tool_use', id: 'toolu_multi_2', name: 'Bash', input: { command: 'echo two' } }], { stopReason: null, messageId: 'msg_multi_response' })
+      call.push({ type: 'stream_event', event: { type: 'message_stop' } })
+      await toolGate.promise
+      call.pushUserToolResult({ toolUseId: 'toolu_multi_1', content: 'one\n', isError: false })
+      call.pushUserToolResult({ toolUseId: 'toolu_multi_2', content: 'two\n', isError: false })
+      call.streamText('Both done.')
+      call.pushAssistant('Both done.')
+      call.pushResult({ result: 'Both done.' })
+    },
+  })
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-claude-multi-tool-'))
+  const mounted = await host.mountPlugin({
+    claude: { sdk },
+    management: { stateFile: path.join(root, 'runtimes.json'), autoDetectOnStart: false, console: { enabled: false } },
+  })
+  assert.equal(mounted.error, undefined)
+  let handle
+  try {
+    const dock = host.ctx.get('agentRuntimeDock')
+    dock.selectDriver('sess-claude-multi-tool', 'claude')
+    handle = await host.ctx.agents.create({ sessionId: 'sess-claude-multi-tool', meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    handle.agent.followup(host.userMessage('run two tools'))
+    assert.ok(await waitFor(() => handle.agent.session.snapshotEvents().filter((event) => event.type === 'tool/call').length === 2), 'both tool cards appear while the turn is still running')
+    const midEvents = handle.agent.session.snapshotEvents()
+    assert.equal(midEvents.some((event) => event.type === 'tool/result'), false, 'tool results are still pending')
+    const assistantMid = midEvents.filter((event) => event.type === 'assistant/message')
+    assert.equal(assistantMid.length, 1, 'per-block assistant events of one response are committed once')
+    assert.equal(assistantMid[0].data.message.content.filter((block) => block.type === 'tool-call').length, 2, 'one assistant message advertises both tool calls')
+    assert.equal(JSON.stringify(midEvents).includes('did not produce a result'), false, 'no false tool failure is projected')
+    toolGate.resolve()
+    await handle.agent.whenIdle()
+    const events = handle.agent.session.snapshotEvents()
+    assert.equal(events.filter((event) => event.type === 'assistant/message').length, 2, 'one assistant message per API response')
+    assert.deepEqual(events.filter((event) => event.type === 'step/start').map((event) => event.data.step), [1, 2])
+    const calls = events.filter((event) => event.type === 'tool/call')
+    const results = events.filter((event) => event.type === 'tool/result')
+    assert.deepEqual(calls.map((event) => event.data.callId).sort(), ['claude_toolu_multi_1', 'claude_toolu_multi_2'])
+    assert.deepEqual(results.map((event) => event.data.message.toolCallId).sort(), ['claude_toolu_multi_1', 'claude_toolu_multi_2'])
+    assert.equal(results.some((event) => event.data.message.isError === true), false, 'both real tool results are recorded as successes')
+    assert.equal(JSON.stringify(events).includes('did not produce a result'), false, 'no false tool failure is persisted')
+    const knownEventTypes = new Set(events.map((event) => event.type).filter((type) => !type.startsWith('plugin:')))
+    assert.doesNotThrow(() => format.assertReleasedV4Relationships({
+      header: { id: 'sess-claude-multi-tool' },
+      events,
+      inheritedEventCount: 0,
+    }, knownEventTypes))
+  } finally {
+    await handle?.dispose?.().catch(() => {})
+    await host.dispose()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

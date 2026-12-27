@@ -217,12 +217,12 @@ function createCall(input, fakeOptions, calls) {
     base({ type: 'content_block_stop', index })
   }
 
-  call.pushAssistant = (content, { stopReason = 'end_turn' } = {}) => {
+  call.pushAssistant = (content, { stopReason = 'end_turn', messageId } = {}) => {
     const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : content
     return call.push({
       type: 'assistant',
       message: {
-        id: 'msg_fake_' + call.index + '_' + (uuidCounter + 1),
+        id: messageId ?? ('msg_fake_' + call.index + '_' + (uuidCounter + 1)),
         type: 'message',
         role: 'assistant',
         model: call.model,

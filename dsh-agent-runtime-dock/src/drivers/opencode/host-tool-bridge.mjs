@@ -129,7 +129,9 @@ export class HostToolBridge {
       if (this.dirty) this._scheduleDebounce()
       return this.snapshot()
     } catch (error) {
-      this.state = 'failed'
+      // dispose() may win the race while a deferred start is still connecting;
+      // keep the terminal state 'disposed' for diagnostics in that case.
+      if (!this._closed) this.state = 'failed'
       this._fail('start', error)
       try { if (this._putAttempted) await this.client.deleteMcpServer(this.serverName, { signal: AbortSignal.timeout(2000) }) } catch { /* best effort */ }
       try { await this.mcp.dispose() } catch { /* best effort */ }
@@ -272,6 +274,7 @@ export class HostToolBridge {
 
   async _waitForConnected(timeoutMs) {
     const deadline = Date.now() + timeoutMs
+    const startedAt = Date.now()
     let lastStatus = 'missing'
     let lastError
     for (;;) {
@@ -286,7 +289,13 @@ export class HostToolBridge {
         if (entry?.status?.error !== undefined) lastError = entry.status.error
       }
       if (Date.now() >= deadline) break
-      await this._sleep(this.options.pollIntervalMs)
+      // The embedded host normally attaches within tens of ms. Poll quickly for
+      // the first 250 ms, then fall back to the configured interval so a broken
+      // server cannot busy-loop for the whole timeout.
+      const interval = Date.now() - startedAt < 250
+        ? Math.min(this.options.pollIntervalMs, 10)
+        : this.options.pollIntervalMs
+      await this._sleep(interval)
     }
     throw openCodeError('OPENCODE_HOST_TOOL_BRIDGE_FAILED', 'OpenCode MCP server "' + this.serverName + '" did not become connected (last status: ' + String(lastStatus) + ')', { cause: lastError, details: { status: lastStatus } })
   }
@@ -556,6 +565,12 @@ export class HostToolBridge {
     this._unsubscribe()
     this._lifetime.abort()
     this.abortInFlight('host tool bridge disposed')
+    // A deferred start (blank-session rebind) may still be handshaking. Let it
+    // settle after the abort before tearing down the client/SDK so its cleanup
+    // cannot race the host shutdown or leave transport handles behind.
+    if (this._startPromise !== undefined) {
+      try { await this._startPromise } catch { /* start failure is recorded on the bridge */ }
+    }
     if (this._refreshPromise !== undefined) await this._refreshPromise.catch(() => {})
     await this.waitForQuiescence(this.options.disposeDrainTimeoutMs)
     if (this._putAttempted) {

@@ -47,6 +47,10 @@ export async function apply(ctx, config = {}) {
   if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw new TypeError('agent-runtime-dock config must be an object')
   }
+  // Eager OpenCode warm-up is on by default in production; node:test opts in.
+  const openCodePrewarmConfig = config.openCode?.prewarm
+  const openCodePrewarmEnabled = openCodePrewarmConfig === true
+    || (openCodePrewarmConfig !== false && process.env.NODE_TEST_CONTEXT === undefined)
   const nativeDriverId = config.nativeDriverId ?? config.native?.driverId ?? 'native'
   const linkStore = new SessionLinkStore({ ctx })
   const dock = createAgentRuntimeDock({
@@ -253,12 +257,28 @@ export async function apply(ctx, config = {}) {
         throw error
       }
     }
+    // The client polls this UI state right after the session view has loaded.
+    // Use that signal (not plugin startup) to warm the OpenCode runtime
+    // detection: spawning `opencode --version` while DSH was still loading its
+    // plugins delayed the first paint. It runs once in the background; the
+    // manager's recent-detection cache lets the first switch reuse the result.
+    let openCodeDetectionWarmup
+    const warmOpenCodeDetection = () => {
+      if (openCodeDetectionWarmup !== undefined) return
+      openCodeDetectionWarmup = true
+      try {
+        void manager.detectRuntime('opencode').catch(() => { /* the first real switch re-detects */ })
+      } catch { /* best effort */ }
+    }
     try {
       if (typeof ctx.inject === 'function') {
         ctx.inject(['webServer'], (webCtx) => {
           const webServer = webCtx.webServer
           if (webServer === undefined || typeof webServer.register !== 'function') return
-          const handler = createAgentRuntimeDockUiApi({ dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession })
+          const handler = createAgentRuntimeDockUiApi({
+            dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession,
+            onStateRequest: () => { if (openCodePrewarmEnabled) warmOpenCodeDetection() },
+          })
           const dispose = webServer.register({ kind: 'prefix', path: UI_API_PREFIX, auth: 'anonymous', handler })
           webCtx.effect(() => () => { try { dispose() } catch { /* ignore */ } }, 'agentRuntimeDock.uiApi.dispose()')
         })
@@ -321,9 +341,7 @@ export async function apply(ctx, config = {}) {
     // import. The host creation itself stays lazy (no host/DB/temp dir is
     // created here), and failures are ignored so the first real use retries.
     // Disabled under node:test by default; tests opt in with openCode.prewarm.
-    const prewarmConfig = config.openCode?.prewarm
-    const prewarmEnabled = prewarmConfig === true || (prewarmConfig !== false && process.env.NODE_TEST_CONTEXT === undefined)
-    if (prewarmEnabled) {
+    if (openCodePrewarmEnabled) {
       const configuredDelay = Number(config.openCode?.prewarmDelayMs)
       const delay = Number.isFinite(configuredDelay) && configuredDelay >= 0 ? configuredDelay : 800
       const prewarmTimer = setTimeout(() => {

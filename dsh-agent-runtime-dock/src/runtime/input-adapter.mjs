@@ -84,7 +84,15 @@ export function validateCanonicalInput(message, options = {}) {
 
 /** Read durable attachment bytes through DSH ctx.attachments when available. */
 export async function readAttachmentBytes(ctx, ref, signal) {
-  const service = ctx?.attachments
+  // Use Cordis' unchecked service accessor first: this plugin does not inject
+  // `attachments`, and in the real DSH host reading `ctx.attachments` through
+  // the context proxy throws "cannot get property ... without inject". Plain
+  // test doubles without get() still use the direct property.
+  let service
+  if (typeof ctx?.get === 'function') {
+    try { service = ctx.get('attachments') } catch { service = undefined }
+  }
+  if (service === undefined) service = ctx?.attachments
   if (service === undefined) {
     throw new DriverCapabilityUnsupportedError('Host attachment service is unavailable')
   }

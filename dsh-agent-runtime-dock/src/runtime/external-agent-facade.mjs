@@ -282,6 +282,10 @@ export class ExternalAgentFacade {
         details: { driverId: this.driverId, capability: 'lifecycle.steer' },
       })
     }
+    // A steer owns the turn that accepted it. If an older steer stayed parked
+    // after a failed delivery/aborted activity, a later user turn must not
+    // receive it as an automatic injection.
+    if (wakeup === true && phase.kind === 'idle') this._discardParkedSteers()
     this._inbox.append(resolvedTarget, inboxMessage)
     if (resolvedTarget === 'next-step') this._modes.set(inboxMessage.id, wakeup ? 'steer' : 'inject')
     if (wakeup) this._wake(wakeAfterAbort)
@@ -388,6 +392,30 @@ export class ExternalAgentFacade {
     if (this._inbox.nextTurn.length > 0) return true
     // A waking steer whose in-turn delivery could not happen still owns a wake.
     return this._inbox.nextStep.some((message) => this._modes.get(message.id) === 'steer')
+  }
+
+  /** Drop parked steer-mode next-step input left behind by an earlier activity. */
+  _discardParkedSteers() {
+    for (const message of [...this._inbox.nextStep]) {
+      if (this._modes.get(message.id) !== 'steer') continue
+      try { this._inbox.remove(message.id) } catch { /* keep parked if the log refuses */ }
+      this._modes.delete(message.id)
+    }
+  }
+
+  /**
+   * Cancel client user steers restored from a previous process: their turn is
+   * gone, so replaying them later as silent inject context would start work
+   * the user never asked for in this turn. Non-client/system next-step context
+   * keeps the documented restore behavior.
+   */
+  discardRestoredUserSteers() {
+    let discarded = 0
+    for (const message of [...this._inbox.nextStep]) {
+      if (message?.source?.kind !== 'user' || typeof message.source.rpcId !== 'string') continue
+      try { if (this._inbox.remove(message.id)) discarded += 1 } catch { /* keep parked if the log refuses */ }
+    }
+    return discarded
   }
 
   _canDeliverNextStep() {
@@ -666,6 +694,9 @@ export async function createExternalAgentHandle(options) {
     // Restore interrupted claims after the Session is announced and writable
     // (mirrors AgentLoop.initializeAgent's mailbox recovery before setup).
     facade.inbox.restoreInterrupted()
+    // User steers saved for a previous process cannot target any live turn;
+    // dropping them here prevents a ghost inject into a later unrelated turn.
+    facade.discardRestoredUserSteers()
     const commit = await setup?.(scope.ctx, facade)
     commit?.commit?.()
     detachAgent = loopCtx.agents.enter(facade)

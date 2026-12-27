@@ -552,11 +552,36 @@ test('OpenCode adapter: opencode-go support, protocol package selection and reas
   assert.equal(anthropicProvider.package, '@opencode/ai/providers/anthropic-compatible')
   assert.deepEqual(anthropicProvider.models['minimax-m3'].variants, [
     { id: 'low', settings: { effort: 'low' } },
+    { id: 'medium', settings: { effort: 'medium' } },
     { id: 'high', settings: { effort: 'high' } },
   ])
   // Catalog protocol selects the package even without an /anthropic URL marker.
   const protocolOnly = { ...base, endpoint: 'https://opencode.ai/inference/go/custom', metadata: { ...base.metadata, protocol: 'anthropic-messages' } }
   assert.equal(openCodeModelAdapter.ensureConfig(protocolOnly, {}).providers['dsh-opencode-go'].package, '@opencode/ai/providers/anthropic-compatible')
+})
+
+test('OpenCode adapter: DSH metadata-declared medium effort maps to a variant for opencode-go/deepseek-v4.1-flash', () => {
+  const registry = new ModelAdapterRegistry()
+  const medium = makeResolved({
+    providerId: 'opencode-go',
+    modelId: 'deepseek-v4.1-flash',
+    endpoint: 'https://opencode.ai/inference/go/openai/v1',
+    credentials: { source: 'dsh', secretRef: 'OPENCODE_GO_API_KEY', configured: true },
+    parameters: { maxTokens: 16384, contextWindow: 1000000, reasoningEffort: 'medium' },
+    metadata: { modelName: 'DeepSeek V4.1 Flash', providerName: 'OpenCode Go', protocol: 'openai-completions', reasoningEfforts: ['low', 'medium', 'high'] },
+  })
+  const compat = registry.checkCompatibility('opencode', medium, { runtimeVersion: '2.6.7' })
+  assert.equal(compat.compatible, true, JSON.stringify(compat))
+  assert.equal(compat.adapterVerified, true)
+  const generated = openCodeModelAdapter.ensureConfig(medium, {})
+  assert.deepEqual(generated.providers['dsh-opencode-go'].models['deepseek-v4.1-flash'].variants, [
+    { id: 'low', settings: { reasoningEffort: 'low' } },
+    { id: 'medium', settings: { reasoningEffort: 'medium' } },
+    { id: 'high', settings: { reasoningEffort: 'high' } },
+  ])
+  const sdk = openCodeModelAdapter.buildSdkConfig(medium, { secretValue: 'sk-secret-value-123456', runtimeVersion: '2.6.7' })
+  assert.equal(sdk.modelRef, 'dsh-opencode-go/deepseek-v4.1-flash')
+  assert.deepEqual(sdk.catalog[0].variantIds, ['low', 'medium', 'high'])
 })
 
 test('O5 OpenCode adapter: optional modelCatalog writes same-provider models with variants/limits and leaves the default unchanged', () => {
