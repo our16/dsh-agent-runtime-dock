@@ -2,6 +2,32 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 1.5.2 — 2026-12-27
+
+1.5.2 为 1.5.1 的兼容性修复与性能补丁：修复 Claude 续跑/steer 中间结果导致排队提示丢失与流式多工具投影错误、带图片消息在真实 DSH 宿主中无法送达外部 Runtime、以及 OpenCode 拒绝 DSH 声明的 `medium` reasoningEffort 导致无法切换的问题，并缩短 OpenCode 首次切换/启动等待。验收见 [`1.5.2/acceptance-report.md`](./1.5.2/acceptance-report.md)。
+
+### 修复
+
+- **Claude 不再因中间 `result` 结束 turn 或关闭 query**：新增 `isClaudeNonTerminalResult`，识别恢复会话排空后台任务时的 `origin.kind === 'task-notification'` 结果，以及 steer 中止当前流后 `queued_turn_count > 0` 的中间成功结果；`ClaudeSessionRuntime._pump` 将其中间结果保留为 `plugin:agent-driver/claude-raw` 诊断记录并继续同一 query，等待真实用户提示的最终结果，不再丢失排队提示或产生无回复的 turn。
+- **Claude 流式逐 block `assistant` 事件按 API 响应归并**：以 `message.id`（缺省 `uuid`）识别同一响应，共享同一 DSH step；在 `message_stop` / `user` / `result` / 新响应边界统一提交一次 `assistant/message` 并声明全部工具调用，不再重复切分 step 或把同响应的工具调用误判为 “Tool call did not produce a result”。非流式 `stop_reason` 非空的完整消息仍在到达时立即提交。
+- **带图片/文件消息无法送达 Claude/OpenCode**：真实 DSH 宿主中插件未 inject `attachments`，Cordis 代理的 `ctx.attachments` 属性读取会抛出 「cannot get property attachments without inject」，导致 `send()` / `steer()` 在 `turn/start` 前失败、图片消息被 inbox 领取后丢弃且图像 steer 永不产生 `input.steered`。`readAttachmentBytes` 现优先使用未检查服务访问器 `ctx.get('attachments')`，再回退 `ctx.attachments`；Claude 与 OpenCode 的图片/文件输入同时修复。
+- **OpenCode 拒绝 DSH 声明的 `reasoningEffort`（`opencode-go/deepseek-v4.1-flash@medium` 切换报错）**：`opencodeAllowedEfforts` 在模型提供 `metadata.reasoningEfforts` 时改用 DSH 模型目录声明的 effort 集合（排除 `off`），不再与固定的 `low/high/max` 白名单取交集；`medium` 现映射为 `variant=medium`（openai-compatible 请求体 `reasoning_effort:'medium'`），通过切换预检；无 metadata 时仍回退 `low/high/max`。
+- **旧 steer 在重启后被当作 inject 自动注入新 turn**：用户 steer 因投递失败停在 next-step，重启后进程内 `_modes` 丢失，原用户 steer 会被当作 `inject` 注入之后任意新 turn（表现为只问“图片里面写了什么”，助手却自动开始排查旧报错）。恢复会话时现取消带 `rpcId` 的旧客户端用户 steer（durable discarded、不唤醒、不注入），非客户端 next-step 上下文仍按原语义保留；同一进程内新的唤醒 turn 也会丢弃之前残留的 steer-mode next-step，防止旧任务在后续 turn 自动复活。
+
+### 性能与启动
+
+- **OpenCode 最近检测复用**：`AgentRuntimeManager` 缓存完整检测结果（含配置快照与可执行文件 mtime/size，TTL 由调用方指定，OpenCode 创建/切换为 5 分钟）；配置变更、可执行文件替换、TTL 过期或禁用探针时失效。切换/创建不再重复 spawn CLI 版本探针。
+- **OpenCode 空白会话 rebind 延迟 Host Tool Bridge 启动**：`createFromData` 在后台启动 MCP 握手，rebind 立即返回；首个 `send()` 前等待同一 `start()` 就绪，失败保持原 `OPENCODE_HOST_TOOL_BRIDGE_FAILED`；连接确认前 250 ms 快速轮询，`dispose()` 等待进行中的启动收敛。
+- **OpenCode 检测预热改为客户端就绪信号**：UI API 新增可选 `onStateRequest` 钩子，客户端首个 `GET /state` 后后台运行一次 `detectRuntime('opencode')`（受 `openCode.prewarm` 控制），配合最近检测缓存让首次切换直接复用，避免与插件启动首屏竞争。
+- **启动 GC 只扫描 launcher 前缀**：`gcStaleTempDirs` 仅检查 `dsh-runtime-launch-*` 目录，不再枚举系统临时目录中的无关条目。
+
+### 测试与文档
+
+- 新增 `test/drivers/claude-nonterminal-results.test.mjs`（B2 resume / steer 两项）；`test/drivers/claude-tool-display.test.mjs` 新增流式多工具响应合并用例；新增 `test/management/runtime-detection-cache.test.mjs`（缓存复用/失效与客户端首次 `/state` 预热）；`test/drivers/opencode-piai-e2e.test.mjs` 的 O11 覆盖延迟握手、检测复用与首个 `send()` 等待 Host Tool 快照；`test/management/state-gc.test.mjs` 增加无关临时目录跳过断言；`test-support/claude.mjs` 支持指定 `messageId`。
+- `test/drivers/claude-multimodal.test.mjs` 新增 “attachment service resolves through ctx.get when ctx.attachments needs an inject”；`test/management/model.test.mjs` 新增 DSH 声明 `medium` → variant 用例并更新 minimax-m3 variants；`test/drivers/opencode-piai-e2e.test.mjs` 的 O11 默认场景改为真实 DSH 目录的 `@medium` 并断言请求体 `reasoning_effort='medium'`。
+- `test/drivers/external-agent-facade-inbox.test.mjs` 新增两项：重启后恢复的旧客户端用户 steer（带 `rpcId`）被丢弃且不注入后续 turn；同进程内失败 steer 在后续唤醒 turn 前也被丢弃，不再回放。
+- 全量 **445/445 pass（0 fail、0 skip，35.70 s，Node 24.22.3）**；新增 `docs/1.5.2/acceptance-report.md`；README、docs/10 与协议文档同步 1.5.2。
+
 ## 1.5.1 — 2026-12-26
 
 1.5.1 为 1.5.0 的交互修复与性能补丁：移除切换驱动后的整页重载（不再出现 “Loading plugins...” 整体 loading），并预热 OpenCode 嵌入式 SDK 导入以缩短首次切换到 OpenCode 的等待。验收见 [`1.5.1/acceptance-report.md`](./1.5.1/acceptance-report.md)。

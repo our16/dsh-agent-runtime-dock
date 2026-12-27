@@ -4,7 +4,7 @@
 
 DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
-> 当前版本：**1.5.1**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.1 验收报告](../docs/1.5.1/acceptance-report.md)。
+> 当前版本：**1.5.2**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)。
 
 ## 当前支持
 
@@ -27,6 +27,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 - **OpenCode 能力（1.4.0）**：同一 provider / endpoint / 凭证 / package 且目标模型已预置时，切换复用当前嵌入式宿主（不重建宿主、不复制 SQLite），其它情况安全重建；`reasoningEffort` 的 `low/high/max` 映射到 `model.variants`（`models.effort: true`），其它值 fail-closed；原生工具 / 原生审批支持 callId 关联（`permissions.callIdCorrelation: true`，兼容等级 L2）。
 - **新会话选择驱动（1.4.0）**：`RuntimeModelResolver` 在既有来源无 endpoint 时 best-effort 读取已安装 `@earendil-works/pi-ai` catalog 的 per-model endpoint（如 `opencode-go/deepseek-v4.1-flash@high`）；OpenCode 支持 `opencode-go` 与协议选择。选择失败时 UI API 返回可操作中文 `hint`，Settings 与会话驱动 chip 显示可见、可关闭的提示，而非只有 `⚠`。
 - **驱动切换、图标与 OpenCode 预热（1.5.0 / 1.5.1）**：Claude Code 使用 `opencode-go/*` 模型时自动经 OpenCode Go 的 Anthropic Messages 网关（OpenCode 官方文档：Console 为 Go 模型转译）；仅 Claude 启动视图映射，DSH provider/model/参数/凭证引用与 Binding 快照不变；网关环境注入 `ANTHROPIC_AUTH_TOKEN` 并把 `ANTHROPIC_MODEL` 与 `ANTHROPIC_DEFAULT_{OPUS,SONNET,HAIKU}_MODEL` 设为所选 Go 模型。驱动/core 选择器（chip、菜单、Settings 默认驱动与驱动卡片/会话列表）显示内联品牌图标：`dsh`=DeepSeek 蓝色鲸鱼、`claude`=Claude 星芒、`opencode`=OpenCode mark。**1.5.1 起切换驱动不再整页重载**：客户端在 `session-driver` 请求前标记 Session，仅对本插件 rebind 触发的 DSH 客户端 Session 移除保留 per-session projection store（特征检测；其他移除不变），重建后的 baseline/control frames 写回同一 store，模型选择器既有 projection face 原地更新；若 DSH 客户端内部结构不符则回退到 1.5.0 的 guarded reload + `sessionStorage` 提示恢复。插件启动后约 800 ms 在后台预热 `@opencode/sdk` 导入（仅模块，不创建 host；`node:test` 默认关闭，可用 `openCode.prewarm` / `openCode.prewarmDelayMs` 配置）；隔离实测首次 `native → opencode` 2885 ms → 602 ms，热切换 246–290 ms。
+- **Claude 续跑/流式与 OpenCode 切换修复（1.5.2）**：恢复会话排空后台任务产生的 `task-notification` result、以及 steer 后 `queued_turn_count > 0` 的中间结果不再关闭 DSH turn / query，排队提示不会丢失（中间结果保留为 raw 诊断）；同一 API 响应（相同 `message.id`）的逐 block 流式 `assistant` 事件合并为一个 step / `assistant/message`，全部工具调用一起声明，不再产生虚假工具失败。OpenCode 最近检测结果 5 分钟内可复用（配置或可执行文件变化即失效），空白会话 rebind 不再阻塞等待 Host Tool MCP 握手（首个 `send()` 前等待就绪），客户端首次 `/state` 轮询触发一次后台检测预热；启动 GC 仅扫描 `dsh-runtime-launch-*` 目录。
 - **临时 / 状态目录 GC（1.4.0）**：启动时仅清理带插件所有权标记、超过 TTL 且 owner 进程已退出的临时目录，以及过期 `*.tmp-<pid>` / 未被引用的空 state 目录；不删有效会话目录、未标记目录或非插件目录。`state-gc.mjs` 另提供受控 `cleanupSessionState()`（DSH Session 不存在且无 live handle 才删除）。
 - **管理与诊断**：DSH 设置页 `Agent Runtime` 可选择默认驱动并查看驱动信息；独立管理控制台展示 Runtime 状态、CLI 版本范围与已验证版本，版本超出范围时明确提示“此版本不适配”。诊断字段：`runtime.snapshot()` 的 `ignoredPendingSelection`、恢复返回的 `credentialRefresh`、OpenCode `hostCatalog` 与 Link/snapshot 的 `configFingerprint`、UI 错误 `hint`（均不含 secret）。
 - **安全边界**：模型 / provider / endpoint / 凭证不写入 Runtime 配置；凭证不进入 argv、普通文件、日志或 session link。
@@ -75,7 +76,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 ## 文档与许可
 
 - [版本变更记录](../docs/CHANGELOG.md)（历史版本与详细验证报告统一放在 `docs/`）
-- [1.5.1 验收报告](../docs/1.5.1/acceptance-report.md)（含无重载切换、OpenCode 预热、测试与发布记录）；[1.5.0 报告](../docs/1.5/acceptance-report.md) 为历史记录
+- [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)（含 Claude 续跑/流式修复、OpenCode 切换提速与测试记录）；[1.5.1 报告](../docs/1.5.1/acceptance-report.md) 为历史发布记录
 - [Agent Driver 接口标准](../docs/protocol/agent-driver-interface.md) / [事件映射标准](../docs/protocol/agent-event-mapping.md) / [标准 Agent Driver 接口定义](../docs/10-standard-agent-driver-interface.md)
 - [架构与 M2 文档索引](../docs/m2/README.md)
 - [M3 OpenCode 验收报告](../docs/m3/m3-acceptance-report.md)

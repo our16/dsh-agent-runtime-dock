@@ -1,6 +1,6 @@
 # Agent Driver 标准设计接口定义
 
-> **状态**：v1.3（2026-12-26），对齐 `dsh-agent-runtime-dock@1.5.1`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 恢复语义、Binding-first、Facade 官方契约、OpenCode effort/复用/callId 与能力矩阵已同步）。
+> **状态**：v1.3（2026-12-27），对齐 `dsh-agent-runtime-dock@1.5.2`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 恢复语义、Binding-first、Facade 官方契约、OpenCode effort/复用/callId 与能力矩阵已同步）。
 > **适用范围**：所有接入 DSH（DeepSeek Harness）的外部 Runtime Driver（当前为 Claude、OpenCode；Native 由 Dock 路由到官方 AgentLoop Factory）。
 > **配套文件**：`docs/protocol/agent-event-mapping.md`（事件映射标准表）。
 > **相关来源**：`docs/10-standard-agent-driver-interface.md`、`docs/schemas/agent-driver.d.ts`、`docs/schemas/agent-events.d.ts`、`src/drivers/standard-driver.mjs`、`src/runtime/external-agent-facade.mjs`、`src/protocol.mjs`。
@@ -213,7 +213,7 @@ interface DriverSessionLink {
 | `tools` | `hostBridge`、`nativeTools`、`parallelCalls`、`additionalContexts` | `hostBridge` 为 `'none' \| 'declared' \| 'full'` |
 | `permissions` | `approval`、`callIdCorrelation`、`policyMapping`、`userQuestions` | 布尔值；`callIdCorrelation` 表示**原生**工具调用/原生审批的 callId 关联能力，不可用必须为 `false`；不包含 MCP Host Tool 的 `dshCallId ↔ 原生 callId` 关联（OpenCode 1.4 声明 `true` 仅指原生范围，Host Tool 保持 `ocCallId:null` / `ocCallIdBinding:'unavailable'`） |
 | `input` | `text`、`images`、`attachments`、`mediaTypes?` | `text` 必须为 `true`；`mediaTypes` 为非空字符串数组 |
-| `models` | `selection`、`dynamicDirectory`、`effort?` | `selection` 表示会话级模型切换；`effort` 仅在映射已验证并测试后可为 `true`（1.4：Claude 全量映射；OpenCode `low/high/max` → variant 已实测开放，其它值 fail-closed） |
+| `models` | `selection`、`dynamicDirectory`、`effort?` | `selection` 表示会话级模型切换；`effort` 仅在映射已验证并测试后可为 `true`（1.4：Claude 全量映射；1.5.2：OpenCode 按模型 `metadata.reasoningEfforts` 声明值 → variant，缺省回退已实测 `low/high/max`，其余值 fail-closed） |
 | `lifecycle` | `interrupt`、`steer`、`inject?`、`followupQueue`、`maintenance`、`cancelOnDispose` | 布尔值；未实现能力必须为 `false` 或省略；1.4 起 Claude/OpenCode 均声明 `maintenance: true`（facade 实现 `runMaintenance` 并通过 T-F3） |
 | `native` | `configSources`、`plugins`、`hooks`、`mcpServers`、`redaction`、`uiActivityProjection` | 尽可能如实声明，不得把部分扩展声明为完整原生支持 |
 | `interaction?`（可选） | `steerModes?: 'none' \| 'current-turn' \| 'cross-turn'`、`questionModes?: 'none' \| 'blocking' \| 'timed'` | 未声明按不支持处理 |
@@ -225,7 +225,7 @@ interface DriverSessionLink {
 - 未知能力组或未知字段 MUST 报错（`validateCapabilities` 返回 issue，Driver 注册被拒）；
 - `events.canonical: true` 与 `input.text: true` 是任何 Driver 的最低要求；
 - 能力声明必须与实现一致：未实现的能力不得声明 `true`；需要验证映射的参数在验证前必须声明 `false` 并 fail-closed。
-- 1.4 能力诚实补充：OpenCode `permissions.callIdCorrelation: true` 仅覆盖原生工具/原生审批（`data.id` / `permission.asked.source.id`），不提升 MCP Host Tool 的 `ocCallId` 关联；`models.effort: true` 仅覆盖已实测的 `low/high/max`；`lifecycle.maintenance: true` 由共享 facade 托管。
+- 能力诚实补充：OpenCode `permissions.callIdCorrelation: true` 仅覆盖原生工具/原生审批（`data.id` / `permission.asked.source.id`），不提升 MCP Host Tool 的 `ocCallId` 关联；`models.effort: true` 覆盖已实测的 `low/high/max`（1.5.2 起扩展至模型 `metadata.reasoningEfforts` 声明的 effort，如 `medium`）；`lifecycle.maintenance: true` 由共享 facade 托管。
 
 ### 4.3 兼容等级推导
 
@@ -498,7 +498,7 @@ interface DriverSessionSnapshot {
 
 共享协调器稳定错误码（Driver 包装前）：`MODEL_SELECTION_INVALID`、`MODEL_CONFIG_UNAVAILABLE`、`MODEL_INCOMPATIBLE`、`MODEL_ADAPTER_UNVERIFIED`、`MODEL_SECRET_UNAVAILABLE`、`MODEL_BINDING_MISSING`、`MODEL_SWITCH_FORBIDDEN`、`MODEL_BINDING_COMMIT_FAILED`；`ModelBindingService` 另有 `MODEL_BINDING_PERSIST_FAILED`。Driver 对外保持 `CLAUDE_MODEL_BINDING_FAILED` / `OPENCODE_MODEL_BINDING_FAILED`，`details.causeCode` 保留共享码，`cause` 保留原始错误（脱敏）。
 
-`reasoningEffort` 只有在 Model Adapter 已验证映射时才能接受；未验证前能力必须声明为 `false` 并显式拒绝，不得丢弃 effort 或静默使用默认值。1.4 起 OpenCode `low/high/max` → `model.variants[id]`（`openai-compatible` 用 `settings.reasoningEffort`，`anthropic-compatible` 用 `settings.effort`）已实测并开放（`capabilities.models.effort: true`）；其它值或模型 `metadata.reasoningEfforts` 未列出的值在 adapter 预检以 `CHECK_REASONING_EFFORT` fail-closed。Claude 映射不变（`off → thinking.disabled`，`low/medium/high/xhigh/max`）。
+`reasoningEffort` 只有在 Model Adapter 已验证映射时才能接受；未验证前能力必须声明为 `false` 并显式拒绝，不得丢弃 effort 或静默使用默认值。1.4 起 OpenCode `low/high/max` → `model.variants[id]`（`openai-compatible` 用 `settings.reasoningEffort`，`anthropic-compatible` 用 `settings.effort`）已实测并开放（`capabilities.models.effort: true`）；1.5.2 起按模型 `metadata.reasoningEfforts` 声明的 effort 生成 variants（排除 `off`；无 metadata 时回退 `low/high/max`），未声明值在 adapter 预检以 `CHECK_REASONING_EFFORT` fail-closed。Claude 映射不变（`off → thinking.disabled`，`low/medium/high/xhigh/max`）。
 
 ---
 
@@ -551,7 +551,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 
 ---
 
-## 11. 当前实现状态（`dsh-agent-runtime-dock@1.5.1`，2026-12-26）
+## 11. 当前实现状态（`dsh-agent-runtime-dock@1.5.2`，2026-12-27）
 
 ### 11.1 已实现并验证
 
@@ -567,7 +567,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 | Claude `reasoningEffort` | 已实现 | 模型适配器有效映射（`off → thinking.disabled`，`low/medium/high/xhigh/max`）；`capabilities.models.effort: true` |
 | OpenCode 嵌入式 SDK 宿主 | 已实现 | `@opencode/sdk@2.6.7` in-process；`OpenCodeSdkClient` / `OpenCodeSdkEventStream`；无独立 server 子进程/HTTP/SSE socket |
 | OpenCode 显式模型切换 | 已实现 | `OpenCodeModelSelectionController` + `prepareTurn()` + `_switchModel()`：共享 preview/credential → 宿主准备（复用或重建）→ 提交 Binding → swap context/清理旧 host；mock LLM 覆盖下一 turn 生效/fail-closed/延后/隔离/dispose+restore；`capabilities.models.selection: true` |
-| OpenCode `reasoningEffort`（O6） | 已实现 | `low/high/max` → `model.variants[id]`（`openai-compatible` 用 `settings.reasoningEffort`，`anthropic-compatible` 用 `settings.effort`）；create/switch/restore 均生效；非法值 `CHECK_REASONING_EFFORT` fail-closed；`capabilities.models.effort: true`；测试 `opencode-model-recovery.test.mjs`（O6）、`opencode-piai-e2e.test.mjs` |
+| OpenCode `reasoningEffort`（O6） | 已实现 | 模型 `metadata.reasoningEfforts` 声明的 effort（缺省回退 `low/high/max`）→ `model.variants[id]`（`openai-compatible` 用 `settings.reasoningEffort`，`anthropic-compatible` 用 `settings.effort`）；create/switch/restore 均生效；非法值 `CHECK_REASONING_EFFORT` fail-closed；`capabilities.models.effort: true`；测试 `opencode-model-recovery.test.mjs`（O6）、`opencode-piai-e2e.test.mjs`（O11 `@medium`） |
 | OpenCode 多模型复用（O5） | 已实现 | 创建宿主时 best-effort 从 DSH `llm.listModels(providerId)` 预置同路由模型目录（1.5s/64 上限）；同 provider/endpoint/`secretRef`/协议、secret 指纹、目标 model、variant allowlist、limit 均匹配时在当前宿主 `switchModel` → 提交 Binding → 更新投影/Link（不新建宿主/不复制 SQLite），否则安全重建；复用提交失败 best-effort 回滚原生模型。测试 `test/drivers/opencode-model-reuse.test.mjs`；`runtime.snapshot().hostCatalog` 提供非敏感目录摘要；见 `docs/1.4/spikes/opencode-multi-model.md`、`docs/1.4/acceptance-report.md` |
 | OpenCode `callIdCorrelation` / L2（O9） | 已实现 | 原生工具/审批：`data.id` / `permission.asked.source.id` 与 DSH `tool/call.callId`、`tool/result.message.toolCallId`、assistant `tool-call.id`、`approval/asked.callId` 一致；Host Tool 保持 `ocCallId:null` / `ocCallIdBinding:'unavailable'` 与独立 `dshCallId`；`permissions.callIdCorrelation: true`、`compatLevel: L2`（由 `deriveCompatLevel` 推导） |
 | 显式 Binding 刷新（O7） | 已实现（仅管理 API） | `manager.refreshSessionModelBinding`：同 provider/model 才允许，`bindingMode:'switched'` + `refreshReason:'explicit-config-refresh'`；Claude 下一 turn 采纳新配置；OpenCode 配置指纹变化时按 O5 复用或在需要时重建宿主；无 UI/HTTP 入口；默认恢复冻结 |
@@ -583,14 +583,14 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 2. **真实 Provider smoke**：无显式临时凭据，标记 **BLOCKED**，不伪造 PASS；O5/O6/O9 的请求体/事件证据来自本地 mock LLM / 本地 MCP，真实上游是否接受对应字段未做付费验证。
 3. **O7 显式刷新**：仅 `manager.refreshSessionModelBinding` 管理 API，当前无 UI/HTTP 入口；默认创建/恢复不自动刷新。
 4. **O5 多模型复用**：仅限同 provider/endpoint/凭证/package（协议）、secret 指纹与 limit 一致且目标 model/variant 已预置在当前宿主目录；跨 provider/未预置模型/协议或凭证变化仍重建宿主。目录依赖 DSH `llm.listModels`（1.5s/64 上限；不可用/超时则仅当前模型并回退重建）；多会话并发切换未额外压测。
-5. **O6 effort**：OpenCode 仅开放已实测的 `low/high/max`；`off/minimal/medium/xhigh` 或缺省目录之外的模型等级 fail-closed。
+5. **O6 effort**：OpenCode 开放模型 `metadata.reasoningEfforts` 声明的 effort（如 `low/medium/high`；无 metadata 回退已实测的 `low/high/max`）；`off` 或缺省目录之外的值 fail-closed；`medium` 已由本地 mock LLM 验证请求体，真实上游接受度未付费验证。
 6. **OpenCode Host Tool callId**：MCP `tools/call` 无原生 callId，`dshCallId ↔ ocCallId` 仍不可关联（`ocCallId:null` / `ocCallIdBinding:'unavailable'`）；`callIdCorrelation:true` 仅限原生工具/原生审批。
 7. **`wake()`**：rc.5 宿主无该 API；facade 不定义、不伪造。
 8. **O8 GC**：启动 GC 不会自动删除历史生产残留目录；受控 `cleanupSessionState` 尚未接入 DSH 会话删除事件（当前作为导出 API 显式使用）；`node:test` 下默认关闭启动 GC，需隔离 `gc.tempRoot` 显式启用；空 state 目录仅在不被 DSH Session/live handle 引用时删除。
 9. **兼容等级**：Claude L2、OpenCode L2；未做 L3 认证（需 native 全量能力与 L3 一致性套件）。
-10. **facade 已知限制**：steer/inject 的投递模式是进程内元数据；重启后恢复的 parked next-step 项在非自身 primary 的 turn 中默认按 inject 交付；next-step 就绪判断依赖 `runtime.snapshot()`：提供 `activeTurnId` 时须等于当前 turn（同时提供 `queryActive` 时须非 `false`），未提供这两个字段的 fake 视为就绪；最多等待 10s。
+10. **facade inbox 恢复语义**：steer/inject 的投递模式是进程内元数据；重启后恢复的 parked next-step 中，带客户端 `rpcId` 的用户 steer 会被取消（durable discarded，不唤醒、不注入后续 turn），其它系统/显式 inject 项在非自身 primary 的 turn 中仍按 inject 交付；同一进程内新的唤醒 turn 会先丢弃之前残留的 steer-mode next-step，防止旧任务在后续 turn 自动复活；next-step 就绪判断依赖 `runtime.snapshot()`：提供 `activeTurnId` 时须等于当前 turn（同时提供 `queryActive` 时须非 `false`），未提供这两个字段的 fake 视为就绪；最多等待 10s。
 
-### 11.3 当前能力矩阵（1.5.1）
+### 11.3 当前能力矩阵（1.5.2）
 
 | 能力 | Claude | OpenCode |
 |---|---|---|
@@ -599,7 +599,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 | `events.persistedPluginRecords` / `nativeToolActivity` | `true/true` | `true/true` |
 | `tools.hostBridge` / `nativeTools` / `parallelCalls` | `full/true/false` | `full/true/false` |
 | `permissions.approval` / `callIdCorrelation` / `policyMapping` / `userQuestions` | `true/true/true/true` | `true/true/true/true`（callId 仅原生工具/审批；Host Tool `ocCallId:null`） |
-| `models.selection` / `dynamicDirectory` / `effort` | `true/false/true` | `true/false/true`（effort 仅 `low/high/max` → variant） |
+| `models.selection` / `dynamicDirectory` / `effort` | `true/false/true` | `true/false/true`（effort 按模型声明值 → variant，缺省回退 `low/high/max`） |
 | `lifecycle.steer` / `inject` / `maintenance` / `cancelOnDispose` | `true/true/true/true` | `true/true/true/true` |
 | `interaction.steerModes` / `questionModes` | `current-turn` / `blocking` | `current-turn` / `blocking` |
 | `transcript.alignment` / `independentRebuild` | `aligned/true` | `aligned/true` |
@@ -612,6 +612,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 - 1.5.1 起驱动切换不再整页重载：客户端仅在插件 rebind 触发的 Session 移除时保留 per-session projection store（特征检测 DSH rc.5 `sessions.manager.projectionStores` / `handleSessionRemoved`），重建后既有 projection face 原地更新；内部结构不符时回退到整页重载 + `sessionStorage` 错误提示恢复。host 回滚错误保留 `details.sessionRecreated`（`test/client-icons.test.mjs`）。
 - 1.5.1 起插件启动后约 800 ms 后台预热 `@opencode/sdk` 动态导入（仅模块；`node:test` 默认关闭，`openCode.prewarm` / `openCode.prewarmDelayMs` 可配置）；`loadOpenCodeSdk()` 失败可重试。隔离实测首次 `native → opencode` 2885 ms → 602 ms，热切换 246–290 ms。
 - core 选择器图标：dsh=DeepSeek 蓝鲸 `#4D6BFE`、claude=`#D97757`、opencode=`currentColor`；`client.js` 内联，无运行时网络。
+- 1.5.2：Claude 非终止 result（`task-notification`、成功且 `queued_turn_count > 0`）不关闭 turn/query，保留为 `driver.raw`；同一 `message.id` 的流式 `assistant` 事件归并为一个 step/消息（`test/drivers/claude-nonterminal-results.test.mjs`、`claude-tool-display.test.mjs`）。OpenCode 最近检测 5 分钟复用（配置/可执行文件变化失效）、空白会话 rebind 延迟 Host Tool Bridge 启动并在首个 `send()` 等待、客户端首次 `/state` 后台预热检测、启动 GC 仅扫描 `dsh-runtime-launch-*`（`test/management/runtime-detection-cache.test.mjs`、`test/drivers/opencode-piai-e2e.test.mjs`、`test/management/state-gc.test.mjs`）。
 
 ---
 
