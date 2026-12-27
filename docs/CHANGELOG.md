@@ -4,7 +4,7 @@
 
 ## 1.5.2 — 2026-12-27
 
-1.5.2 为 1.5.1 的兼容性修复与性能补丁：修复 Claude 续跑/steer 中间结果导致排队提示丢失与流式多工具投影错误、带图片消息在真实 DSH 宿主中无法送达外部 Runtime、以及 OpenCode 拒绝 DSH 声明的 `medium` reasoningEffort 导致无法切换的问题，并缩短 OpenCode 首次切换/启动等待。验收见 [`1.5.2/acceptance-report.md`](./1.5.2/acceptance-report.md)。
+1.5.2 为 1.5.1 的兼容性修复与性能补丁：修复 Claude 续跑/steer 中间结果导致排队提示丢失与流式多工具投影错误、带图片消息在真实 DSH 宿主中无法送达外部 Runtime、以及 OpenCode 拒绝 DSH 声明的 `medium` reasoningEffort 导致无法切换的问题；默认关闭整轮 30 分钟执行超时（仍可显式配置），修复旧 steer 重启后自动复活，补齐 npm 包 MIT LICENSE 与仓库元数据，并缩短 OpenCode 首次切换/启动等待。验收见 [`1.5.2/acceptance-report.md`](./1.5.2/acceptance-report.md)。
 
 ### 修复
 

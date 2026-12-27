@@ -145,5 +145,8 @@
 - 版本：`package.json` / `package-lock.json` 已更新为 `1.5.2`，`docs/CHANGELOG.md` 已添加 1.5.2 条目。
 - 修复提交：`307e387` — `fix(1.5.2): harden Claude results, image attachments, OpenCode effort and stale steers`。
 - 修复提交：`2b53cd1` — `fix(1.5.2): disable overall turn timeout by default`。
-- 版本/文档提交：`abd8bf2` — `chore(release): dsh-agent-runtime-dock 1.5.2`；后续 `docs(1.5.2): record no-timeout behavior, LICENSE and repository metadata`（本次提交）补充默认不超时、LICENSE 与仓库元数据。
-- 发布：按用户 2026-12-27 指示执行（tag `v1.5.2`、npm publish 1.5.2、GitHub Release），实际结果在发布完成后以 `docs: record 1.5.2 release results` 提交回填。
+- 版本/文档提交：`abd8bf2` — `chore(release): dsh-agent-runtime-dock 1.5.2`；`8d75a8e` — `docs(1.5.2): record no-timeout behavior, LICENSE and repository metadata`；发布结果记录：本提交 `docs: record 1.5.2 release results`。以上提交均已推送到 `origin/main`。
+- Tag：annotated `v1.5.2`（tag object `708524c`，指向 `8d75a8e`）已推送 `origin`。
+- npm：`dsh-agent-runtime-dock@1.5.2` 已发布到 `https://registry.npmjs.org/`，`dist-tags.latest = 1.5.2`；`license=MIT`，`repository.url=git+https://github.com/our16/dsh-agent-runtime-dock.git`（`directory=dsh-agent-runtime-dock`）；`dist.tarball=https://registry.npmjs.org/dsh-agent-runtime-dock/-/dsh-agent-runtime-dock-1.5.2.tgz`，shasum `04a9a5a6f16fe110f90af00b6fcf7a4a6600ab3b`，integrity `sha512-tlnpRfnYZysNsRn1f4bz6TFDpuhl35/dxh+KpfNyuXQgavaPliVYUTADtff3famLUJJK/ng8dTeRxi7NtIjLsA==`，`gitHead=8d75a8e`；77 个文件，含 `package/LICENSE`、`package/README.en.md`。下载的 registry tarball 与本地 `npm pack` 的 SHA-256 均为 `353dbc346ce73200b5bdef5c7468fc520c8069413750ecef1ccb5b77a537d411`。
+- GitHub Release：https://github.com/our16/dsh-agent-runtime-dock/releases/tag/v1.5.2 （非 draft / 非 prerelease），附件 `dsh-agent-runtime-dock-1.5.2.tgz`（245,279 B，SHA-256 `353dbc…d411`）。
+- 插件索引 issue 更新：https://github.com/polang233/dsh-plugin-index/issues/1321#issuecomment-8115509225 （issue 正文的补充信息同步为 1.5.2；issue 仍 OPEN，待索引维护者复核）。
