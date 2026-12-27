@@ -42,9 +42,10 @@ import {
 import { ClaudeModelSelectionController, initialClaudeModelSelection } from './model-selection.mjs'
 import { modelConfigFingerprint } from '../../management/model-switch.mjs'
 
-// Long multi-tool turns (tests, builds, package publishing) legitimately run
-// for many minutes; callers can still pin a shorter claude.executionTimeoutMs.
-const DEFAULT_EXECUTION_TIMEOUT_MS = 30 * 60_000
+// Long autonomous turns may run for hours; no overall turn timeout by default.
+// Callers can still opt into a hard bound with a positive
+// claude.executionTimeoutMs (milliseconds).
+const DEFAULT_EXECUTION_TIMEOUT_MS = 0
 
 /** All per-Session Runtime resources are owned by this context, never globals. */
 class ClaudeRuntimeContext {

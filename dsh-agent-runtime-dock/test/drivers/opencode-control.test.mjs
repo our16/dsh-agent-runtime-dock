@@ -78,6 +78,7 @@ dshTest('B2.1 steer: multiple ordered inputs during active turn, no forged step 
   let handle
   try {
     handle = await createSession(host, dock, 'b21-steer-order')
+    assert.equal(handle.runtime.executionTimeoutMs, 0, 'OpenCode turn timeout is disabled by default')
     const beforeSteps = eventsOf(handle.agent, 'step/start').length
     handle.agent.followup(host.userMessage('M3B21_SLOW start'))
     assert.ok(await waitMockPrompt(mock, 'M3B21_SLOW start'))

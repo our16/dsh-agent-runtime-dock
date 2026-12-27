@@ -40,7 +40,8 @@ import { HostToolBridge } from './host-tool-bridge.mjs'
 import { OpenCodeQuestionBridge } from './question-bridge.mjs'
 import { OpenCodeInputStaging, convertCanonicalInputToOpenCode } from './input-adapter.mjs'
 
-const EXECUTION_TIMEOUT_MS = 30 * 60_000
+// 0 disables the overall turn timeout; explicit positive values still bound a turn.
+const EXECUTION_TIMEOUT_MS = 0
 const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted'])
 // A session start may reuse a full runtime detection this soon after any
 // detection (auto-detect, settings refresh, startup prewarm). The manager
@@ -1042,11 +1043,13 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
         delivery: 'steer',
         ...(converted.files.length > 0 ? { files: converted.files } : {}),
       }, { signal: this.disposeController.signal })
-      timer = setTimeout(() => {
-        void this._closeTurnAsync({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
-        void this.interrupt().catch(() => {})
-      }, this.executionTimeoutMs)
-      timer.unref?.()
+      if (Number.isFinite(this.executionTimeoutMs) && this.executionTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          void this._closeTurnAsync({ kind: 'error', error: { message: 'OpenCode execution timed out', code: 'UNKNOWN' } })
+          void this.interrupt().catch(() => {})
+        }, this.executionTimeoutMs)
+        timer.unref?.()
+      }
       await Promise.race([this.pendingTurn.promise, ctx.exitedPromise])
       if (ctx.exited === true && !this.turnCompletedByEvent) {
         throw openCodeError('OPENCODE_EXECUTION_FAILED', 'OpenCode SDK host exited before execution completed')

@@ -129,6 +129,7 @@ export async function apply(ctx, config = {}) {
       runtimeId: 'opencode',
       stateRoot: openCodeStateRoot,
       approvalTimeoutMs: config.openCode?.approvalTimeoutMs,
+      executionTimeoutMs: config.openCode?.executionTimeoutMs,
       maxParallelToolCalls: config.openCode?.maxParallelToolCalls ?? config.maxParallelToolCalls ?? 1,
     })
     dock.registerDriver(openCodeDriver)

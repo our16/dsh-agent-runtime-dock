@@ -17,7 +17,8 @@ import { convertCanonicalInputToClaudeBlocks, toCanonicalUserMessage } from './i
 import { isClaudeNonTerminalResult } from './event-adapter.mjs'
 import { summarizeClaudeModelBinding } from './model-binding.mjs'
 
-const DEFAULT_EXECUTION_TIMEOUT_MS = 30 * 60_000
+// 0 disables the overall turn timeout; explicit positive values still bound a turn.
+const DEFAULT_EXECUTION_TIMEOUT_MS = 0
 const DEFAULT_HOST_TOOL_DRAIN_TIMEOUT_MS = 15_000
 const PUMP_SETTLE_TIMEOUT_MS = 1500
 const CANCEL_SETTLE_TIMEOUT_MS = 2000
@@ -349,23 +350,25 @@ export class ClaudeSessionRuntime extends StandardDriverRuntime {
         return { ok: false, reason }
       }
       this.queryRecord = record
-      timer = setTimeout(() => {
-        const message = 'Claude execution timed out'
-        const error = { message, code: 'CLAUDE_EXECUTION_FAILED' }
-        void (async () => {
-          await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true, timeout: true })
-          await this._disposeHostToolTurn()
-          this._settleInteractions('timed-out', { turnEnding: true, timeout: true })
-          this._settlePending({
-            ok: false,
-            reason: { kind: 'error', error },
-            error: claudeError('CLAUDE_EXECUTION_FAILED', message),
-          })
-          this._closeTurn({ kind: 'error', error })
-          await this._stopActiveQuery().catch(() => {})
-        })()
-      }, this.executionTimeoutMs)
-      timer.unref?.()
+      if (Number.isFinite(this.executionTimeoutMs) && this.executionTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          const message = 'Claude execution timed out'
+          const error = { message, code: 'CLAUDE_EXECUTION_FAILED' }
+          void (async () => {
+            await ctx.approvalBridge?.settleAll('cancelled', { turnEnding: true, timeout: true })
+            await this._disposeHostToolTurn()
+            this._settleInteractions('timed-out', { turnEnding: true, timeout: true })
+            this._settlePending({
+              ok: false,
+              reason: { kind: 'error', error },
+              error: claudeError('CLAUDE_EXECUTION_FAILED', message),
+            })
+            this._closeTurn({ kind: 'error', error })
+            await this._stopActiveQuery().catch(() => {})
+          })()
+        }, this.executionTimeoutMs)
+        timer.unref?.()
+      }
       this.pumpPromise = this._pump(record, turn)
       const outcome = await this.pendingTurn.promise
       await Promise.race([this.pumpPromise.catch(() => {}), sleep(PUMP_SETTLE_TIMEOUT_MS)])

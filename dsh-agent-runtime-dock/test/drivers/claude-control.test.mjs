@@ -95,6 +95,7 @@ dshTest('C05 interrupt: single-flight query.interrupt+abort, pending turn closes
   let handle
   try {
     handle = await createClaudeSession(host, dock, 'sess-claude-c05-interrupt')
+    assert.equal(handle.runtime.executionTimeoutMs, 0, 'Claude turn timeout is disabled by default')
     handle.agent.followup(host.userMessage('C05_SLOW interrupt target'))
     assert.ok(await waitFor(() => sdk.calls.length === 1
       && handle.runtime.ctx.adapter.canonicalEvents.some((e) => e.type === 'agent.message.delta')
