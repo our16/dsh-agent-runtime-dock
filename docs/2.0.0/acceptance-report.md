@@ -45,3 +45,13 @@
 - 4 项 pi-ai 模型目录 / OpenCode CLI E2E 在本次环境跳过，需在具备完整依赖的环境补跑。
 - DSH 0.4 客户端 `discardRemovedProjections` 语义下，projection store 补丁仍需在真实 Web/Desktop 切换后做一次模型选择器刷新回归；若 0.4 官方行为已修复卡旧模型问题，可移除内部补丁。
 - `experiments/` 下历史 0.3 实验脚本未迁移到 0.4 宿主形状，仅保留为历史记录。
+
+## 5. 界面截图（DSH 0.4.0-rc.1 Desktop）
+
+- 驱动选择器：DSH Native、Claude 与 OpenCode 图标及空白会话切换菜单。
+
+  ![DSH 0.4 驱动选择器](./screenshots/dsh-0.4-driver-selector.png)
+
+- OpenCode Driver 会话：DSH 0.4 中由 DSH 提供模型、OpenCode 原生 Loop 处理会话。
+
+  ![DSH 0.4 OpenCode 会话](./screenshots/dsh-0.4-opencode-session.png)
