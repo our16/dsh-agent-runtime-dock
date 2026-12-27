@@ -9,6 +9,7 @@
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DriverCapabilityUnsupportedError } from './errors.mjs'
+import { DSH_TESTED_VERSIONS } from './version-support.mjs'
 
 export const NATIVE_DRIVER_ID = 'native'
 export const NATIVE_RUNTIME_KIND = 'dsh-native'
@@ -172,9 +173,18 @@ function nativeCapabilities() {
   }
 }
 
+/** Copy the optional AgentStartOptions fields without inventing absent ones. */
+function startOptionsOf(options) {
+  const out = {}
+  if (options.agentOptions !== undefined) out.agentOptions = options.agentOptions
+  if (options.setup !== undefined) out.setup = options.setup
+  if (options.signal !== undefined) out.signal = options.signal
+  return out
+}
+
 /**
  * @param {{
- *   factory: { createAgent: Function, resume: Function, createFromData: Function },
+ *   factory: { start: Function },
  *   driverId?: string,
  *   runtimeKind?: string,
  *   version?: string,
@@ -186,9 +196,7 @@ export function createNativeDriver(options = {}) {
   if (
     factory === null ||
     typeof factory !== 'object' ||
-    typeof factory.createAgent !== 'function' ||
-    typeof factory.resume !== 'function' ||
-    typeof factory.createFromData !== 'function'
+    typeof factory.start !== 'function'
   ) {
     throw new TypeError('createNativeDriver() requires the captured official AgentLoop factory')
   }
@@ -234,8 +242,8 @@ export function createNativeDriver(options = {}) {
       capabilities: nativeCapabilities(),
       runtime: {
         kind: runtimeKind,
-        minVersion: '0.3.0-rc.5',
-        testedVersions: ['0.3.0-rc.5'],
+        minVersion: DSH_TESTED_VERSIONS[0],
+        testedVersions: [...DSH_TESTED_VERSIONS],
       },
       permissions: [
         'session.read',
@@ -252,18 +260,40 @@ export function createNativeDriver(options = {}) {
       ],
     },
 
-    async createAgent(ownerCtx, createOptions) {
-      const officialHandle = await factory.createAgent(ownerCtx, createOptions)
+    async createAgent(ownerCtx, createOptions = {}) {
+      const officialHandle = await factory.start(ownerCtx, {
+        kind: 'create',
+        sessionId: createOptions.sessionId,
+        ...(createOptions.meta === undefined ? {} : { meta: createOptions.meta }),
+        ...startOptionsOf(createOptions),
+      })
       return wrap(officialHandle)
     },
 
-    async resume(ownerCtx, resumeOptions) {
-      const officialHandle = await factory.resume(ownerCtx, resumeOptions)
+    async resume(ownerCtx, resumeOptions = {}) {
+      const officialHandle = await factory.start(ownerCtx, {
+        kind: 'resume',
+        sessionId: resumeOptions.resumeSessionId,
+        ...startOptionsOf(resumeOptions),
+      })
       return wrap(officialHandle)
     },
 
-    async createFromData(ownerCtx, data, fromDataOptions) {
-      const officialHandle = await factory.createFromData(ownerCtx, data, fromDataOptions)
+    async createFromData(ownerCtx, data, fromDataOptions = {}) {
+      if (fromDataOptions.mode === 'restore') {
+        throw new DriverCapabilityUnsupportedError(
+          'DSH 0.4 restores persisted sessions through the AgentRegistry resume path; createFromData accepts mode "create" only',
+          { details: { driverId, mode: fromDataOptions.mode } },
+        )
+      }
+      if (fromDataOptions.mode !== undefined && fromDataOptions.mode !== 'create') {
+        throw new TypeError('createFromData() options.mode must be "create"')
+      }
+      const officialHandle = await factory.start(ownerCtx, {
+        kind: 'data',
+        data,
+        ...startOptionsOf(fromDataOptions),
+      })
       return wrap(officialHandle)
     },
 

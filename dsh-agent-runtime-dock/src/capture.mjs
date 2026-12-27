@@ -2,7 +2,7 @@
  * Plan C — capture the official `@deepseek-ai/dsh-agent-loop` factory without
  * registering it on the host `ctx.agents` registry.
  *
- * Mechanism (verified against DSH 0.3.0-rc.5 source):
+ * Mechanism (verified against DSH 0.4.0-rc.1 source):
  *   1. Build a plain `facade` object that delegates the public AgentRegistry
  *      surface to the host registry captured from the Dock plugin context,
  *      except `setFactory`, which captures the factory instead of forwarding.
@@ -31,17 +31,20 @@ export const DELEGATED_AGENTS_METHODS = Object.freeze([
   'create',
   'resume',
   'createFromData',
-  'register',
   'enter',
   'announce',
   'get',
   'list',
 ])
 
-const FACTORY_METHODS = Object.freeze(['createAgent', 'resume', 'createFromData'])
+/**
+ * DSH 0.4 replaced the three factory methods with a single
+ * `start(ownerCtx, request: AgentStartRequest)`.
+ */
+const FACTORY_METHODS = Object.freeze(['start'])
 
 /**
- * Numeric values of Cordis' `FiberState` const enum (0.3.0-rc.5 / cordis 4.2.1):
+ * Numeric values of Cordis' `FiberState` const enum (0.4.0-rc.1 / cordis 4.3.0):
  * PENDING=0, LOADING=1, ACTIVE=2, FAILED=3, DISPOSED=4, UNLOADING=5.
  * Experiments assert against these; production code only compares ACTIVE.
  */

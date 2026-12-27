@@ -1,5 +1,5 @@
 /**
- * L1 conformance suite — real DSH 0.3.0-rc.5 host + production Dock plugin +
+ * L1 conformance suite — real DSH 0.4.0-rc.1 host + production Dock plugin +
  * Native Driver. Skips cleanly when the unpacked DSH packages are unavailable.
  */
 
@@ -30,7 +30,7 @@ import {
 
 const dshAvailable = hasDshPackages()
 if (dshAvailable) registerDshResolver()
-const l1test = (name, fn) => test(name, { skip: dshAvailable ? false : 'DSH 0.3 packages not found (set DSH_NODE_MODULES)' }, fn)
+const l1test = (name, fn) => test(name, { skip: dshAvailable ? false : 'DSH 0.4 packages not found (set DSH_NODE_MODULES)' }, fn)
 
 function eventsOf(agent, type) {
   return agent.session.snapshotEvents().filter((event) => event.type === type)
@@ -269,15 +269,15 @@ l1test('L1-03/10: native session resume, full history, link persistence and Dock
   }
 })
 
-l1test('L1-04: createFromData create/restore modes and failure ownership', async () => {
+l1test('L1-04: createFromData create mode, resume restore, and failure ownership', async () => {
   const host = await createTestHost()
   try {
     const mounted = await host.mountPlugin()
     assert.equal(mounted.error, undefined)
 
-    // create mode
+    // DSH 0.4 createFromData is create-only; persisted sessions restore via resume().
     const data = await host.ctx.sessionData.create('sess-fd', { cwd: host.root })
-    const h1 = await host.ctx.agents.createFromData(data, { mode: 'create', agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    const h1 = await host.ctx.agents.createFromData(data, { agentOptions: { provider: 'm1-ping', model: 'ping' } })
     const link1 = h1.link
     assert.equal(h1.driverId, 'native')
     assert.equal(link1.bindingMode, 'created')
@@ -290,9 +290,8 @@ l1test('L1-04: createFromData create/restore modes and failure ownership', async
     const listed = await host.ctx.sessionPersistence.list()
     assert.ok(listed.some((snapshot) => snapshot.header.id === 'sess-fd'))
 
-    // restore mode reopens the stored data and hands ownership to the factory
-    const reopened = await host.ctx.sessionData.open('sess-fd', { mode: 'write' })
-    const h2 = await host.ctx.agents.createFromData(reopened, { mode: 'restore', agentOptions: { provider: 'm1-ping', model: 'ping' } })
+    // Resume reopens the stored data through sessionData and announces resume.
+    const h2 = await host.ctx.agents.resume({ resumeSessionId: 'sess-fd', agentOptions: { provider: 'm1-ping', model: 'ping' } })
     const link2 = h2.link
     assert.equal(h2.driverId, 'native')
     assert.equal(link2.bindingMode, 'resumed')
@@ -310,7 +309,6 @@ l1test('L1-04: createFromData create/restore modes and failure ownership', async
     await assert.rejects(
       () =>
         host.ctx.agents.createFromData(failData, {
-          mode: 'create',
           agentOptions: { provider: 'm1-ping', model: 'ping' },
           setup: () => {
             throw new Error('from-data setup boom')
@@ -328,11 +326,14 @@ l1test('L1-04: createFromData create/restore modes and failure ownership', async
     const retryData = await host.ctx.sessionData.create('sess-fd-fail', { cwd: host.root })
     await retryData.close()
 
-    // Invalid mode is rejected and the data handle is closed by the Dock.
-    const badModeData = await host.ctx.sessionData.create('sess-fd-badmode', { cwd: host.root })
-    await assert.rejects(() => host.ctx.agents.createFromData(badModeData, { mode: 'bogus' }), TypeError)
-    const badModeRetry = await host.ctx.sessionData.create('sess-fd-badmode', { cwd: host.root })
-    await badModeRetry.close()
+    // 0.4 rejects the retired restore mode and closes the handed-over data.
+    const legacyRestoreData = await host.ctx.sessionData.create('sess-fd-legacy-restore', { cwd: host.root })
+    await assert.rejects(
+      () => host.ctx.agents.createFromData(legacyRestoreData, { mode: 'restore' }),
+      (error) => error?.code === 'AGENT_INVALID_OPTIONS',
+    )
+    const legacyRetry = await host.ctx.sessionData.create('sess-fd-legacy-restore', { cwd: host.root })
+    await legacyRetry.close()
 
     const healthy = await host.ctx.agents.create({ sessionId: 'sess-fd-healthy', meta: { cwd: host.root }, agentOptions: { provider: 'm1-ping', model: 'ping' } })
     assert.equal(host.ctx.agents.get('sess-fd-healthy'), healthy.agent)
@@ -408,14 +409,8 @@ l1test('L1-02b: plugin rolls back capture when the host factory slot is already 
   try {
     const preKeys = host.summaryKeys()
     const dummy = {
-      createAgent: async () => {
-        throw new Error('dummy factory create')
-      },
-      resume: async () => {
-        throw new Error('dummy factory resume')
-      },
-      createFromData: async () => {
-        throw new Error('dummy factory createFromData')
+      start: async () => {
+        throw new Error('dummy factory start')
       },
     }
     const releaseDummy = host.ctx.agents.setFactory(dummy)
@@ -428,7 +423,7 @@ l1test('L1-02b: plugin rolls back capture when the host factory slot is already 
     assert.deepEqual(host.summaryKeys(), preKeys, 'captured AgentLoop projections were released')
     assert.equal(effectLabels(host.ctx.fiber.getEffects()).some((label) => label.startsWith('agentLoop.')), false)
     // The original factory still owns the slot.
-    assert.throws(() => host.ctx.agents.setFactory({ createAgent() {}, resume() {}, createFromData() {} }), /already registered/i)
+    assert.throws(() => host.ctx.agents.setFactory({ start() {} }), /already registered/i)
     releaseDummy()
 
     // A later mount succeeds, proving the failed capture released prompt variables and fibers.

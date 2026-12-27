@@ -1,13 +1,13 @@
 /**
  * Runtime compatibility gate for the DSH host.
  *
- * The Dock relies on DSH 0.3 internal contracts, so it must only load inside a
+ * The Dock relies on DSH 0.4 internal contracts, so it must only load inside a
  * host whose core package version is within the supported compatibility range.
  * Detection prefers the running host install (DSH_INSTALL_DIR / app.asar) over
  * the resolved module copy so a host upgrade cannot be masked by the plugin's
  * own dependency tree. Unknown or unparseable versions fail closed.
  *
- * The upper bound uses `<0.4.0-0` so 0.4.0 prereleases are rejected as well.
+ * The upper bound uses `<0.5.0-0` so 0.5.0 prereleases are rejected as well.
  */
 
 import fs from 'node:fs'

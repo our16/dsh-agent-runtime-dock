@@ -3,7 +3,7 @@
  *
  * Layer 1 (`mapClaudeSdkMessage`) is pure and preserves original native payloads.
  * Layer 2 uses `normalizeCanonicalEvent` for contract-compliant envelopes.
- * Layer 3 (`ClaudeDshEventProjection`) writes only DSH 0.3 known event types
+ * Layer 3 (`ClaudeDshEventProjection`) writes only DSH 0.4 known event types
  * and `plugin:` records; unknown SDK messages become `driver.raw` and never
  * forge a DSH type.
  */
@@ -138,8 +138,19 @@ function claudeAssistantResponseId(message) {
 export function isClaudeNonTerminalResult(message) {
   if (message?.type !== 'result') return false
   if (message.origin?.kind === 'task-notification') return true
+  const queuedPending = Number.isInteger(message.queued_turn_count) && message.queued_turn_count > 0
+  if (!queuedPending) return false
   const isError = message.is_error === true || (typeof message.subtype === 'string' && message.subtype !== 'success')
-  return !isError && Number.isInteger(message.queued_turn_count) && message.queued_turn_count > 0
+  if (!isError) return true
+  // A second priority-now steer pushed while Claude Code is already between
+  // the aborted stream and the queued prompt makes the CLI emit an
+  // `error_during_execution` result with `queued_turn_count > 0`
+  // (`terminal_reason: 'aborted_streaming'`, `origin: { kind: 'human' }`,
+  // typically "[ede_diagnostic] result_type=user ..."). The queued human turn
+  // (and its real result) still follows in the same query; closing the DSH
+  // turn on this intermediate result would surface a false failure and drop it.
+  return message.subtype === 'error_during_execution'
+    && (message.terminal_reason === 'aborted_streaming' || message.origin?.kind === 'human')
 }
 
 /** Convert an SDK tool_result content value into canonical ContentBlock[]. */

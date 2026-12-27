@@ -31,7 +31,7 @@ const FOUND = {
 }
 
 test('version-support: declares conservative host and CLI support ranges', () => {
-  assert.equal(DSH_COMPAT_RANGE, '>=0.3.0-rc.5 <0.4.0-0')
+  assert.equal(DSH_COMPAT_RANGE, '>=0.4.0-rc.1 <0.5.0-0')
   assert.equal(DSH_VERSION_SUPPORT.range, DSH_COMPAT_RANGE)
   assert.equal(CLAUDE_VERSION_SUPPORT.range, '>=2.1.0 <2.2.0-0')
   assert.equal(OPENCODE_VERSION_SUPPORT.range, '>=2.6.7 <2.7.0-0')

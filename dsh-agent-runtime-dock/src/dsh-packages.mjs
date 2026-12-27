@@ -1,5 +1,5 @@
 /**
- * Resolve DSH 0.3 packages in both test hosts and real DSH profiles.
+ * Resolve DSH 0.4 packages in both test hosts and real DSH profiles.
  *
  * In a real DSH Desktop profile the plugin's own node_modules contains a
  * separate copy of `@deepseek-ai/dsh-scope`. Its `kScope` is a per-module

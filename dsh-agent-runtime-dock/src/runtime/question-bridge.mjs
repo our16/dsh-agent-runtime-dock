@@ -37,6 +37,23 @@ export function normalizeQuestionAnswer(answer, questions) {
   return questions.map((q) => byId.get(q.id) ?? { id: q.id, selected: [] })
 }
 
+/**
+ * Resolve the host userQuestions service without requiring it in the plugin's
+ * inject list. Reading `ctx.userQuestions` through the Cordis proxy fails with
+ * "cannot get property ... without inject"; `ctx.get()` is the unchecked,
+ * inject-free service accessor (same pattern as attachment reads).
+ */
+function resolveUserQuestions(ctx) {
+  if (ctx === null || ctx === undefined) return undefined
+  if (typeof ctx.get === 'function') {
+    try {
+      const service = ctx.get('userQuestions')
+      if (service !== undefined && service !== null) return service
+    } catch { /* fall back to direct property access */ }
+  }
+  try { return ctx.userQuestions } catch { return undefined }
+}
+
 export function createQuestionBridge(options = {}) {
   const { ctx, agent, defaultTimeoutMs, askTimed = false, emit } = options
   const pending = new Map()
@@ -57,7 +74,7 @@ export function createQuestionBridge(options = {}) {
   }
   return {
     async ask(request = {}) {
-      const service = ctx?.userQuestions
+      const service = resolveUserQuestions(ctx)
       if (service === undefined || typeof service.ask !== 'function') {
         throw new DriverCapabilityUnsupportedError('Host userQuestions service is unavailable')
       }

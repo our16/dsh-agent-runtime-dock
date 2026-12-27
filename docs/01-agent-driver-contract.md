@@ -1,6 +1,6 @@
 # 01 · 统一 Agent Driver Contract 与协议设计
 
-> **状态**：设计规范（v0.1 草案），目标宿主 **DSH 0.3.0-rc.5**。
+> **状态**：设计规范（v0.1 草案），目标宿主 **DSH 0.4.0-rc.1**（0.3 不再兼容）。
 > **配套类型**：`docs/schemas/agent-driver.d.ts`、`docs/schemas/agent-events.d.ts`（纯设计类型，非生产代码）。
 > **级别说明**：L1 Driver Protocol Compatible → L2 Host Capability Compatible → L3 Native Runtime Compatible，且 **L1 ⊂ L2 ⊂ L3**；L0（模型适配层）不是 Driver 兼容等级。验收标准见 `00-joint-audit-report.md` §8。
 
@@ -213,7 +213,7 @@ interface DriverSessionLink {
 | 恢复（`resume`） | 读取并修复 DSH 日志 → 取 Link → 校验 `driverId` 一致 → Driver 用 `nativeSessionId` 恢复原生会话 → 失败则保留原 Link 并向调用者抛 `DRIVER_RESUME_FAILED`（含原生错误信息） |
 | 原生恢复缺失（如原生会话被删） | 不自动新建原生会话；返回结构化错误；由用户显式选择“以 DSH 记录继续（会丢失原生上下文）”或取消 |
 | `createFromData(create)` | 以 SessionData 的 seed 创建新会话；`nativeSessionId` 为空或由 Driver 新建 |
-| `createFromData(restore)` | 恢复已打开数据；Driver 恢复原生会话；写 `resumed` marker |
+| `createFromData(restore)` | **0.4 宿主入口已移除**：宿主恢复走 `ctx.agents.resume({ resumeSessionId })`；Dock/Driver 内部仍可保留 createFromData 的 restore 能力供同进程恢复/测试使用，Native Driver 对直接 restore fail-closed |
 | 导入（import） | scan → 构建 projection/seed → 创建 DSH Session（`createFromData` 或 `agents.create({seed})`）→ 写 Link（`bindingMode:'imported'`，`importState` 推进）→ attach workspace → 写标题/投影缓存 → 可立即继续或 resume |
 | Fork | 原生支持则 `forkNative:'native'`（记录 `nativeForkOf`）；否则 `seed`（DSH 继承前缀，Driver 新建原生会话并声明 `nativeForkOf` 不适用）；不支持则拒绝 fork 并提示 |
 | 切换 Driver | 仅限 blank（无 turn）DSH Session；已运行/已绑定会话拒绝（`DRIVER_SWITCH_FORBIDDEN`） |
@@ -563,7 +563,7 @@ handle.dispose()
 
 **定位**：`runtimeKind: 'pi'`。
 
-**现状澄清**：DSH 0.3 中的 `@deepseek-ai/dsh-llm-pi-ai` 是 **LLM provider 适配器**（把 Pi/pi-ai 模型接入 `ctx.llm`），不是 Pi Agent Runtime 接入。Pi 作为 Agent Runtime 的接入需走独立 Driver（会话、工具、权限、事件）。
+**现状澄清**：DSH 0.4 中的 `@deepseek-ai/dsh-llm-pi-ai` 是 **LLM provider 适配器**（把 Pi/pi-ai 模型接入 `ctx.llm`），不是 Pi Agent Runtime 接入。Pi 作为 Agent Runtime 的接入需走独立 Driver（会话、工具、权限、事件）。
 
 | 契约面 | 方案（待实测） | 待核实 |
 |---|---|---|
@@ -597,7 +597,7 @@ handle.dispose()
 
 ## 10. 契约版本与演进
 
-- `CONTRACT_VERSION = '0.1.0'`（与 DSH `0.3.0-rc.5` 对齐设计）。Driver `manifest.contractVersion` 用 semver range 声明；Dock 不满足时拒绝注册并给出明确错误。
+- `CONTRACT_VERSION = '0.1.0'`（与 DSH `0.4.0-rc.1` 对齐设计；Driver 契约本身未变，由 Dock 适配宿主 `AgentFactory.start`）。Driver `manifest.contractVersion` 用 semver range 声明；Dock 不满足时拒绝注册并给出明确错误。
 - **兼容承诺**：
   - 新增可选字段/事件 → minor；删除/改语义 → major。
   - Dock 对未知 `DriverEventInput` 事件类型：保留为 `driver.raw` 并记 warn，不崩溃。
@@ -621,7 +621,7 @@ handle.dispose()
 - **已落地**：`DriverSessionLink` 结构与 `plugin:agent-driver/session-link` 记录（`src/link.mjs`/`link-store.mjs`）；Dock 唯一 factory 与路由/选择/绑定（`src/dock.mjs`、`plugin.mjs`）；Native Driver（`src/native-driver.mjs`）使用本契约的 handle/runtime 面，但**不额外合成 canonical 信封**，直接以官方 AgentLoop 的 DSH 原生事件为事实来源；`manifest.capabilities` 镜像官方但 `compatLevel` 保持 `L1`。
 - **Driver 方法实际签名**：`createAgent(ownerCtx, options)`、`resume(ownerCtx, options, context?)`、`createFromData(ownerCtx, data, options, context?)`，`context = { driverId, link? }`；handle 需包含 `agent`、`runtime`、`dispose()`，可带 `link`。
 - **Link 写入时序偏差**：Native 路径在官方 factory 完成 setup/enter/announce 并返回 handle 后追加 link（仍早于 Dock 向调用方 resolve），未在 `agent/created` 之前；外部 Scaffold 落地时应按 §8.1 理想顺序实现。
-- **`appendPluginRecord` 合规**：0.3.0-rc.5 运行时允许外部插件调用并已验证；DSH 仓库内注释限定 `packages/experimental/`，长期使用需持续关注升级策略。
+- **`appendPluginRecord` 合规**：0.3.0-rc.5 运行时允许外部插件调用并已验证；0.4.0-rc.1 源码仍导出同一 helper，需在升级后的真实 Profile 复验；DSH 仓库内注释限定 `packages/experimental/`，长期使用需持续关注升级策略。
 - **§8.1 创建序列中的外部 Scaffold**：M1 **未实现**；Native 路径委托官方 `AgentLoop.initializeAgent` 的既有顺序。M2.0 先实现并验证外部 Scaffold，再接入 Claude Driver。
 - **§6/§7 的 Host Tool Bridge、审批、提问、策略合成**：M1 仅对 Native 走官方原链路；对**外部 Driver** 的桥接实现属于 M2，不在 M1 宣称范围内。
 - **`driver.initialize`**：M1 校验允许但尚未调用；Driver 插件可通过 `ctx.agentRuntimeDock.registerDriver(driver)` 注册。

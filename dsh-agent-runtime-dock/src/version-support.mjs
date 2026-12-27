@@ -8,13 +8,13 @@
 
 import { parseSemver, satisfiesRange } from './protocol.mjs'
 
-export const DSH_COMPAT_RANGE = '>=0.3.0-rc.5 <0.4.0-0'
-export const DSH_TESTED_VERSIONS = Object.freeze(['0.3.0-rc.5'])
+export const DSH_COMPAT_RANGE = '>=0.4.0-rc.1 <0.5.0-0'
+export const DSH_TESTED_VERSIONS = Object.freeze(['0.4.0-rc.1'])
 
 export const DSH_VERSION_SUPPORT = Object.freeze({
   label: 'DSH Host',
   range: DSH_COMPAT_RANGE,
-  minVersion: '0.3.0-rc.5',
+  minVersion: '0.4.0-rc.1',
   testedVersions: DSH_TESTED_VERSIONS,
   verified: true,
 })

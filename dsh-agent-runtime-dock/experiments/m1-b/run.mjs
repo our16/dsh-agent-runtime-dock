@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { hasDshPackages, registerDshResolver, dshPackagesDir } from '../../test-support/dsh.mjs'
 
 if (!hasDshPackages()) {
-  console.error('DSH 0.3 packages not found; set DSH_NODE_MODULES')
+  console.error('DSH 0.4 packages not found; set DSH_NODE_MODULES')
   process.exit(2)
 }
 registerDshResolver()

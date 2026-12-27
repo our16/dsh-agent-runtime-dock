@@ -4,7 +4,7 @@ import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 
 const available = hasDshPackages()
 if (available) registerDshResolver()
-const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.3 packages not found' }, fn)
+const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.4 packages not found' }, fn)
 
 dshTest('OpenCode event adapter: native → canonical → DSH projection layers', async () => {
   const { mapOpenCodeEvent, OpenCodeEventAdapter, DshEventProjection, OPENCODE_RAW_RECORD_TYPE, OPENCODE_TOOL_RECORD_TYPE } = await import('../../src/drivers/opencode/event-adapter.mjs')

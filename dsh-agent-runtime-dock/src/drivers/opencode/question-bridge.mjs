@@ -103,6 +103,12 @@ export class OpenCodeQuestionBridge {
 
   _service() {
     if (this.userQuestions !== undefined) return this.userQuestions
+    if (this.ctx !== null && this.ctx !== undefined && typeof this.ctx.get === 'function') {
+      try {
+        const service = this.ctx.get('userQuestions')
+        if (service !== undefined && service !== null) return service
+      } catch { /* fall back to direct property access */ }
+    }
     try { return this.ctx?.userQuestions } catch { return undefined }
   }
 

@@ -16,7 +16,7 @@ export const RESOLVED_MODEL_VERSION = 1
 const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 /**
- * Endpoint defaults for DSH 0.3.0-rc.5 providers whose configurable-provider
+ * Endpoint defaults for DSH 0.4.0-rc.1 providers whose configurable-provider
  * directory omits `defaultBaseURL` (verified: `llm-deepseek` registers only
  * provider/displayName/settingsNs/settingsPath, while its resolver uses
  * `config.baseURL ?? $DEEPSEEK_BASE_URL ?? PUBLIC_BASE_URL`).
@@ -81,7 +81,7 @@ function reasoningEffortIds(modelInfo) {
   return ids.length > 0 ? ids : undefined
 }
 
-/** Host adapter over the real DSH 0.3 services, with no static DSH imports. */
+/** Host adapter over the real DSH 0.4 services, with no static DSH imports. */
 export class DshModelSource {
   constructor(ctx, options = {}) {
     this.ctx = ctx

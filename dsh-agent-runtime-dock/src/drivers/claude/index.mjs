@@ -1,6 +1,6 @@
 /**
  * Claude Driver public entry (M4-L1).
- * Requires the DSH 0.3 packages at import time; loaded by the Dock plugin
+ * Requires the DSH 0.4 packages at import time; loaded by the Dock plugin
  * after the host services are available.
  */
 export { createClaudeDriver, ClaudeDriver } from './driver.mjs'

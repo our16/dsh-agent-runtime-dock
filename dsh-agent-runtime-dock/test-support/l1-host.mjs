@@ -1,5 +1,5 @@
 /**
- * Shared real-DSH test host for the M1 L1 conformance suite.
+ * Shared real-DSH 0.4 test host for the M1 L1 conformance suite.
  * Not a test file itself (no *.test.mjs suffix).
  */
 
@@ -211,7 +211,7 @@ export function makeDelegatingDriver(nativeDriver, id = 'alias') {
         contractVersion: '^0.1.0',
         compatLevel: 'L1',
         capabilities: structuredClone(nativeDriver.manifest.capabilities),
-        runtime: { kind: `alias-${id}`, testedVersions: ['0.3.0-rc.5'] },
+        runtime: { kind: `alias-${id}`, testedVersions: ['0.4.0-rc.1'] },
       },
       async createAgent(ownerCtx, options) {
         calls.createAgent += 1

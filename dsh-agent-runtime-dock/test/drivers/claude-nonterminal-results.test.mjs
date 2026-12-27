@@ -200,3 +200,100 @@ dshTest('B2 steer: a queued-turn result keeps the DSH turn and query open until 
     await host.dispose()
   }
 })
+
+dshTest('B2 steer: consecutive priority-now pushes survive the intermediate error_during_execution queued result', async () => {
+  const finished = Promise.withResolvers()
+  const steers = []
+  const { host, sdk, dock } = await setupHost({
+    onPrompt: async (message, call) => {
+      if (message.priority !== 'now') return
+      steers.push(extractPromptText(message))
+      if (steers.length === 1) {
+        // First priority-now steer aborts the in-flight stream; Claude Code
+        // leaves the steered prompt queued and emits a success result with
+        // queued_turn_count 1 before re-initializing the stream.
+        call.pushResult({
+          result: '',
+          num_turns: 1,
+          stop_reason: 'tool_use',
+          terminal_reason: 'aborted_streaming',
+          queued_turn_count: 1,
+          result_index: 0,
+        })
+        call.pushInit()
+        return
+      }
+      // A second priority-now steer arrives while the CLI is between the
+      // aborted stream and the queued human prompt: it emits an intermediate
+      // error_during_execution result whose queued_turn_count is still 1 and
+      // whose origin is the human steer, then runs the queued prompt.
+      call.pushErrorResult({
+        errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null'],
+        stop_reason: null,
+        terminal_reason: 'aborted_streaming',
+        queued_turn_count: 1,
+        origin: { kind: 'human' },
+        result_index: 1,
+      })
+      call.streamText('AFTER_TWO_STEERS')
+      call.pushAssistant('AFTER_TWO_STEERS', { messageId: 'msg_after_two_steers' })
+      call.pushResult({
+        result: 'AFTER_TWO_STEERS',
+        num_turns: 2,
+        queued_turn_count: 0,
+        result_index: 2,
+      })
+      finished.resolve()
+    },
+    onCall: async (call) => {
+      await call.firstPrompt.promise
+      call.pushInit()
+      await finished.promise
+      if (!call.closed) call.end()
+    },
+  })
+  let handle
+  try {
+    handle = await createClaudeSession(host, dock, 'sess-claude-two-steers')
+    handle.agent.followup(host.userMessage('TWO_STEERS initial'))
+    assert.ok(await waitFor(() => sdk.calls.length === 1 && sdk.calls[0].prompts.length === 1))
+
+    const first = await handle.runtime.steer({ message: host.userMessage('FIRST_STEER'), deadlineMs: 2000 })
+    assert.equal(first.delivered, true)
+    assert.ok(await waitFor(() => sdk.calls[0].prompts.length === 2))
+    const second = await handle.runtime.steer({ message: host.userMessage('SECOND_STEER'), deadlineMs: 2000 })
+    assert.equal(second.delivered, true)
+    await handle.agent.whenIdle()
+
+    assert.equal(sdk.calls.length, 1, 'both steers stay inside the same SDK query')
+    assert.deepEqual(steers, ['FIRST_STEER', 'SECOND_STEER'])
+    const turnEnds = eventsOf(handle.agent, 'turn/end')
+    assert.equal(turnEnds.length, 1)
+    assert.deepEqual(turnEnds[0].data.reason, { kind: 'completed' })
+    const assistant = eventsOf(handle.agent, 'assistant/message')
+    assert.equal(assistant.length, 1)
+    assert.equal(
+      assistant[0].data.message.content.map((block) => block.type === 'text' ? block.text : block.type).join(''),
+      'AFTER_TWO_STEERS',
+    )
+    const lifecycle = eventsOf(handle.agent, CLAUDE_LIFECYCLE_RECORD_TYPE)
+    assert.equal(
+      lifecycle.filter((event) => event.data?.kind === 'turn.completed').length,
+      1,
+      'intermediate results must not close the DSH turn with an error',
+    )
+    const raw = eventsOf(handle.agent, CLAUDE_RAW_RECORD_TYPE)
+    const intermediate = raw.find((event) => {
+      if (event.data?.type !== 'result.error_during_execution') return false
+      try {
+        const data = JSON.parse(event.data.data)
+        return data.queued_turn_count === 1 && data.errors?.[0]?.includes('[ede_diagnostic]')
+      } catch { return false }
+    })
+    assert.ok(intermediate, 'the intermediate error result is retained as a diagnostic raw record')
+  } finally {
+    finished.resolve()
+    await handle?.dispose?.().catch(() => {})
+    await host.dispose()
+  }
+})

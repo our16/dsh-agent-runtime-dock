@@ -9,7 +9,7 @@ import { MODEL_BINDING_RECORD_TYPE, sessionModelBindingFromEvents } from '../../
 
 const available = hasDshPackages()
 if (available) registerDshResolver()
-const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.3 packages not found' }, fn)
+const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.4 packages not found' }, fn)
 
 const SECRET = 'sk-real-host-secret-abcdef'
 

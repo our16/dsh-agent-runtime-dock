@@ -1,4 +1,4 @@
-# dsh-agent-runtime-dock bundle patch (DSH 0.3).
+# dsh-agent-runtime-dock bundle patch (DSH 0.4).
 #
 # The official `agent-loop` row registers itself as the one AgentFactory via
 # ctx.agents.setFactory(). The Dock must own that single slot, so this bundle

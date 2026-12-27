@@ -4,7 +4,7 @@
 
 ## 1. 项目定位
 
-`dsh-agent-runtime-dock` 是 **DeepSeek Harness (DSH) 0.3** 的 Cordis 插件包：
+`dsh-agent-runtime-dock` 是 **DeepSeek Harness (DSH) 0.4** 的 Cordis 插件包：
 
 - 通过官方 `ctx.agents.setFactory()` 单一 Factory 槽位接管 Agent 创建/恢复。
 - 同一 DSH Session 可选择三种 Runtime/Driver：
@@ -48,8 +48,8 @@
 ## 3. 环境与常用命令
 
 - Node.js **>= 24**（已验证 DSH 内置 Node `24.22.3`）。
-- Host 版本门禁：`@deepseek-ai/dsh-agent-loop` 必须满足 `>=0.3.0-rc.5 <0.4.0-0`，范围外 fail-closed。
-- 真实 DSH 测试需要本机有从 Desktop `app.asar` 解包的 0.3 包；通过 `DSH_NODE_MODULES` 指定 `.../dsh/node_modules` 路径。没有时 DSH 相关测试应干净跳过，不能伪装通过。
+- Host 版本门禁：`@deepseek-ai/dsh-agent-loop` 必须满足 `>=0.4.0-rc.1 <0.5.0-0`，范围外 fail-closed。
+- 真实 DSH 测试需要本机有从 Desktop `app.asar` 解包的 0.4 包；通过 `DSH_NODE_MODULES` 指定 `.../dsh/node_modules` 路径。没有时 DSH 相关测试应干净跳过，不能伪装通过。
 - 本机没有全局 `npm`/`pnpm` 时，使用：
   - Node：`C:\Program Files\nodejs\node.exe` 或 `C:\Users\mongezheng\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
   - pnpm：DSH runtime 的 `dependencies\pnpm\bin\pnpm.cjs`
@@ -76,13 +76,13 @@ Set-Location dsh-agent-runtime-dock
 
 ## 4. 架构与硬性边界
 
-1. **单 Factory**：全仓库只有一个 `ctx.agents.setFactory(dock)`，只在 `src/plugin.mjs` 注册。`dock.mjs`、`native-driver.mjs` 不得自行调用 `setFactory` 或持有宿主 `ctx.agents`。
-2. **Dock 不感知 Native 特例**：`src/dock.mjs` 是 host-agnostic 核心，不 import DSH 包，不出现 `driverId === 'native'` 之类特判；所有 Driver 统一实现 `createAgent` / `resume` / `createFromData` / `dispose` 并返回标准 handle。
+1. **单 Factory**：全仓库只有一个 `ctx.agents.setFactory(dock)`，只在 `src/plugin.mjs` 注册。`dock.mjs`、`native-driver.mjs` 不得自行调用 `setFactory` 或持有宿主 `ctx.agents`。DSH 0.4 的宿主入口是 `dock.start(ownerCtx, request: AgentStartRequest)`（`request.kind: 'create' | 'resume' | 'data'`），由它映射到内部 Driver 契约；内部 Driver 契约仍为 `createAgent` / `resume` / `createFromData`。
+2. **Dock 不感知 Native 特例**：`src/dock.mjs` 是 host-agnostic 核心，不 import DSH 包，不出现 `driverId === 'native'` 之类特判；所有 Driver 统一实现 `createAgent` / `resume` / `createFromData` / `dispose` 并返回标准 handle。宿主 0.4 的 `AgentFactory` 只要求 `start(ownerCtx, request)`，由 `src/dock.mjs#start` 适配。
 3. **路由与 Link 唯一归属 Dock**：Driver 不直接写 Session Link、不直接选择 Driver；Link 以 DSH Session 日志中的最新 `plugin:agent-driver/session-link` 为准。
 4. **外部会话不跑第二套模型请求**：外部 Driver 使用 `ExternalAgentFacade`；`loopCtx` 中官方 AgentLoop 只为捕获 Factory，不承担外部会话推理。
 5. **模型与凭证单一来源**：模型/Provider/Endpoint/凭证只能来自 DSH Model Resolver / Adapter / Session Model Binding；禁止在 Driver 或 `queryOptions` 中写死或覆盖 model/effort/thinking/`ANTHROPIC_*` 等保留配置。凭证只能瞬时注入子进程环境，不得进入 argv、临时文件、日志、Link 或 binding 记录。
 6. **Fail-closed**：Host 版本不识别/超范围、模型不兼容、凭证不可用、Driver 版本未验证、能力不支持时必须显式报错并拒绝启动或拒绝请求，不能静默降级。
-7. **资源所有权**：谁打开 `SessionData` / 子进程 / MCP server，谁负责在所有失败路径关闭；`createFromData` 失败、handle 校验失败、重绑失败回滚都必须释放写句柄，避免 `SessionAlreadyOwnedError` 或孤立 Session。handle `dispose()` 必须幂等。
+7. **资源所有权**：谁打开 `SessionData` / 子进程 / MCP server，谁负责在所有失败路径关闭；`createFromData` 失败、handle 校验失败、重绑失败回滚都必须释放写句柄，避免 `SessionAlreadyOwnedError` 或孤立 Session。handle `dispose()` 必须幂等。DSH 0.4 下持久化恢复统一走 `ctx.agents.resume({ resumeSessionId })`；`createFromData` 只接受 `mode: 'create'`，`mode: 'restore'` 已由宿主移除。
 8. **不修改官方 DSH 包**：不修改解包目录、生产 DSH profile 的依赖源码或参考项目；通过公共契约和插件适配实现需求。
 9. **历史会话与空白会话**：只有尚未开始 turn 的空白会话允许切换 Driver；非空白/冷历史会话必须保持锁定，不能写入错误选择或破坏 persisted Link/Model Binding。
 

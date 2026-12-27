@@ -4,11 +4,11 @@
 
 [GitHub repository](https://github.com/our16/dsh-agent-runtime-dock) · [npm package](https://www.npmjs.com/package/dsh-agent-runtime-dock) · [MIT License](./LICENSE)
 
-> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.3.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK). Both external drivers are now **L2** (`tools.hostBridge: 'full'`, `tools.parallelCalls: false`); see the [1.5.2 acceptance report](./docs/1.5.2/acceptance-report.md) for current capabilities, limitations and verification.
+> External Agent Driver infrastructure for **DeepSeek Harness (DSH) 0.4.x**: the standard `StandardAgentDriver` base interface, the generic `ExternalAgentFacade`, the OpenCode Driver (official embedded `@opencode/sdk` 2.6.7), and the Claude Driver (official Claude Agent SDK). Both external drivers are now **L2** (`tools.hostBridge: 'full'`, `tools.parallelCalls: false`); see the [1.5.2 acceptance report](./docs/1.5.2/acceptance-report.md) for current capabilities, limitations and verification.
 
 ## Introduction
 
-DSH 0.3 has a **single `ctx.agents.setFactory()` slot** and an official `AgentLoop` that registers itself automatically. This project takes ownership of that slot through **Factory Capture** and routes each Session to exactly one Driver, so that:
+DSH 0.4 has a **single `ctx.agents.setFactory()` slot** and an official `AgentLoop` that registers itself automatically. This project takes ownership of that slot through **Factory Capture** and routes each Session to exactly one Driver, so that:
 
 - **Native Driver** keeps the official DSH loop behavior by proxying the captured factory (default, unchanged).
 - **External Drivers** let an external Runtime own its **native Agent Loop**, native session, tools and model requests: OpenCode 2.6.7 runs its own loop inside the official embedded `@opencode/sdk` host; Claude Code 2.1.358 runs through the official Claude Agent SDK (`query()` per DSH turn). `ClaudeDriver` and `OpenCodeDriver` both inherit the shared `StandardAgentDriver` base interface. DSH retains outer Session identity, durable event log and UI projections.
@@ -77,7 +77,7 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 ## Requirements
 
 - Node.js >= 24 (DSH bundled Node v24.22.3 verified)
-- DeepSeek Harness 0.3.0-rc.5 (peer runtime)
+- DeepSeek Harness 0.4.0-rc.1 (peer runtime)
 - OpenCode 2.6.7 (CLI/runtime detection for the OpenCode Driver; version-gated, fail-closed for other versions)
 - `@anthropic-ai/claude-agent-sdk@0.3.358` (bundled dependency of the Claude Driver; official SDK, local Claude Code auth)
 - `@opencode/sdk@2.6.7` (bundled dependency of the OpenCode Driver; official embedded OpenCode host)

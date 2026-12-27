@@ -13,7 +13,7 @@ import { makeCapabilities, makeDriver } from '../test-support/fixtures.mjs'
 
 const dshAvailable = hasDshPackages()
 if (dshAvailable) registerDshResolver()
-const dshTest = (name, fn) => test(name, { skip: dshAvailable ? false : 'DSH 0.3 packages not found (set DSH_NODE_MODULES)' }, fn)
+const dshTest = (name, fn) => test(name, { skip: dshAvailable ? false : 'DSH 0.4 packages not found (set DSH_NODE_MODULES)' }, fn)
 
 async function postSessionDriver(handler, sessionId, driverId) {
   const body = Buffer.from(JSON.stringify({ sessionId, driverId }))

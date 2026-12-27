@@ -15,7 +15,7 @@ const manifests = [
   (await import('../../../src/drivers/claude/capabilities.mjs')).claudeManifest(),
 ]
 const native = (await import('../../../src/native-driver.mjs')).createNativeDriver({
-  factory: { createAgent: async () => ({}), resume: async () => ({}), createFromData: async () => ({}) },
+  factory: { start: async () => ({}) },
 })
 manifests.push(native.manifest)
 const drivers = manifests.map((manifest) => ({ manifest }))

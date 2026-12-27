@@ -1,6 +1,6 @@
 # Agent Driver 事件映射标准表
 
-> **状态**：v1.1（2026-12-26），对齐 `dsh-agent-runtime-dock@1.4.0`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 补充 inbox 投影/事件、模型选择恢复语义、OpenCode 原生 callId 与 Host Tool 限制）。
+> **状态**：v1.1（2026-12-26），对齐 `dsh-agent-runtime-dock@1.4.0`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.4.0-rc.1`（1.4 补充 inbox 投影/事件、模型选择恢复语义、OpenCode 原生 callId 与 Host Tool 限制）。
 > **适用范围**：外部 Driver（Claude、OpenCode）原生事件 → Canonical Event → DSH Session 事件 / live 通知 / plugin 记录。
 > **配套文件**：`docs/protocol/agent-driver-interface.md`（Driver 标准设计接口定义）。
 > **实现来源**：`src/protocol.mjs`、`src/drivers/claude/event-adapter.mjs`、`src/drivers/opencode/event-adapter.mjs`、`src/runtime/external-agent-facade.mjs`、`docs/schemas/agent-events.d.ts`。
@@ -124,7 +124,7 @@ Facade 层的 inbox、model 与 live options 不属于 Layer 1–3 canonical 映
 
 - inbox 的 `inserted/claimed/discarded` 不是 canonical 事件，不经过 adapter 的 `seq`/校验；由 facade 的 `agentEvents` 分发。
 - 官方 `inbox` 投影与 facade 的 fold 必须一致；`restoreInterrupted()` 只在初始化时把 crash-orphaned claim 放回 `next-turn`，不自动开启 turn。
-- facade 不定义 `wake()`（rc.5 无该 API）。
+- facade 已实现 `wake()`（DSH 0.4 `Agent.wake()` 契约）。
 
 ---
 
@@ -266,10 +266,10 @@ Spike 结论：**GO（限定范围）**，详见 [opencode-callid.md](../1.4/spi
 
 ### 5.4 inbox 与模型选择的持久语义（1.4）
 
-- **inbox 持久化**：`ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold `agent/inbox/spliced`，与 DSH 0.3.0-rc.5 官方 `inboxProjectionDefinition` 等价（移植并注明来源）；维护 `queues.next-turn/next-step` 与 `claim.pending/interrupted`，必须与宿主已注册的 `inbox` 投影一致。
+- **inbox 持久化**：`ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold `agent/inbox/spliced`，与 DSH 0.4.0-rc.1 官方 `inboxProjectionDefinition` 等价（移植并注明来源）；维护 `queues.next-turn/next-step` 与 `claim.pending/interrupted`，必须与宿主已注册的 `inbox` 投影一致。
 - **命令/claim 语义**：`clear()` 先 `next-step` 后 `next-turn`；`append/prepend/replace/remove/splice` 采用标准数组归一化（负 start、clamp、截断）；重复 id 在写入前抛 `INBOX_MESSAGE_DUPLICATE`，不写日志；非法/越界持久 splice 在 fold 抛 `invalid persisted inbox splice at session seq N`。`replace`/`splice` 先发 `agent/inbox/discarded` 再发 `agent/inbox/inserted`。
 - **claim 状态机**：`step/start` 清空 `claim.pending`；`turn/end(interrupted)` 将 pending 移入 `claim.interrupted`，其它结束原因清空；`session/end-seed` 仅在 `inherited:true` 时清空 claim。facade 初始化（Session announce 后）调用 `restoreInterrupted()` 把 crash-orphaned claim 放回 `next-turn` 头部（追加 splice + inserted）。
-- **跨重启/释放**：idle 时写入的 nextTurn/nextStep 在 dispose/reopen 后保留，恢复不自动开 turn（需新 wake）；facade `dispose()` 保留持久 inbox；`cancel({kind:'disposed'})` 默认清空（`keepInbox:true` 保留）。`cancel()`（非 disposed）默认先清 `next-step` 再清 `next-turn` 并 emit discarded；`keepInbox:true` 保留；idle 时仍默认清空 pending inbox（官方 rc.5 语义），但不 abort、不武装后续活动。
+- **跨重启/释放**：idle 时写入的 nextTurn/nextStep 在 dispose/reopen 后保留，恢复不自动开 turn（需新 wake）；facade `dispose()` 保留持久 inbox；`cancel({kind:'disposed'})` 默认清空（`keepInbox:true` 保留）。`cancel()`（非 disposed）默认先清 `next-step` 再清 `next-turn` 并 emit discarded；`keepInbox:true` 保留；idle 时仍默认清空 pending inbox（官方 0.4 语义），但不 abort、不武装后续活动。
 - **模型选择恢复（O1）**：`model/selection` 只表达用户意图；恢复/重启以最新成功提交的 Model Binding 为唯一初始选择，历史未提交/失败记录不重放；同进程 live selection 保留并可重试；`current()` 不读 `request/header` 或 DSH 默认模型。`runtime.snapshot()` 的 `ignoredPendingSelection:true` 为只读诊断，不新增事件、不改写日志。
 - **诊断与 UI**：`resolveForSession` 的 `credentialRefresh`（`refreshed|skipped|unavailable`）为只读返回值，不写入 Binding/Link；UI API 错误 `hint` / `details.hint` 属于 HTTP 错误响应，不进入 Session Log 或事件流。
 

@@ -1,7 +1,7 @@
 /**
  * DSH Agent Driver Contract v0.1 — pure protocol helpers (M0).
  *
- * No DSH package is imported here. The rules mirror the 0.3.0-rc.5 host
+ * No DSH package is imported here. The rules mirror the 0.4.0-rc.1 host
  * contracts documented in docs/00-joint-audit-report.md and
  * docs/01-agent-driver-contract.md.
  */

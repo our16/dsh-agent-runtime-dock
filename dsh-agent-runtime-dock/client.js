@@ -1,7 +1,7 @@
 /**
  * Native DSH UI half of dsh-agent-runtime-dock.
  *
- * DSH 0.3 executes package client entries as classic scripts in the page
+ * DSH 0.4 executes package client entries as classic scripts in the page
  * realm; the module must register through window.__ModuleLoader__.load with
  * an id equal to the package name. This file must contain no top-level ESM
  * import/export statements.
@@ -48,7 +48,7 @@ window.__ModuleLoader__.load({
     const REBIND_ISSUE_STORAGE_KEY = 'dsh-agent-runtime-dock:rebind-issue'
 
     /**
-     * Projection-store preservation for our blank-session rebind (DSH 0.3.0-rc.5).
+     * Projection-store preservation for our blank-session rebind (DSH 0.3/0.4 client internals; 0.4 changed removal to discardRemovedProjections — verify on a real 0.4 host).
      *
      * DSH deletes a Session's projection store in `SessionManager.handleSessionRemoved`
      * while the cached Session, ModelDirectory and other `useProjection` faces keep

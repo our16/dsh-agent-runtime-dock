@@ -4,11 +4,11 @@
 
 [GitHub 仓库](https://github.com/our16/dsh-agent-runtime-dock) · [npm 包](https://www.npmjs.com/package/dsh-agent-runtime-dock) · [MIT 许可证](./LICENSE)
 
-> **DeepSeek Harness (DSH) 0.3.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [1.5.2 验收报告](./docs/1.5.2/acceptance-report.md)。
+> **DeepSeek Harness (DSH) 0.4.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [1.5.2 验收报告](./docs/1.5.2/acceptance-report.md)。
 
 ## 项目简介
 
-DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop` 会在启动时自动注册。本项目通过 **Factory Capture** 接管该槽位，按 Session 将输入路由到唯一 Driver，从而实现：
+DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop` 会在启动时自动注册。本项目通过 **Factory Capture** 接管该槽位，按 Session 将输入路由到唯一 Driver，从而实现：
 
 - **Native Driver**：代理捕获到的官方 factory，完整保留 DSH 原生 Loop 行为（默认，不受影响）。
 - **外部 Driver**：让外部 Runtime 拥有自己的**原生 Agent Loop**、原生会话、工具与模型请求：OpenCode 2.6.7 运行在官方嵌入式 `@opencode/sdk` 宿主中；Claude Code 2.1.358 通过官方 Claude Agent SDK（每 DSH turn 一次 `query()`）运行。`ClaudeDriver` 与 `OpenCodeDriver` 共同继承标准 `StandardAgentDriver` 基础接口。DSH 保留外层 Session 身份、持久化事件日志与 UI 投影。
@@ -77,7 +77,7 @@ DSH 0.3 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 ## 环境要求
 
 - Node.js >= 24（已用 DSH 自带 Node v24.22.3 验证）
-- DeepSeek Harness 0.3.0-rc.5（peer 宿主）
+- DeepSeek Harness 0.4.0-rc.1（peer 宿主）
 - OpenCode 2.6.7（OpenCode Driver 的 CLI 版本探测与门禁，其他版本 fail-closed）
 - `@anthropic-ai/claude-agent-sdk@0.3.358`（Claude Driver 的官方 SDK 依赖；使用本机 Claude Code 认证）
 - `@opencode/sdk@2.6.7`（OpenCode Driver 的官方嵌入式 SDK 依赖）

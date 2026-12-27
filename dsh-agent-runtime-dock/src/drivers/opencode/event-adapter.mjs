@@ -3,7 +3,7 @@
  *
  * Layer 1 (`mapOpenCodeEvent`) is pure and preserves original native payloads.
  * Layer 2 uses `normalizeCanonicalEvent` for contract-compliant envelopes.
- * Layer 3 (`DshEventProjection`) writes only DSH 0.3 known event types and
+ * Layer 3 (`DshEventProjection`) writes only DSH 0.4 known event types and
  * ignorable `plugin:` records; unknown native events never forge a DSH type.
  */
 

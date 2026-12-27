@@ -1,6 +1,6 @@
 /**
  * OpenCode Driver public entry (M3-B1).
- * Requires the DSH 0.3 packages at import time; loaded by the Dock plugin
+ * Requires the DSH 0.4 packages at import time; loaded by the Dock plugin
  * after the host services are available.
  */
 export { createOpenCodeDriver, OpenCodeDriver } from './driver.mjs'

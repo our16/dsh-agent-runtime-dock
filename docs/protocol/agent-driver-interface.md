@@ -1,6 +1,6 @@
 # Agent Driver 标准设计接口定义
 
-> **状态**：v1.3（2026-12-27），对齐 `dsh-agent-runtime-dock@1.5.2`、`CONTRACT_VERSION = 0.1.0` 与宿主基准 DSH `0.3.0-rc.5`（1.4 恢复语义、Binding-first、Facade 官方契约、OpenCode effort/复用/callId 与能力矩阵已同步）。
+> **状态**：v1.4（2026-12-27），对齐 `dsh-agent-runtime-dock` 的 DSH `0.4.0-rc.1` 适配（宿主 `AgentFactory.start`、`Agent.wake()`、`enter/announce`、恢复入口统一为 `resume`；内部 Driver 契约 v0.1 不变）。
 > **适用范围**：所有接入 DSH（DeepSeek Harness）的外部 Runtime Driver（当前为 Claude、OpenCode；Native 由 Dock 路由到官方 AgentLoop Factory）。
 > **配套文件**：`docs/protocol/agent-event-mapping.md`（事件映射标准表）。
 > **相关来源**：`docs/10-standard-agent-driver-interface.md`、`docs/schemas/agent-driver.d.ts`、`docs/schemas/agent-events.d.ts`、`src/drivers/standard-driver.mjs`、`src/runtime/external-agent-facade.mjs`、`src/protocol.mjs`。
@@ -154,7 +154,7 @@ class StandardAgentDriver implements AgentDriver {
 |---|---|---|---|---|
 | `createAgent(ownerCtx, options)` | Dock `create()`；Driver 已由 sessionDrivers/default 选定 | `sessionId`、`meta`、`agentOptions`、`signal`、可选 `setup` | `handle`（`agent`/`runtime`/`link`/`dispose`） | 失败 MUST 关闭已打开 `SessionData`、原生会话/SDK 宿主/临时目录；不得写入 Link；错误保留原始 `cause` 与稳定 code |
 | `resume(ownerCtx, options, context)` | Dock `resume()`；`context.link` 为 Dock 读取并验证过的历史 Link | `resumeSessionId`、`link`、`signal`、`agentOptions`、可选 `setup` | `handle`；同进程 live/attach 可复用现有 facade；否则从持久状态恢复 | Link 缺失/不匹配（`driverId`/`runtimeKind`/`sessionId`）MUST 抛出 `DRIVER_LINK_MISMATCH` / `DRIVER_RESUME_FAILED`；失败关闭新打开的 `SessionData` 与原生资源；不得破坏已持久 Link/Binding |
-| `createFromData(ownerCtx, data, options, context)` | Dock `createFromData()`，用于空白会话 rebind / restore | 已打开的 `SessionData`、`options.mode`（`create` 或 `restore`）、`context.link` | `handle`；restore 时恢复同一原生会话，create 时按 data header 新建 | 失败 MUST 释放/关闭 `data`（或交由 Dock 防御性关闭），不得留下 `SessionAlreadyOwnedError` 或孤立 Session；若 live reattach 返回既有 handle，必须关闭多余的 `data` 句柄 |
+| `createFromData(ownerCtx, data, options, context)` | Dock `createFromData()`，宿主 0.4 仅经 `kind:'data'` 传 create；restore 走 `resume` | 已打开的 `SessionData`、`options.mode`（宿主路径固定 `create`；Driver 内部测试可保留 `restore`）、`context.link` | `handle`；restore 时恢复同一原生会话，create 时按 data header 新建 | 失败 MUST 释放/关闭 `data`（或交由 Dock 防御性关闭），不得留下 `SessionAlreadyOwnedError` 或孤立 Session；若 live reattach 返回既有 handle，必须关闭多余的 `data` 句柄 |
 | `dispose()` | 插件卸载 / Dock 释放 | — | `Promise<void>` | MUST 幂等；停止并释放全部 active/detached 会话、SDK 宿主、子进程、MCP、临时目录；单个会话清理失败不得阻断其他会话释放 |
 | `inspect()` | 测试/诊断 | — | `{ activeSessions, driverId, runtimeId, sessions?, detachedSessions? }` | 非稳定契约；不得包含 secret |
 
@@ -326,7 +326,7 @@ interface Inbox {
 | `followup(message)` | 一项一条普通 turn；idle 时开启新 turn，running 时 `next-turn` FIFO 排队，turn 完成后按序消费 |
 | `steer(message)` | running 时经 `runtime.steer` 在最近 step 边界消费；idle 时作为 primary 经 `runtime.send` 开启 turn；外部 Runtime 无 `runtime.steer` 时抛 `DriverCapabilityUnsupportedError`（`details.capability='lifecycle.steer'`），不静默改写 |
 | `inject(message)` | running 时经 `runtime.inject` 在下一 step 边界消费；idle 时留在 `next-step` 等待后续 wake，不自行开 turn；无 `runtime.inject` 时显式抛错（`lifecycle.inject`） |
-| `cancel(cause, options)` | 已 dispose 后直接返回；`cause.kind==='disposed'` 走 dispose；默认（`keepInbox!==true`）先清 `next-step` 再清 `next-turn` 并 emit discarded，`keepInbox:true` 保留；**idle 时仍默认清空 pending inbox（官方 rc.5 语义），但不 abort、不武装后续活动**；活跃时第一个 cause 生效，abort 当前 turn/maintenance（running 调 `runtime.cancel` fire-and-forget；maintenance 只 abort signal）；队列写入失败仍中止活动并同步抛错；不武装后续任务 |
+| `cancel(cause, options)` | 已 dispose 后直接返回；`cause.kind==='disposed'` 走 dispose；默认（`keepInbox!==true`）先清 `next-step` 再清 `next-turn` 并 emit discarded，`keepInbox:true` 保留；**idle 时仍默认清空 pending inbox（官方 0.4 语义），但不 abort、不武装后续活动**；活跃时第一个 cause 生效，abort 当前 turn/maintenance（running 调 `runtime.cancel` fire-and-forget；maintenance 只 abort signal）；队列写入失败仍中止活动并同步抛错；不武装后续任务 |
 | `whenIdle()` | 循环等待当前活动稳定，覆盖 turn、消费中队列、maintenance 及其后因 wake 开启的新 turn；从不 reject，不代表某条消息成功结算 |
 | `runMaintenance(task)` | 仅 phase 真正 idle 且未 disposed 时同步认领；running/maintenance/disposed 同步抛 `AgentBusyError`（`code='AGENT_BUSY'`）；任务收到 `AbortSignal`，`cancel()` 对当前维护生效一次（不武装后续），dispose 以 disposed cause abort；期间公开 `status` 保持 `'idle'`；新唤醒输入留在 inbox 并 latch，任务后若有 pending 则进入 turn；`whenIdle()` 跟踪维护与后续唤醒工作；任务结果/拒绝原样保留 |
 | `dispose()` | 幂等；置 disposed、abort 活动/维护、`runtime.dispose()`、等待 `whenIdle()`、清理内存状态；scope/`SessionData` 由 teardown 释放；facade `dispose()` 保留持久 inbox（`cancel({kind:'disposed'})` 默认清空，`keepInbox:true` 保留）；`agent/disposed` 由 registry 发出 |
@@ -349,7 +349,7 @@ interface Inbox {
 
 **inbox（O3）**：
 
-- `ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold `agent/inbox/spliced`；折叠逻辑与 DSH 0.3.0-rc.5 `@deepseek-ai/dsh-agent-loop/src/inbox.ts` 的 `inboxProjectionDefinition` 等价（移植并注明来源），维护 `queues.next-turn/next-step` 与 `claim.pending/interrupted`；与宿主已注册的官方 `inbox` 投影结果一致。只写已知 `agent/inbox/spliced`，不新增持久事件类型。
+- `ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold `agent/inbox/spliced`；折叠逻辑与 DSH 0.4.0-rc.1 `@deepseek-ai/dsh-agent-loop/src/inbox.ts` 的 `inboxProjectionDefinition` 等价（移植并注明来源），维护 `queues.next-turn/next-step` 与 `claim.pending/interrupted`；与宿主已注册的官方 `inbox` 投影结果一致。只写已知 `agent/inbox/spliced`，不新增持久事件类型。
 - 命令层语义：`clear()` 先清 `next-step` 再清 `next-turn`；`append/prepend/replace/remove/splice` 按标准数组语义归一化（负 start、clamp、截断）；重复 id 在写入前抛 `INBOX_MESSAGE_DUPLICATE`；持久日志中的非法/越界 splice 在 fold 时抛错（`invalid persisted inbox splice at session seq N`）。
 - 事件语义：插入逐消息 `agent/inbox/inserted`；删除/替换/clear/cancel 逐消息 `agent/inbox/discarded`；消费 `agent/inbox/claimed`（`{ message, turn }`）。`replace`/`splice` 先 discarded 旧消息再 inserted 新消息。claim 发生在 `runtime.send` 之前，`turn` = 此前 `turn/start` 数 + 1（不重复写 `turn/start`）；turn 内成功交付的 steer/inject 随后 claim。
 - claim 状态：`step/start` 清除 `claim.pending`；`turn/end(interrupted)` 将 `claim.pending` 移入 `claim.interrupted`，其它结束原因清空；`session/end-seed` 仅在 `inherited:true` 时清空 claim。facade 在 Session announce 后调用 `restoreInterrupted()` 将 crash-orphaned claim 放回 `next-turn` 头部（追加 splice + inserted）。
@@ -559,7 +559,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 |---|---|---|
 | 标准基类 `StandardAgentDriver` / `StandardDriverRuntime` | 已实现 | `src/drivers/standard-driver.mjs`；manifest 校验与四方法 SPI 强制检查 |
 | Claude/OpenCode 继承标准基类 | 已实现 | `ClaudeDriver`、`OpenCodeDriver` 继承 `StandardAgentDriver`；会话 Runtime 继承 `StandardDriverRuntime` |
-| 官方 Agent 公开表面（O3） | 已实现 | `ExternalAgentFacade` + `ExternalDurableInbox`：`model`、只读实时 `options`、持久 `inbox`、`status`/`ctx`、事件、send/followup/steer/inject、`cancel`/`whenIdle`/`runMaintenance`、`dispose`；rc.5 不定义 `wake()`；测试 `test/drivers/external-agent-facade*.test.mjs` |
+| 官方 Agent 公开表面（O3） | 已实现 | `ExternalAgentFacade` + `ExternalDurableInbox`：`model`、只读实时 `options`、持久 `inbox`、`status`/`ctx`、事件、send/followup/steer/inject、`cancel`/`whenIdle`/`runMaintenance`、`dispose`、`wake()`；测试 `test/drivers/external-agent-facade*.test.mjs` |
 | inbox / maintenance / live options | 已实现 | durable inbox 与宿主官方 `inbox` 投影一致、跨重启保留、`restoreInterrupted`；`AgentBusyError` / `AGENT_BUSY`；只读实时 `options` Proxy；Claude/OpenCode `lifecycle.maintenance: true` |
 | 恢复语义与 Binding-first（O1/O2） | 已实现 | `ClaudeModelSelectionController` / `OpenCodeModelSelectionController`：`current()` = 本进程 live selection → 最新成功 Binding，恢复忽略历史未提交/失败选择；`ModelBindingService.resolveForSession` best-effort 当前配置、仅同模型身份 + `secretRef` 变化时刷新凭证引用、返回 `credentialRefresh`；`ignoredPendingSelection` 诊断；测试 `model-selection-controller.test.mjs`、`claude-model-recovery.test.mjs`、`opencode-model-recovery.test.mjs` |
 | 共享模型切换事务（O4） | 已实现 | `src/management/model-switch.mjs`：`previewModelSwitch` / `resolveModelSwitchCredential` / `commitModelSwitch` / `summarizeModelBinding`；Claude/OpenCode 创建预检与切换统一委托；失败保留 `details.causeCode = MODEL_*`；测试 `test/management/model-switch.test.mjs` 与两 Driver 失败注入 |
@@ -585,7 +585,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 4. **O5 多模型复用**：仅限同 provider/endpoint/凭证/package（协议）、secret 指纹与 limit 一致且目标 model/variant 已预置在当前宿主目录；跨 provider/未预置模型/协议或凭证变化仍重建宿主。目录依赖 DSH `llm.listModels`（1.5s/64 上限；不可用/超时则仅当前模型并回退重建）；多会话并发切换未额外压测。
 5. **O6 effort**：OpenCode 开放模型 `metadata.reasoningEfforts` 声明的 effort（如 `low/medium/high`；无 metadata 回退已实测的 `low/high/max`）；`off` 或缺省目录之外的值 fail-closed；`medium` 已由本地 mock LLM 验证请求体，真实上游接受度未付费验证。
 6. **OpenCode Host Tool callId**：MCP `tools/call` 无原生 callId，`dshCallId ↔ ocCallId` 仍不可关联（`ocCallId:null` / `ocCallIdBinding:'unavailable'`）；`callIdCorrelation:true` 仅限原生工具/原生审批。
-7. **`wake()`**：rc.5 宿主无该 API；facade 不定义、不伪造。
+7. **`wake()`**：按 DSH 0.4 `Agent.wake()` 契约实现（空队列/已 disposed no-op；维护或 aborted 活动 latch；空闲有 pending 时启动 driver）。
 8. **O8 GC**：启动 GC 不会自动删除历史生产残留目录；受控 `cleanupSessionState` 尚未接入 DSH 会话删除事件（当前作为导出 API 显式使用）；`node:test` 下默认关闭启动 GC，需隔离 `gc.tempRoot` 显式启用；空 state 目录仅在不被 DSH Session/live handle 引用时删除。
 9. **兼容等级**：Claude L2、OpenCode L2；未做 L3 认证（需 native 全量能力与 L3 一致性套件）。
 10. **facade inbox 恢复语义**：steer/inject 的投递模式是进程内元数据；重启后恢复的 parked next-step 中，带客户端 `rpcId` 的用户 steer 会被取消（durable discarded，不唤醒、不注入后续 turn），其它系统/显式 inject 项在非自身 primary 的 turn 中仍按 inject 交付；同一进程内新的唤醒 turn 会先丢弃之前残留的 steer-mode next-step，防止旧任务在后续 turn 自动复活；next-step 就绪判断依赖 `runtime.snapshot()`：提供 `activeTurnId` 时须等于当前 turn（同时提供 `queryActive` 时须非 `false`），未提供这两个字段的 fake 视为就绪；最多等待 10s。
@@ -609,7 +609,7 @@ Native、Claude、OpenCode 使用同一组契约测试；无法真实运行的 R
 ### 11.4 1.5.x 增量
 
 - Claude 模型适配器将 `opencode-go` 官方网关端点（`opencode.ai/inference/go/*`）映射到 OpenCode Go 的 Anthropic Messages 网关（`https://opencode.ai/inference/go/anthropic`），模型/参数/凭证引用与 Binding 快照仍来自 DSH；网关 env 使用 `ANTHROPIC_AUTH_TOKEN` 与 Go 模型别名。自定义非 Go endpoint 与其他 provider 仍 `CHECK_ENDPOINT` fail-closed（`test/drivers/claude-opencode-go-e2e.test.mjs`、`test/management/model.test.mjs`）。
-- 1.5.1 起驱动切换不再整页重载：客户端仅在插件 rebind 触发的 Session 移除时保留 per-session projection store（特征检测 DSH rc.5 `sessions.manager.projectionStores` / `handleSessionRemoved`），重建后既有 projection face 原地更新；内部结构不符时回退到整页重载 + `sessionStorage` 错误提示恢复。host 回滚错误保留 `details.sessionRecreated`（`test/client-icons.test.mjs`）。
+- 1.5.1 起驱动切换不再整页重载：客户端仅在插件 rebind 触发的 Session 移除时保留 per-session projection store（特征检测 DSH 客户端 `sessions.manager.projectionStores` / `handleSessionRemoved`；0.4 改为 `discardRemovedProjections`，需实机回归），重建后既有 projection face 原地更新；内部结构不符时回退到整页重载 + `sessionStorage` 错误提示恢复。host 回滚错误保留 `details.sessionRecreated`（`test/client-icons.test.mjs`）。
 - 1.5.1 起插件启动后约 800 ms 后台预热 `@opencode/sdk` 动态导入（仅模块；`node:test` 默认关闭，`openCode.prewarm` / `openCode.prewarmDelayMs` 可配置）；`loadOpenCodeSdk()` 失败可重试。隔离实测首次 `native → opencode` 2885 ms → 602 ms，热切换 246–290 ms。
 - core 选择器图标：dsh=DeepSeek 蓝鲸 `#4D6BFE`、claude=`#D97757`、opencode=`currentColor`；`client.js` 内联，无运行时网络。
 - 1.5.2：Claude 非终止 result（`task-notification`、成功且 `queued_turn_count > 0`）不关闭 turn/query，保留为 `driver.raw`；同一 `message.id` 的流式 `assistant` 事件归并为一个 step/消息（`test/drivers/claude-nonterminal-results.test.mjs`、`claude-tool-display.test.mjs`）。OpenCode 最近检测 5 分钟复用（配置/可执行文件变化失效）、空白会话 rebind 延迟 Host Tool Bridge 启动并在首个 `send()` 等待、客户端首次 `/state` 后台预热检测、启动 GC 仅扫描 `dsh-runtime-launch-*`（`test/management/runtime-detection-cache.test.mjs`、`test/drivers/opencode-piai-e2e.test.mjs`、`test/management/state-gc.test.mjs`）。

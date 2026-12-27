@@ -4,7 +4,7 @@ import { hasDshPackages, registerDshResolver } from '../../test-support/dsh.mjs'
 
 const available = hasDshPackages()
 if (available) registerDshResolver()
-const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.3 packages not found' }, fn)
+const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.4 packages not found' }, fn)
 
 dshTest('OpenCode alignment: reasoning, text, tool cards, questions and raw filtering share Claude-equivalent DSH projection', async () => {
   const {

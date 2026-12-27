@@ -10,6 +10,10 @@
  * `resume(ownerCtx, options)` / `createFromData(ownerCtx, data, options)` /
  * `dispose()` surface, and all routing, binding and link persistence happens
  * here for every driver equally.
+ *
+ * The Dock itself is installed on the DSH 0.4 host `ctx.agents.setFactory`
+ * slot through `start(ownerCtx, request)`, which maps the host's
+ * `AgentStartRequest` union onto those internal driver methods.
  */
 
 import { DriverRegistry } from './registry.mjs'
@@ -256,6 +260,56 @@ export class AgentRuntimeDock {
         disposePromise ??= Promise.resolve().then(() => handle.dispose())
         return disposePromise
       },
+    }
+  }
+
+  /**
+   * DSH 0.4 AgentFactory entry point: the plugin registers this object as the
+   * host registry's single factory, and the registry calls
+   * `start(ownerCtx, request)`. `request.kind` is `'create'`, `'resume'` or
+   * `'data'`.
+   */
+  async start(ownerCtx, request) {
+    if (request === null || typeof request !== 'object' || Array.isArray(request)) {
+      throw new TypeError('start() requires an AgentStartRequest object')
+    }
+    switch (request.kind) {
+      case 'create': {
+        if (typeof request.sessionId !== 'string' || request.sessionId.length === 0) {
+          throw new TypeError('start({ kind: "create" }) requires sessionId')
+        }
+        return this.createAgent(ownerCtx, {
+          sessionId: request.sessionId,
+          ...(request.meta === undefined ? {} : { meta: request.meta }),
+          ...(request.agentOptions === undefined ? {} : { agentOptions: request.agentOptions }),
+          ...(request.setup === undefined ? {} : { setup: request.setup }),
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        })
+      }
+      case 'resume': {
+        if (typeof request.sessionId !== 'string' || request.sessionId.length === 0) {
+          throw new TypeError('start({ kind: "resume" }) requires sessionId')
+        }
+        return this.resume(ownerCtx, {
+          resumeSessionId: request.sessionId,
+          ...(request.agentOptions === undefined ? {} : { agentOptions: request.agentOptions }),
+          ...(request.setup === undefined ? {} : { setup: request.setup }),
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        })
+      }
+      case 'data': {
+        if (request.data === null || typeof request.data !== 'object') {
+          throw new TypeError('start({ kind: "data" }) requires data')
+        }
+        return this.createFromData(ownerCtx, request.data, {
+          mode: 'create',
+          ...(request.agentOptions === undefined ? {} : { agentOptions: request.agentOptions }),
+          ...(request.setup === undefined ? {} : { setup: request.setup }),
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        })
+      }
+      default:
+        throw new TypeError(`start() received unsupported request kind: ${String(request.kind)}`)
     }
   }
 

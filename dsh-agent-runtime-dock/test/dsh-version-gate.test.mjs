@@ -20,11 +20,11 @@ function writePackage(dir, manifest) {
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(manifest))
 }
 
-test('DSH compatibility range: accepts 0.3.x and rejects older, newer, and 0.4 prereleases', () => {
-  for (const version of ['0.3.0-rc.5', '0.3.0-rc.6', '0.3.0', '0.3.1-rc.1', '0.3.9']) {
+test('DSH compatibility range: accepts 0.4.x and rejects 0.3, older, and 0.5 prereleases', () => {
+  for (const version of ['0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-rc.1', '0.4.9']) {
     assert.equal(satisfiesRange(version, DSH_COMPAT_RANGE), true, version)
   }
-  for (const version of ['0.2.9', '0.3.0-rc.4', '0.4.0-0', '0.4.0-rc.1', '0.4.0', '1.0.0']) {
+  for (const version of ['0.2.9', '0.3.0-rc.5', '0.3.0', '0.3.9', '0.4.0-0', '0.4.0-alpha.3', '0.5.0-0', '0.5.0', '1.0.0']) {
     assert.equal(satisfiesRange(version, DSH_COMPAT_RANGE), false, version)
   }
 })
@@ -41,18 +41,19 @@ test('package metadata declares the same DSH compatibility range', () => {
 })
 
 test('assertDshHostCompatible accepts in-range versions and fails closed otherwise', () => {
-  assert.equal(inspectDshCompatibility({ hostVersion: '0.3.0' }).compatible, true)
+  assert.equal(inspectDshCompatibility({ hostVersion: '0.4.0-rc.1' }).compatible, true)
+  assert.equal(inspectDshCompatibility({ hostVersion: '0.4.0' }).compatible, true)
 
-  const outOfRange = inspectDshCompatibility({ hostVersion: '0.4.0-rc.1' })
+  const outOfRange = inspectDshCompatibility({ hostVersion: '0.3.0-rc.5' })
   assert.equal(outOfRange.compatible, false)
   assert.equal(outOfRange.reason, 'out-of-range')
 
   assert.throws(
-    () => assertDshHostCompatible({ hostVersion: '0.4.0-rc.1' }),
+    () => assertDshHostCompatible({ hostVersion: '0.5.0' }),
     (error) =>
       error instanceof DshHostVersionError &&
       error.code === 'DSH_VERSION_UNSUPPORTED' &&
-      error.details.hostVersion === '0.4.0-rc.1' &&
+      error.details.hostVersion === '0.5.0' &&
       error.details.range === DSH_COMPAT_RANGE,
   )
 
@@ -122,7 +123,7 @@ test('plugin apply is rejected before loading any DSH-dependent code when the ho
   try {
     const installDir = path.join(root, 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh')
     const packageDir = path.join(path.dirname(installDir), 'dsh-agent-loop')
-    writePackage(packageDir, { name: DSH_CORE_PACKAGE, version: '0.4.0' })
+    writePackage(packageDir, { name: DSH_CORE_PACKAGE, version: '0.3.0-rc.5' })
 
     const indexUrl = pathToFileURL(fileURLToPath(new URL('../src/index.mjs', import.meta.url))).href
     const script = `
@@ -150,8 +151,8 @@ test('plugin apply is rejected before loading any DSH-dependent code when the ho
     assert.equal(payload.loaded, false)
     assert.equal(payload.code, 'DSH_VERSION_UNSUPPORTED')
     assert.deepEqual(payload.calls, [])
-    assert.match(payload.message, /0\.4\.0/)
-    assert.match(payload.message, />=0\.3\.0-rc\.5 <0\.4\.0-0/)
+    assert.match(payload.message, /0\.3\.0-rc\.5/)
+    assert.match(payload.message, />=0\.4\.0-rc\.1 <0\.5\.0-0/)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }

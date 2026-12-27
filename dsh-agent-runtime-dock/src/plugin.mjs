@@ -1,5 +1,5 @@
 /**
- * DSH 0.3 Cordis plugin entry for the Agent Runtime Dock (M1).
+ * DSH 0.4 Cordis plugin entry for the Agent Runtime Dock (M1).
  *
  * Lifecycle:
  *   1. Capture the official AgentLoop factory through an isolated facade.
@@ -220,7 +220,6 @@ export async function apply(ctx, config = {}) {
         // data.flush() again here re-appends the same batch and triggers an
         // append-seq mismatch (expected N+2, got N). Do not flush manually.
         await ctx.agents.createFromData(data, {
-          mode: 'create',
           agentOptions: record.agentOptions,
           setup: record.setup,
         })
@@ -241,7 +240,6 @@ export async function apply(ctx, config = {}) {
         try {
           const retry = await ctx.sessionData.open(sessionId, { mode: 'write' })
           await ctx.agents.createFromData(retry, {
-            mode: 'create',
             agentOptions: record.agentOptions,
             setup: record.setup,
           })

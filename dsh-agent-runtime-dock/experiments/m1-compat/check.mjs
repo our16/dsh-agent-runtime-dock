@@ -82,10 +82,9 @@ export function checkTree(packagesRoot, label) {
 
   add('dsh-agent-loop:presents', agentLoop.length > 0, versionOf('@deepseek-ai/dsh-agent-loop'))
   add('dsh-agent-loop:registers-factory-through-effect', /ctx\.effect\(\(\)\s*=>\s*ctx\.agents\.setFactory\(/.test(agentLoop))
-  add('dsh-agent-loop:implements-createAgent', /createAgent\s*\(/.test(agentLoop))
-  add('dsh-agent-loop:implements-resume', /\bresume\s*\(/.test(agentLoop))
-  add('dsh-agent-loop:implements-createFromData', /createFromData\s*\(/.test(agentLoop))
+  add('dsh-agent-loop:implements-start', /\bstart\s*[:(]\s*\(?\s*ownerCtx/.test(agentLoop))
   add('dsh-agent-loop:injects-sessionData', /sessionData/.test(agentLoop))
+  add('dsh-agent:factory-start', /\bstart\s*[:(]\s*\(?\s*ownerCtx/.test(agent))
   add('dsh-agent:registry-setFactory', /setFactory\s*\(/.test(agent))
   add('dsh-agent:registry-rejects-second-factory', /already registered/.test(agent))
   for (const method of [
@@ -95,7 +94,6 @@ export function checkTree(packagesRoot, label) {
     'withInitiator',
     'withoutInitiator',
     'createFromData',
-    'register',
     'enter',
     'announce',
     'get(',
@@ -127,13 +125,17 @@ function main() {
   const currentRoot = path.join(resolveDshNodeModules(), '@deepseek-ai')
   const reports = []
   if (hasDshPackages()) {
-    reports.push(checkTree(currentRoot, 'target-0.3.0-rc.5 (Desktop asar)'))
+    reports.push(checkTree(currentRoot, 'target-0.4.0-rc.1 (Desktop asar)'))
   } else {
-    reports.push({ label: 'target-0.3.0-rc.5 (Desktop asar)', packagesRoot: currentRoot, supported: false, error: 'not found; set DSH_NODE_MODULES' })
+    reports.push({ label: 'target-0.4.0-rc.1 (Desktop asar)', packagesRoot: currentRoot, supported: false, error: 'not found; set DSH_NODE_MODULES' })
+  }
+  const sourceRoot = process.env.DSH_SOURCE_PACKAGES
+  if (typeof sourceRoot === 'string' && sourceRoot.length > 0 && fs.existsSync(sourceRoot)) {
+    reports.push(checkTree(sourceRoot, `source tree (${sourceRoot})`))
   }
   const legacyRoot = process.env.DSH_LEGACY_SOURCE_PACKAGES ?? 'F:/github/deepseek-harness/packages'
   if (fs.existsSync(legacyRoot)) {
-    reports.push(checkTree(legacyRoot, 'historical-0.2.0-rc.1 (source tree)'))
+    reports.push(checkTree(legacyRoot, 'historical source tree'))
   }
 
   const target = reports[0]

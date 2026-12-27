@@ -1,7 +1,7 @@
 {
   "name": "dsh-agent-runtime-dock",
   "version": "1.5.2",
-  "description": "DeepSeek Harness 0.3 plugin for running Claude Code and OpenCode as session drivers alongside the native Agent Loop.",
+  "description": "DeepSeek Harness 0.4 plugin for running Claude Code and OpenCode as session drivers alongside the native Agent Loop.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -57,9 +57,9 @@
     "test": "node --test"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-agent-loop": ">=0.3.0-rc.5 <0.4.0-0",
-    "@deepseek-ai/dsh-llm": ">=0.3.0-rc.5 <0.4.0-0",
-    "@deepseek-ai/dsh-session-store": ">=0.3.0-rc.5 <0.4.0-0"
+    "@deepseek-ai/dsh-agent-loop": ">=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1 <0.5.0-0",
+    "@deepseek-ai/dsh-session-store": ">=0.4.0-rc.1 <0.5.0-0"
   },
   "dsh": {
     "bundle": {

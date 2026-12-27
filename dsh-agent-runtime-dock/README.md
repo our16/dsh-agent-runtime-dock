@@ -2,7 +2,7 @@
 
 [中文](./README.md) | [English](./README.en.md)
 
-DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
+DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
 > 当前版本：**1.5.2**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [1.5.2 验收报告](../docs/1.5.2/acceptance-report.md)。
 
@@ -10,11 +10,11 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 ## 当前支持
 
-**宿主版本**：DeepSeek Harness 0.3.x，要求 `@deepseek-ai/dsh-agent-loop` 满足 `>=0.3.0-rc.5 <0.4.0-0`。版本超出范围或无法识别时插件拒绝加载（不注册任何服务 / Driver / Factory）。
+**宿主版本**：DeepSeek Harness 0.4.x，要求 `@deepseek-ai/dsh-agent-loop` 满足 `>=0.4.0-rc.1 <0.5.0-0`。版本超出范围或无法识别时插件拒绝加载（不注册任何服务 / Driver / Factory）。
 
 | 驱动 | Runtime | CLI 支持范围 | 已验证版本 | 说明 |
 |---|---|---|---|---|
-| `dsh`（默认） | DSH Native | `>=0.3.0-rc.5 <0.4.0-0` | `0.3.0-rc.5` | 代理官方 Agent Loop |
+| `dsh`（默认） | DSH Native | `>=0.4.0-rc.1 <0.5.0-0` | `0.4.0-rc.1` | 代理官方 Agent Loop |
 | `claude` | Claude Code（官方 Agent SDK `0.3.358` 内嵌 `2.1.358`） | `>=2.1.0 <2.2.0-0` | `2.1.358` | 可用 |
 | `opencode` | OpenCode（官方嵌入式 `@opencode/sdk` 2.6.7） | `>=2.6.7 <2.7.0-0` | `2.6.7` | 可用；其他版本未单独验证，适配器默认 fail-closed |
 | `pi` | Pi | — | — | 尚未实现，不支持 |
@@ -40,15 +40,15 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 - 真实认证探针未实现：认证默认显示未知；运行测试只做启动 / 版本探针，不发送模型 API 请求。真实 Provider smoke 仍需显式临时凭据，无凭据时标记 BLOCKED（不伪造 PASS）；O5/O6/O9 证据来自本地 mock LLM / MCP。
 - Host Tool 仅支持 text-only 结果；不支持并行 host tool 调用（`parallelCalls: false`）与 `additionalContexts`。OpenCode 的 `callIdCorrelation` 仅覆盖原生工具 / 原生审批；MCP Host Tool 无原生 callId，保留 `ocCallId: null` / `ocCallIdBinding: 'unavailable'` 与独立 `dshCallId`（不按 name/FIFO 配对）。
 - Claude Code 需要可用的 Anthropic Messages 端点：`deepseek-official` 等 Anthropic 端点模型可直接使用；`opencode-go/*` 官方端点（`opencode.ai/inference/go/*`）由 Claude 适配器自动改走 OpenCode Go 的 Anthropic 网关（沿用 DSH 的 provider/model/参数/凭证）。`reasoningEffort` 仍由 DSH 传入，但上游网关对部分模型可能忽略 `output_config.effort`（如 `deepseek-v4.1-flash`，见 anomalyco/opencode#60530）。`opencode-go` 使用自定义非官方 endpoint 或其它仅 OpenAI/Google 的 provider 时仍 fail-closed（`CHECK_ENDPOINT`）并回滚 native；真实 OpenCode Go 网关调用未在本版本用付费凭据自动验证。
-- 驱动切换不再整页重载，但依赖 DSH 0.3.0-rc.5 客户端内部字段（`sessions.manager.projectionStores` / `handleSessionRemoved`）来保留 projection store；已做特征检测，内部结构不符时自动回退到整页重载（模型选择器仍正确，但会出现 “Loading plugins…” loading）。OpenCode SDK 预热在启动后约 800 ms 于后台进行（仅生产默认开启；`node:test` 默认关闭），不创建 host/DB；真正的首次切换仍包含 host 创建耗时。
+- 驱动切换不再整页重载，但保留对 DSH 客户端内部字段（`sessions.manager.projectionStores` / `handleSessionRemoved`）的特征检测补丁来保留 projection store（0.4 已将删除逻辑改为 `discardRemovedProjections`，升级后需实机回归）；已做特征检测，内部结构不符时自动回退到整页重载（模型选择器仍正确，但会出现 “Loading plugins…” loading）。OpenCode SDK 预热在启动后约 800 ms 于后台进行（仅生产默认开启；`node:test` 默认关闭），不创建 host/DB；真正的首次切换仍包含 host 创建耗时。
 - OpenCode `reasoningEffort` 仅开放已实测的 `low/high/max`；`off/minimal/medium/xhigh` 等 fail-closed；真实上游 Provider 是否接受对应字段未做付费验证。
 - O5 多模型复用仅限同 provider / endpoint / 凭证 / package 且目标模型已预置；跨 provider、未预置模型或凭证变化仍重建宿主。O7 显式刷新仅管理 API，无 UI/HTTP 入口。
-- GC 不会自动删除历史生产残留目录；`cleanupSessionState()` 尚未接入 DSH 会话删除事件（当前作为导出 API 显式使用）；`node:test` 下启动 GC 默认关闭。`wake()` 在 rc.5 宿主不存在，facade 不定义。
+- GC 不会自动删除历史生产残留目录；`cleanupSessionState()` 尚未接入 DSH 会话删除事件（当前作为导出 API 显式使用）；`node:test` 下启动 GC 默认关闭。`wake()` 已按 DSH 0.4 `Agent.wake()` 语义实现（排队消息恢复）。
 - 兼容等级：Claude L2、OpenCode L2（非 L3 认证）。跨进程恢复的真实 OS 重启场景仍待人工验收；更细的验证边界见文档。
 
 ## 如何使用
 
-1. **安装并启用**：在 DSH 0.3.x Profile 中安装 / 启用本包（npm 包 `dsh-agent-runtime-dock`，本地开发可使用 `link:`），并将其加入 Profile 的 `dsh.profile.bundles`。插件自带的 `dsh.bundle.patch` 会禁用官方 `agent-loop` 行并接管唯一 `AgentFactory`。
+1. **安装并启用**：在 DSH 0.4.x Profile 中安装 / 启用本包（npm 包 `dsh-agent-runtime-dock`，本地开发可使用 `link:`），并将其加入 Profile 的 `dsh.profile.bundles`。插件自带的 `dsh.bundle.patch` 会禁用官方 `agent-loop` 行并接管唯一 `AgentFactory`。
 2. **准备 Runtime**：
    - `dsh`：无需额外安装，直接使用 DSH 自身能力。
    - `claude`：使用插件依赖的官方 SDK（`@anthropic-ai/claude-agent-sdk@0.3.358`）；在 DSH 中配置可用模型与凭证。
@@ -72,7 +72,7 @@ DeepSeek Harness (DSH) 0.3 的 Agent Runtime 插件：在同一个 DSH 会话入
 ## 环境要求
 
 - Node.js >= 24
-- DeepSeek Harness 0.3.x（`@deepseek-ai/dsh-agent-loop` `>=0.3.0-rc.5 <0.4.0-0`）
+- DeepSeek Harness 0.4.x（`@deepseek-ai/dsh-agent-loop` `>=0.4.0-rc.1 <0.5.0-0`）
 - 按需准备 Claude Code 官方 SDK、OpenCode 嵌入式 SDK（均为随包依赖）及 OpenCode CLI 版本探测路径
 
 ## 文档与许可

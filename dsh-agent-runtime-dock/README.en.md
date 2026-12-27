@@ -2,7 +2,7 @@
 
 [中文](./README.md) | English
 
-A DeepSeek Harness (DSH) 0.3 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
+A DeepSeek Harness (DSH) 0.4 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
 > Current version: **1.5.2**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [1.5.2 acceptance report](../docs/1.5.2/acceptance-report.md) for verification and known limitations.
 
@@ -10,11 +10,11 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 
 ## Currently supported
 
-**Host version**: DeepSeek Harness 0.3.x, requiring `@deepseek-ai/dsh-agent-loop` **`>=0.3.0-rc.5 <0.4.0-0`**. Out-of-range or undetectable host versions fail closed; the plugin does not load and registers no services, drivers or factory.
+**Host version**: DeepSeek Harness 0.4.x, requiring `@deepseek-ai/dsh-agent-loop` **`>=0.4.0-rc.1 <0.5.0-0`**. Out-of-range or undetectable host versions fail closed; the plugin does not load and registers no services, drivers or factory.
 
 | Driver | Runtime | CLI support range | Verified version | Notes |
 |---|---|---|---|---|
-| `dsh` (default) | DSH Native | `>=0.3.0-rc.5 <0.4.0-0` | `0.3.0-rc.5` | Wraps the official Agent Loop |
+| `dsh` (default) | DSH Native | `>=0.4.0-rc.1 <0.5.0-0` | `0.4.0-rc.1` | Wraps the official Agent Loop |
 | `claude` | Claude Code (official Agent SDK `0.3.358`, embedded `2.1.358`) | `>=2.1.0 <2.2.0-0` | `2.1.358` | Available |
 | `opencode` | OpenCode (official embedded `@opencode/sdk` 2.6.7) | `>=2.6.7 <2.7.0-0` | `2.6.7` | Available; other versions are untested and the adapter fails closed by default |
 | `pi` | Pi | — | — | Not implemented |
@@ -40,15 +40,15 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 - No real authentication probe: authentication stays unknown by default; the connection test is a launch / version probe and sends no model API request. Real-provider smoke requires explicit temporary credentials and is marked BLOCKED otherwise (never faked PASS); O5/O6/O9 evidence comes from local mock LLM / MCP.
 - Host tools are text-only; parallel host tool calls (`parallelCalls: false`) and `additionalContexts` are not supported. OpenCode `callIdCorrelation` covers native tools / native approvals only; MCP Host Tools have no native call ID and keep `ocCallId: null` / `ocCallIdBinding: 'unavailable'` with an independent `dshCallId` (no name/FIFO pairing).
 - Claude Code needs a usable Anthropic Messages endpoint: Anthropic-endpoint models such as `deepseek-official` work directly; for `opencode-go/*` official endpoints (`opencode.ai/inference/go/*`) the Claude adapter automatically uses OpenCode Go's Anthropic gateway (same DSH provider/model/parameters/credentials). `reasoningEffort` is still passed from DSH, but the gateway may ignore `output_config.effort` for some models (e.g. `deepseek-v4.1-flash`; see anomalyco/opencode#60530). Custom non-official `opencode-go` endpoints and other OpenAI/Google-only providers still fail closed (`CHECK_ENDPOINT`) and roll back to native; a real OpenCode Go gateway call was not automatically verified with paid credentials in this release.
-- Driver switching no longer reloads the page, but preserving the projection store relies on DSH 0.3.0-rc.5 client internals (`sessions.manager.projectionStores` / `handleSessionRemoved`); this is feature-detected and falls back to the full-page reload when the internals differ (the model picker stays correct, but the “Loading plugins…” screen returns). OpenCode SDK prewarm runs in the background about 800 ms after startup (production default on; off by default under `node:test`) and creates no host/DB; the actual first switch still includes host creation time.
+- Driver switching no longer reloads the page, but preserving the projection store relies on a feature-detected DSH client internals patch (`sessions.manager.projectionStores` / `handleSessionRemoved`) to preserve the projection store (0.4 changed removal to `discardRemovedProjections`; verify on a real 0.4 host after upgrade); this is feature-detected and falls back to the full-page reload when the internals differ (the model picker stays correct, but the “Loading plugins…” screen returns). OpenCode SDK prewarm runs in the background about 800 ms after startup (production default on; off by default under `node:test`) and creates no host/DB; the actual first switch still includes host creation time.
 - OpenCode `reasoningEffort` only opens the verified `low/high/max`; `off/minimal/medium/xhigh` and others fail closed. Acceptance of the corresponding provider fields by real upstream providers has not been verified with paid calls.
 - O5 multi-model reuse is limited to the same provider / endpoint / credential / package with the target model preloaded; cross-provider, non-preloaded models or a changed credential still rebuild the host. O7 explicit refresh is a management API only (no UI/HTTP entry).
-- GC does not automatically delete historical production leftovers; `cleanupSessionState()` is not yet wired to DSH session-deletion events (exported API for explicit callers); startup GC is disabled by default under `node:test`. `wake()` is absent in the rc.5 host and the facade does not define it.
+- GC does not automatically delete historical production leftovers; `cleanupSessionState()` is not yet wired to DSH session-deletion events (exported API for explicit callers); startup GC is disabled by default under `node:test`. `wake()` implements the DSH 0.4 `Agent.wake()` contract (queued-message resume).
 - Compat levels: Claude L2, OpenCode L2 (not L3-certified). Real-OS cross-process resume still awaits manual verification; see the docs for detailed verification boundaries.
 
 ## Usage
 
-1. **Install and enable** the package in a DSH 0.3.x profile (npm package `dsh-agent-runtime-dock`, or `link:` for local development) and add it to the profile's `dsh.profile.bundles`. The bundled `dsh.bundle.patch` disables the official `agent-loop` row and takes ownership of the single `AgentFactory`.
+1. **Install and enable** the package in a DSH 0.4.x profile (npm package `dsh-agent-runtime-dock`, or `link:` for local development) and add it to the profile's `dsh.profile.bundles`. The bundled `dsh.bundle.patch` disables the official `agent-loop` row and takes ownership of the single `AgentFactory`.
 2. **Prepare runtimes**:
    - `dsh`: nothing extra; uses DSH natively.
    - `claude`: uses the bundled official SDK (`@anthropic-ai/claude-agent-sdk@0.3.358`); configure a usable model and credentials in DSH.
@@ -72,7 +72,7 @@ The console URL is exposed through the `agentRuntimeConsole` service; it is disa
 ## Requirements
 
 - Node.js >= 24
-- DeepSeek Harness 0.3.x (`@deepseek-ai/dsh-agent-loop` `>=0.3.0-rc.5 <0.4.0-0`)
+- DeepSeek Harness 0.4.x (`@deepseek-ai/dsh-agent-loop` `>=0.4.0-rc.1 <0.5.0-0`)
 - Claude Code official SDK and OpenCode embedded SDK (both bundled dependencies) plus OpenCode CLI for version detection as needed
 
 ## Docs and license

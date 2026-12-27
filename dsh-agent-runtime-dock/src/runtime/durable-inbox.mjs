@@ -1,7 +1,7 @@
 /**
  * Durable external-agent inbox: pure fold + command facade.
  *
- * Ported from DSH 0.3.0-rc.5 `@deepseek-ai/dsh-agent-loop/src/inbox.ts`
+ * Ported from DSH 0.4.0-rc.1 `@deepseek-ai/dsh-agent-loop/src/inbox.ts`
  * (`inboxProjectionDefinition` + `ReactLoopInbox`). The fold is intentionally
  * identical so the host-registered `inbox` projection and this driver-owned
  * reader agree on every committed `agent/inbox/spliced` event. Only the known

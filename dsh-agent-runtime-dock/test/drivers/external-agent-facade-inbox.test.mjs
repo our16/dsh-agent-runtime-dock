@@ -12,7 +12,7 @@ const { createExternalAgentHandle, AgentBusyError } = available
 const { foldInboxEvent, createInboxState } = await import('../../src/runtime/durable-inbox.mjs')
 const { DriverCapabilityUnsupportedError } = await import('../../src/errors.mjs')
 
-const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.3 packages not found' }, fn)
+const dshTest = (name, fn) => test(name, { skip: available ? false : 'DSH 0.4 packages not found' }, fn)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function idsOf(list) { return list.map((message) => message.id) }

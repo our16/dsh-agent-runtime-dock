@@ -1,7 +1,7 @@
 # 10 — 标准 Agent Driver 接口定义
 
-> **状态**：v1.1（2026-12-26），在 1.2 设计基线之上同步 `dsh-agent-runtime-dock@1.4.0` 的实现语义（恢复语义、Binding-first、显式刷新、Facade 官方契约、OpenCode 能力与 GC）。
-> **宿主基准**：仓库版本门禁内的 `@deepseek-ai/dsh-agent@0.3.0-rc.5` / `@deepseek-ai/dsh-agent-loop@0.3.0-rc.5`。
+> **状态**：v1.2（2026-12-27），在 1.2 设计基线之上同步 `dsh-agent-runtime-dock` 的 0.4 适配（宿主 `AgentFactory.start`、`Agent.wake()`、`enter/announce`、恢复入口统一为 `resume`）。
+> **宿主基准**：仓库版本门禁内的 `@deepseek-ai/dsh-agent@0.4.0-rc.1` / `@deepseek-ai/dsh-agent-loop@0.4.0-rc.1`（0.3 不再兼容）。
 > **唯一标准**：DSH 官方 `Agent`、`AgentFactory`、`Model`、`Inbox`、`AgentOptions` 与 `agent/*` 事件契约；不新增第二套 Driver 专用 Agent 表面。
 
 ---
@@ -19,9 +19,9 @@
    - Driver 不再维护自己的公开 Agent 形状；Claude / OpenCode 使用共享 `ExternalAgentFacade` 实现官方 `Agent` 契约。
    - Native 直接复用捕获的官方 AgentLoop Factory 产出的真实 `Agent`。
 
-3. **`ctx.agents.register()` 不用于替换 Factory**
-   - 官方 `register(agent)` 只做 `enter(agent)` + `announce(agent, 'startup')`，不创建 Session、不执行 `setup`、不接管 `SessionData`、不负责 runtime 停止/关闭和回滚。
-   - Dock 的 Factory 路径使用官方高级原语 `agents.enter()` + `agents.announce(agent, source, signal)` 发布外部 Agent，并保留 `setup`/commit 失败回滚与 owner `dispose()` 语义。
+3. **`enter()` + `announce()` 是发布原语（0.4 已移除 `register()`）**
+   - DSH 0.4 的 `AgentRegistry` 不再提供 `register(agent)`；官方原语是 `enter(agent)` + `announce(agent, source, signal)`。
+   - Dock 的 Factory 路径与外部 Agent 发布都使用 `agents.enter()` + `agents.announce(agent, source, signal)`，并保留 `setup`/commit 失败回滚与 owner `dispose()` 语义。
 
 4. **Driver Runtime 只是执行适配器**
    - 外部 Driver 不直接实现公开 `agent.model` / `agent.inbox` / `agent.status` 语义；这些由 `ExternalAgentFacade` 统一实现。
@@ -39,8 +39,8 @@
 
 ### 1.3 宿主版本说明
 
-- 当前基准 `0.3.0-rc.5` 的 `Agent` 表面没有 `wake()`；上游 master 文档已出现 `wake()` 与新的 `AgentFactory.start(ownerCtx, request)` 形态。
-- 本定义以 rc.5 实际可验证契约为准。rc.5 下 `ExternalAgentFacade` **不定义、不伪造** `wake()`；只有宿主提供该语义时才对齐（1.4 未实现条件性暴露）。不得假设仅 master 才有的 API 在当前宿主可用。Host Factory 签名差异由 Dock 入口适配层处理，不扩散到各 Driver。
+- 当前基准 `0.4.0-rc.1`：`AgentFactory` 使用 `start(ownerCtx, request)`（`request.kind: 'create' | 'resume' | 'data'`）；`Agent` 表面包含 `wake()`；`AgentRegistry` 使用 `enter/announce`（无 `register`）；持久化恢复统一走 `ctx.agents.resume({ resumeSessionId })`。
+- `Dock.start()` 是唯一的宿主 Factory 入口适配层；`ExternalAgentFacade` 实现 `wake()` 并通过 `_wake()` 复用现有 delivery/latch 状态机；内部 Driver 契约保持 `createAgent` / `resume` / `createFromData` 不变。
 
 ---
 
@@ -65,7 +65,7 @@ interface Agent {
   followup(message: UserMessage): void
   steer(message: UserMessage): void
   inject(message: UserMessage): void
-  // wake(): void  // 仅宿主版本提供时对齐
+  wake(): void
 }
 ```
 
@@ -161,7 +161,7 @@ interface Inbox {
 }
 ```
 
-- **状态来源**：`ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold 已提交的 `agent/inbox/spliced` 事件（移植 DSH 0.3.0-rc.5 `@deepseek-ai/dsh-agent-loop/src/inbox.ts` 的 `inboxProjectionDefinition` / `ReactLoopInbox` 折叠与命令语义，并注明来源）。折叠结果与宿主已注册的官方 `inbox` 投影一致（`queues.next-turn/next-step` 与 `claim.pending/interrupted`）；只写已知 `agent/inbox/spliced`，不新增持久事件类型，也不依赖私有 projection handle。事件形状：`{ target:'next-turn'|'next-step', start, removedCount?, inserted: UserMessage[], outcome?:'canceled' }`。
+- **状态来源**：`ExternalDurableInbox` 从 `session.snapshotEvents()` 增量 fold 已提交的 `agent/inbox/spliced` 事件（移植 DSH 0.4.0-rc.1 `@deepseek-ai/dsh-agent-loop/src/inbox.ts` 的 `inboxProjectionDefinition` / `ReactLoopInbox` 折叠与命令语义，并注明来源）。折叠结果与宿主已注册的官方 `inbox` 投影一致（`queues.next-turn/next-step` 与 `claim.pending/interrupted`）；只写已知 `agent/inbox/spliced`，不新增持久事件类型，也不依赖私有 projection handle。事件形状：`{ target:'next-turn'|'next-step', start, removedCount?, inserted: UserMessage[], outcome?:'canceled' }`。
 - `nextTurn` / `nextStep` 为 frozen 只读快照；`clear` / `append` / `prepend` / `replace` / `remove` / `splice` 全部可用。`clear()` 先清 `next-step` 再清 `next-turn`；`replace` / `remove` 返回消息此前是否 pending。
 - 命令层 `splice` 采用标准 JS `Array.prototype.splice` 归一化（负 start、越界 clamp、非整数截断）；重复 id 在任何写入前抛 `INBOX_MESSAGE_DUPLICATE`；持久日志中非法/越界 splice 在 fold 时抛错（`invalid persisted inbox splice at session seq N`），不破坏宿主投影。
 - **事件**：每次插入逐消息 emit `agent/inbox/inserted`；删除/替换/clear/cancel 逐消息 emit `agent/inbox/discarded`；消费时 emit `agent/inbox/claimed`（`{ message, turn }`）；`replace` / `splice` 先 discarded 旧消息再 inserted 新消息。claim 发生在 `runtime.send` 之前，`turn` 等于此前 `turn/start` 数 + 1（不重复写 `turn/start`）；turn 内成功交付的 steer/inject 随后 claim。
@@ -181,7 +181,7 @@ interface Inbox {
 - `cancel(cause, options)`：
   - 已 dispose 后直接返回；`cause.kind === 'disposed'` 走 dispose 路径。
   - 默认（`keepInbox !== true`）按官方顺序清空 `next-step` 再清空 `next-turn` 并逐消息 emit discarded；`keepInbox: true` 保留两队列且不发 discarded。
-  - **idle 时**：仍按官方 rc.5 语义默认清空 pending inbox（`keepInbox: true` 可保留），但绝不 abort 活动、不武装后续取消；所谓“无活跃活动为 no-op”仅指不中止/不开启未来活动。
+  - **idle 时**：仍按官方 0.4 语义默认清空 pending inbox（`keepInbox: true` 可保留），但绝不 abort 活动、不武装后续取消；所谓“无活跃活动为 no-op”仅指不中止/不开启未来活动。
   - **活跃时**：第一个 cause 对当前活动生效；中止当前 turn 或 between-turn maintenance；running 时调用 `runtime.cancel(normalized, opts)`（fire-and-forget，异常被包含）；maintenance 只 abort 维护 signal、不调用 `runtime.cancel`；`keepInbox: false` 同时清除该活动的 `wakeRequested` latch。
   - 队列写入失败仍必须中止已接纳的活动，并把队列错误同步抛给调用方（`finally` 中 abort）。
   - 不武装后续任务：新 maintenance/turn 使用全新未 abort 的 signal。
@@ -199,7 +199,7 @@ interface Inbox {
 
 - `status` 由 facade 阶段机推导，只在 `idle` ⇄ `running` 间变化；每次切换发出 `agent/status`。maintenance 期间公开 status 保持 `idle`（即使 `whenIdle()` 尚未 resolve）。`emitStatus()` 仅为旧 runtime fake 保留的 deprecated no-op，runtime 不能绕过阶段机改状态。
 - `ctx` 为 Agent 作用域上下文，由官方 `createScope` 创建；`setup(agentCtx, agent)` 只做组合，setup/commit 失败或 owner dispose 必须回滚并清理。
-- rc.5 宿主无 `wake()`：facade 不定义、不伪造 `wake()`；只有宿主提供该语义时才对齐。
+- `wake()`：0.4 宿主契约成员；facade 已实现（空队列/已 disposed 为 no-op，维护或 aborted 活动上 latch，空闲且有 pending 时启动 driver）。
 - 必需事件：
   - `agent/created` / `agent/disposed`：由 registry 发布与移除时发出，Driver 不直接伪造；
   - `agent/status`：状态切换；
@@ -254,7 +254,7 @@ interface DriverRuntimeAdapter {
 | 共享模型控制器（`ClaudeModelSelectionController` / `OpenCodeModelSelectionController`） | 复用官方 `model/selection` 与 `model.current/select` 语义；初始选择来自最新成功 Binding；同进程 live selection 可重试，跨进程忽略未提交/失败选择；`ignoredPendingSelection` 只读诊断；Driver 内部 `adoptBindingSelection` 用于 O7 刷新 |
 | Claude Driver | 逐 turn SDK launch；创建预检与切换经共享 preview → credential → buildClaudeTurnLaunch → commit；O7 显式刷新在下一次 launch 采纳新配置；`reasoningEffort: true` |
 | OpenCode Driver | 嵌入式 SDK host；创建/切换经共享 preview/credential → 宿主准备 → commit → swap；O5 同 provider 复用可用时在当前宿主 `switchModel`（不重建/不复制 SQLite），否则安全重建并克隆 SQLite；O6 variant 映射（DSH 声明 effort 或默认 `low/high/max`）；O7 配置指纹变化触发 O5 复用或重建；`callIdCorrelation: true`（仅原生工具/审批） |
-| `ExternalAgentFacade` | 完整实现 `model`、`inbox`、`runMaintenance`、live `options`、`cancel/whenIdle`、状态/错误事件；`wake()` 仅在宿主提供时对齐；移除 unsupported 占位 |
+| `ExternalAgentFacade` | 完整实现 `model`、`inbox`、`runMaintenance`、live `options`、`cancel/whenIdle`、状态/错误事件；`wake()` 按 0.4 契约实现 |
 
 ---
 
@@ -349,7 +349,7 @@ Native、Claude、OpenCode 使用同一组契约测试（无法真实运行的 R
 - O5 复用仅限同 provider/endpoint/凭证/package（协议）且目标 model/variant 已在预置目录、limit 一致；跨 provider、未预置模型、协议/凭证变化仍重建宿主。目录依赖 DSH `llm.listModels`（超时/不可用/上限时自动回退重建）；多会话并发切换未额外压测。
 - O6 effort：映射机制与 `low/high/max` 已实测；1.5.2 起按 DSH 模型 `metadata.reasoningEfforts` 声明的值开放（`opencode-go/deepseek-v4.1-flash@medium` 由本地 mock LLM 验证请求体 `reasoning_effort`）；真实上游 Provider 是否接受对应字段未做付费验证。
 - OpenCode Host Tool 的 `dshCallId ↔ ocCallId` 仍不可关联（`ocCallId:null` / `ocCallIdBinding:'unavailable'`）；`callIdCorrelation:true` 仅指原生工具/原生审批。
-- rc.5 无 `wake()`；facade 不定义 wake。
+- `wake()` 已实现（0.4 契约）；持久化恢复统一 `resume`，`createFromData` 仅 create。
 - O8 启动 GC 不会自动删除历史生产遗留目录；受控 `cleanupSessionState` 尚未接入 DSH 会话删除事件（当前作为导出 API 由调用方显式使用）；空 state 目录清理需未被 DSH Session/live handle 引用。
 - 兼容等级：Claude L2、OpenCode L2（均未做 L3 认证）。
 

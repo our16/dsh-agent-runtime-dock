@@ -306,6 +306,17 @@ export class ExternalAgentFacade {
     this.send(message, 'next-step', false)
   }
 
+  /**
+   * DSH 0.4 Agent.wake(): resume consumption of already-pending inbox input
+   * in order without inserting a new message. Mirrors AgentLoop.wake(): a
+   * no-op when disposed, empty, or already latched behind active work.
+   */
+  wake() {
+    if (this._disposed) return
+    if (!this._inbox.hasPending) return
+    this._wake(this._phase.kind !== 'idle' && this._phase.abort.signal.aborted)
+  }
+
   _wake(wakeAfterAbort = false) {
     if (this._disposed) return
     const phase = this._phase
