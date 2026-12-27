@@ -2,7 +2,7 @@
 
 > Branch: `feat/dsh-0.4-adaptation`
 > Date: 2026-12-27
-> Scope: real Desktop 0.4.0-rc.1 regressions found after the initial adaptation commit (`682f044`).
+> Scope: real Desktop 0.4.0-rc.1 regressions found after the initial adaptation commit (`4e3f3ee`).
 
 ## Tasks
 
