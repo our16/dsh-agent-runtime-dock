@@ -2,7 +2,9 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
-## Unreleased — lifecycle hardening, security and lazy OpenCode startup
+## 2.0.1 — 2026-12-28
+
+2.0.1 为 2.0.0 的稳定性、安全与兼容性补丁：补齐失败资源回收与 rebind 回滚，收紧控制面认证，OpenCode 空白会话切换改为首条消息懒启动，Claude 改为基于配置 baseURL 请求 `/v1/messages`（不再按 URL 形状拒绝双协议网关），并支持 Claude/OpenCode 均不安装外部 CLI。
 
 - **资源与失败清理**：OpenCode 创建/恢复/reattach 失败统一 dispose 已发布 DSH handle；detached host 由 driver dispose 直接关闭；Dock `createAgent`/`resume` 在 invalid handle 时释放 handle；`createExternalAgentHandle` 初始化失败关闭 SessionData/scope。
 - **rebind 下沉**：空白会话切换移入 `AgentRuntimeDock.rebindBlankSession()`，修复 sessionData open 失败无回滚，plugin 只注入 blank/openData/recreate/isLive hooks。
