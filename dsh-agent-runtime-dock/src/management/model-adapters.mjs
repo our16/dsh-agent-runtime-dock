@@ -16,8 +16,6 @@
  *     adapter reports MODEL_ADAPTER_UNVERIFIED and blocks launch.
  */
 
-import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { RuntimeManagementError } from './errors.mjs'
 
@@ -169,69 +167,27 @@ function summarizeParameters(adapter, config) {
 /* Claude Code adapter                                                 */
 /* ------------------------------------------------------------------ */
 
-export function anthropicEndpointTrustFile(env = process.env) {
-  const home = typeof env?.DSH_HOME === 'string' && env.DSH_HOME.length > 0
-    ? env.DSH_HOME
-    : path.join(os.homedir(), '.dsh')
-  return path.join(home, 'agent-runtime-dock', 'anthropic-endpoints.txt')
-}
-
-function normalizeTrustedEndpoint(value) {
-  if (typeof value !== 'string') return undefined
-  const cleaned = value.trim()
-  if (cleaned.length === 0) return undefined
-  const url = parseEndpoint(cleaned)
-  return url === undefined ? undefined : url.origin.toLowerCase()
+/** Return the Anthropic SDK base URL (Claude Code appends `/v1/messages`). */
+export function claudeAnthropicBaseUrl(endpoint) {
+  const url = parseEndpoint(endpoint)
+  if (url === undefined) return endpoint
+  let pathname = url.pathname.replace(/\/+$/, '')
+  if (pathname.endsWith('/v1/messages')) pathname = pathname.slice(0, -'/v1/messages'.length)
+  else if (pathname.endsWith('/v1')) pathname = pathname.slice(0, -'/v1'.length)
+  return url.origin + pathname
 }
 
 /**
- * Explicit opt-in origins for Anthropic Messages-compatible gateways whose
- * URL does not contain an Anthropic-looking path (e.g. LiteLLM / OneAPI /
- * new-api dual-protocol deployments). Read fresh on every check so operators
- * can add a gateway without restarting DSH.
+ * Any valid http(s) base URL is accepted: Claude Code will call
+ * `<base>/v1/messages` with the Anthropic Messages payload. Gateways such as
+ * LiteLLM / OneAPI / new-api can serve this path on an otherwise neutral base
+ * URL; whether the gateway really supports it is decided by the real request,
+ * not by URL shape.
  */
-export function trustedAnthropicOrigins(env = process.env) {
-  const origins = new Set()
-  try {
-    const file = anthropicEndpointTrustFile(env)
-    if (fs.existsSync(file)) {
-      for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-        const cleaned = line.replace(/#.*$/, '').trim()
-        const origin = normalizeTrustedEndpoint(cleaned)
-        if (origin !== undefined) origins.add(origin)
-      }
-    }
-  } catch { /* unreadable trust file must not break compatibility checks */ }
-  const envValue = env?.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
-  if (typeof envValue === 'string' && envValue.length > 0) {
-    for (const item of envValue.split(/[,;\s]+/)) {
-      const origin = normalizeTrustedEndpoint(item)
-      if (origin !== undefined) origins.add(origin)
-    }
-  }
-  return origins
-}
-
-function isTransientEndpointTrusted(endpoint, env = process.env) {
+function claudeEndpointCheck(endpoint) {
   const url = parseEndpoint(endpoint)
-  if (url === undefined) return false
-  const origin = url.origin.toLowerCase()
-  return trustedAnthropicOrigins(env).has(origin)
-}
-
-function claudeEndpointCheck(endpoint, config) {
-  const url = parseEndpoint(endpoint)
-  if (url === undefined) return { ok: false, message: 'Claude Code adapter requires an http(s) Anthropic-compatible endpoint' }
-  const host = url.hostname.toLowerCase()
-  const pathname = url.pathname.replace(/\/+$/, '')
-  if (host === 'api.anthropic.com') return { ok: true }
-  if (pathname.endsWith('/anthropic') || pathname.endsWith('/v1/messages') || pathname.includes('/anthropic/')) return { ok: true }
-  if (config?.metadata?.protocol === 'anthropic-messages') return { ok: true }
-  if (isTransientEndpointTrusted(endpoint)) return { ok: true }
-  return {
-    ok: false,
-    message: `Claude Code speaks the Anthropic Messages protocol; endpoint "${endpoint}" does not look Anthropic-compatible (expected /anthropic or api.anthropic.com). For an explicitly trusted dual-protocol gateway, add its origin to ${anthropicEndpointTrustFile()}, set DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS, or declare metadata.protocol="anthropic-messages"`,
-  }
+  if (url === undefined) return { ok: false, message: 'Claude Code adapter requires an http(s) base URL' }
+  return { ok: true }
 }
 
 /**
@@ -283,7 +239,7 @@ function isClaudeOpenCodeGoGateway(config) {
 function buildClaudeModelEnv(config, options = {}) {
   const gateway = isClaudeOpenCodeGoGateway(config)
   return {
-    ANTHROPIC_BASE_URL: config.endpoint,
+    ANTHROPIC_BASE_URL: claudeAnthropicBaseUrl(config.endpoint),
     ...(options.secretValue === undefined ? {} : gateway
       // OpenCode's Claude Code guide asks for ANTHROPIC_AUTH_TOKEN (a bearer
       // token), not ANTHROPIC_API_KEY. DeepSeek/Anthropic keep both as before.
@@ -403,7 +359,7 @@ export const claudeModelAdapter = {
       runtimeModes: ['sdk', 'cli'], supportedProviders: [...this.supportedProviders], acceptsCustomProviders: true,
       requiresEndpoint: true, requiresCredential: true, credentialInjection: { ...this.credentialInjection },
       parameters: JSON.parse(JSON.stringify(this.parameters)), capabilities: { ...this.capabilities },
-      endpointRule: 'Anthropic Messages-compatible endpoint (/anthropic, /v1/messages, api.anthropic.com, metadata.protocol=anthropic-messages, or explicit trust via anthropic-endpoints.txt / DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS); opencode-go routes via its documented Anthropic gateway',
+      endpointRule: 'any http(s) base URL; Claude Code calls <base>/v1/messages with Anthropic Messages format (trailing /v1 or /v1/messages is normalized); opencode-go routes via its documented Anthropic gateway',
     }
   },
 }

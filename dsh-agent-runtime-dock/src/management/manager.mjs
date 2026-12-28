@@ -417,7 +417,7 @@ export class AgentRuntimeManager {
 
   async _launchInput(runtimeId, options = {}) {
     const detail = options.detail ?? await this.detectRuntime(runtimeId)
-    if (!detail.cli?.installed || !detail.cli?.executablePath) {
+    if (options.allowMissingCli !== true && (!detail.cli?.installed || !detail.cli?.executablePath)) {
       fail('CLI_NOT_FOUND', `Runtime "${runtimeId}" has no installed executable`, { runtimeId })
     }
     if (detail.enabled === false) {
@@ -427,7 +427,10 @@ export class AgentRuntimeManager {
     const adapter = this._adapterFor(snapshot)
     if (adapter === undefined) fail('MODEL_INCOMPATIBLE', `no model adapter for Runtime "${runtimeId}"`)
     const modelConfig = options.modelConfig ?? (await this.resolver.resolveCurrent(options.selection))
-    const compatibility = adapter.checkCompatibility(modelConfig, { runtimeVersion: detail.version })
+    const runtimeVersion = typeof options.runtimeVersion === 'string' && options.runtimeVersion.length > 0
+      ? options.runtimeVersion
+      : detail.version
+    const compatibility = adapter.checkCompatibility(modelConfig, { runtimeVersion })
     if (!compatibility.compatible) {
       fail('MODEL_INCOMPATIBLE', `DSH model is not compatible with Runtime "${runtimeId}"`, { runtimeId, compatibility })
     }
@@ -449,16 +452,21 @@ export class AgentRuntimeManager {
 
   async _prepareLaunch(runtimeId, options = {}) {
     const { detail, snapshot, adapter, modelConfig, secretValue } = await this._launchInput(runtimeId, options)
+    const executable = detail.cli?.executablePath
+      ?? (options.allowMissingCli === true ? 'embedded-sdk' : undefined)
+    const runtimeVersion = typeof options.runtimeVersion === 'string' && options.runtimeVersion.length > 0
+      ? options.runtimeVersion
+      : detail.version
     const spec = this.launcher.prepareLaunch({
       runtimeId,
-      executable: detail.cli.executablePath,
+      executable,
       adapter,
       modelConfig,
       secretValue,
       runtimeConfig: snapshot.config,
       extraArgs: options.extraArgs,
       allowUnverified: options.allowUnverified === true || this.allowUnverifiedAdapters,
-      runtimeVersion: detail.version,
+      runtimeVersion,
       env: options.env ?? this.env,
       cwd: options.cwd,
       // O8: non-sensitive session digest for the temp-dir ownership marker.

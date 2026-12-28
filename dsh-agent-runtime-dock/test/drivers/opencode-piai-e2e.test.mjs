@@ -231,46 +231,22 @@ e2eTest('E2E O11: blank session on opencode-go/deepseek-v4.1-flash@medium rebind
   }
 })
 
-e2eTest('E2E O11: rebind to Claude fails closed for a custom non-Go endpoint, reports the rollback and restores a working native session', async () => {
+e2eTest('E2E O11: custom non-Go endpoint is accepted by Claude preflight and uses the configured base URL', async () => {
   const mock = await createOpenAiMock()
   let ctx
   try {
     ctx = await setupPiaiHost(mock.url)
     const { host, dock, uiHandler } = ctx
-    const sessionId = 'sess-piai-claude-fail'
+    const sessionId = 'sess-piai-claude-custom'
     await createDefaultBlankSession(host, sessionId)
     host.sessionEvents.length = 0
 
-    const failed = await postSessionDriver(uiHandler, sessionId, 'claude')
-    assert.equal(failed.status, 500)
-    assert.equal(failed.body.error.code, 'CLAUDE_MODEL_BINDING_FAILED')
-    assert.equal(failed.body.error.details.causeCode, 'MODEL_INCOMPATIBLE')
-    assert.ok(failed.body.error.details.reasons.includes('CHECK_ENDPOINT'))
-    assert.equal(failed.body.error.details.hint, failed.body.error.hint)
-    assert.equal(failed.body.error.details.sessionRecreated, true, 'rollback recreates the Session; the client reloads to rebuild its projection')
-    assert.equal(failed.body.error.details.sessionId, sessionId)
-    assert.equal(failed.body.error.details.driverId, 'claude')
-    for (const token of ['Claude Code', 'Anthropic', 'deepseek-official', 'opencode-go', 'dsh']) {
-      assert.ok(failed.body.error.hint.includes(token), 'missing hint token ' + token + ': ' + failed.body.error.hint)
-    }
-    assert.equal(JSON.stringify(failed.body).includes(FAKE_SECRET), false)
-
-    assert.equal(dock.getBinding(sessionId), 'native')
-    assert.equal(dock.getSelectedDriver(sessionId), undefined)
-    assert.ok(dock.liveHandles.has(sessionId))
-    const agent = host.ctx.agents.get(sessionId)
-    assert.ok(agent, 'rollback must restore a live native agent')
-    const lifecycle = host.sessionEvents.filter((event) => event.id === sessionId).map((event) => event.type)
-    assert.equal(lifecycle.at(-1), 'session/created')
-
-    // The rolled-back blank session can still start and complete a native turn.
-    agent.followup(host.userMessage('O11_CLAUDE_ROLLBACK'))
-    await agent.whenIdle()
-    assert.deepEqual(host.agentErrors, [])
-    const events = agent.session.snapshotEvents()
-    assert.ok(events.some((event) => event.type === 'turn/start'))
-    assert.ok(events.some((event) => event.type === 'turn/end' && event.data?.reason?.kind === 'completed'))
-    assert.equal(mock.requests.length, 0, 'failed Claude rebind must not start an OpenCode/LLM request')
+    const switched = await postSessionDriver(uiHandler, sessionId, 'claude')
+    assert.equal(switched.status, 200, JSON.stringify(switched.body))
+    assert.equal(switched.body.session.effectiveDriver, 'claude')
+    assert.equal(dock.getBinding(sessionId), 'claude')
+    assert.ok(host.ctx.agents.get(sessionId), 'custom base URL rebinds to Claude')
+    assert.equal(mock.requests.length, 0, 'preflight must not issue a model request')
   } finally {
     await mock.close()
     if (ctx) await ctx.cleanup()

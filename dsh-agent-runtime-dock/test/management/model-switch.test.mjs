@@ -417,8 +417,8 @@ test('O7 refreshSessionModelBinding fails closed on credential/compatibility err
   assert.equal(store.writes.length, writesBefore)
   state.resolve = true
 
-  // Incompatible endpoint -> adapter compatibility fails, old binding stays.
-  state.endpoint = 'http://127.0.0.1:11434/v1'
+  // Invalid non-http endpoint -> adapter compatibility fails, old binding stays.
+  state.endpoint = 'ftp://127.0.0.1:11434/v1'
   setClock(3000)
   await assert.rejects(
     () => manager.refreshSessionModelBinding({ sessionId: 's-fail', runtimeId: 'claude-code', driverId: 'claude' }),

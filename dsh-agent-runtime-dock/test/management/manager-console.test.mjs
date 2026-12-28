@@ -124,7 +124,7 @@ test('AgentRuntimeManager: detectAll state machine, model status, config updates
     const detectedChanged = await manager.detectRuntime('claude-code')
     assert.equal(detectedChanged.model.config.modelId, 'deepseek-pro')
 
-    state.endpoint = 'http://127.0.0.1:1234/v1'
+    state.endpoint = 'ftp://127.0.0.1:1234/v1'
     const detailEndpoint = await manager.detectRuntime('claude-code')
     assert.equal(detailEndpoint.status, 'model_incompatible')
     assert.equal(detailEndpoint.ready, false)
@@ -188,7 +188,7 @@ test('AgentRuntimeManager: detectAll state machine, model status, config updates
     noCli.manager.dispose()
 
     // Model incompatibility is also reported as a failed connection preparation.
-    state.endpoint = 'http://127.0.0.1:1234/v1'
+    state.endpoint = 'ftp://127.0.0.1:1234/v1'
     const incompatibleTest = await manager.testConnection('claude-code')
     assert.equal(incompatibleTest.ok, false)
     assert.equal(incompatibleTest.stage, 'model')

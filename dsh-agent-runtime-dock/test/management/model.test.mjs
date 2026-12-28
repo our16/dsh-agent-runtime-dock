@@ -189,8 +189,12 @@ test('Claude adapter: Anthropic endpoint rule, env/arg mapping, unsupported para
   assert.equal(registry.checkCompatibility('claude', { ...config, endpoint: 'https://api.anthropic.com/v1/messages' }).compatible, true)
   assert.equal(registry.checkCompatibility('claude', { ...config, endpoint: 'https://api.anthropic.com' }).compatible, true)
   const openai = registry.checkCompatibility('claude', { ...config, endpoint: 'http://127.0.0.1:11434/v1' })
-  assert.equal(openai.compatible, false)
-  assert.ok(openai.reasons.some((r) => r.code === 'CHECK_ENDPOINT'))
+  assert.equal(openai.compatible, true, 'any valid http(s) base URL is attempted; the real gateway decides')
+  const openaiSdk = registry.buildSdkConfig('claude', { ...config, endpoint: 'http://127.0.0.1:11434/v1' }, { secretValue: 'sk-test' })
+  assert.equal(openaiSdk.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:11434', 'trailing /v1 is normalized so Claude Code calls <base>/v1/messages')
+  const invalidEndpoint = registry.checkCompatibility('claude', { ...config, endpoint: 'ftp://127.0.0.1/v1' })
+  assert.equal(invalidEndpoint.compatible, false)
+  assert.ok(invalidEndpoint.reasons.some((r) => r.code === 'CHECK_ENDPOINT'))
 
   // Credential missing / not configured blocks.
   assert.equal(registry.checkCompatibility('claude', { ...config, credentials: { source: 'dsh', secretRef: 'DEEPSEEK_API_KEY', configured: false } }).compatible, false)
@@ -205,56 +209,36 @@ test('Claude adapter: Anthropic endpoint rule, env/arg mapping, unsupported para
 
   // Provider list: custom provider accepted only with an Anthropic-compatible endpoint.
   assert.equal(registry.checkCompatibility('claude', { ...config, providerId: 'local-custom' }).compatible, true)
-  assert.equal(registry.checkCompatibility('claude', { ...config, providerId: 'local-custom', endpoint: 'http://localhost:1234/v1' }).compatible, false)
+  assert.equal(registry.checkCompatibility('claude', { ...config, providerId: 'local-custom', endpoint: 'http://localhost:1234/v1' }).compatible, true)
 })
 
-test('Claude adapter: explicit trust env/file and metadata protocol accept dual-protocol gateways hot', () => {
+test('Claude adapter: arbitrary http(s) base URLs are accepted and normalized for /v1/messages', () => {
   const registry = new ModelAdapterRegistry()
-  const gateway = makeResolved({
+  const base = makeResolved({
     providerId: 'claude-gateway',
     modelId: 'glm-5.3-flash-zp',
     endpoint: 'http://172.21.11.82/public/',
     credentials: { source: 'dsh', secretRef: 'GATEWAY_KEY', configured: true },
     metadata: { modelName: 'GLM 5.3 Flash', providerName: 'LiteLLM', protocol: 'openai-completions' },
   })
-  const rejected = registry.checkCompatibility('claude', gateway)
-  assert.equal(rejected.compatible, false)
-  assert.ok(rejected.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
-  assert.match(rejected.reasons.find((reason) => reason.code === 'CHECK_ENDPOINT').message, /anthropic-endpoints\.txt/)
-  assert.match(rejected.reasons.find((reason) => reason.code === 'CHECK_ENDPOINT').message, /DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS/)
-
-  // Declarative metadata protocol is sufficient for a known Anthropic-compatible endpoint.
-  const declared = registry.checkCompatibility('claude', {
-    ...gateway,
-    metadata: { ...gateway.metadata, protocol: 'anthropic-messages' },
-  })
-  assert.equal(declared.compatible, true, JSON.stringify(declared))
-
-  // Env and file trust are origin-level and re-read on every check.
-  const previousEnv = process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
-  const previousHome = process.env.DSH_HOME
-  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-anthropic-trust-'))
-  try {
-    process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS = 'http://172.21.11.82'
-    assert.equal(registry.checkCompatibility('claude', gateway).compatible, true)
-    assert.equal(registry.checkCompatibility('claude', { ...gateway, endpoint: 'http://172.21.11.82:8443/public/' }).compatible, false)
-    delete process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
-
-    process.env.DSH_HOME = tempHome
-    const trustDir = path.join(tempHome, 'agent-runtime-dock')
-    fs.mkdirSync(trustDir, { recursive: true })
-    const trustFile = path.join(trustDir, 'anthropic-endpoints.txt')
-    fs.writeFileSync(trustFile, '# enterprise gateway\nhttp://172.21.11.82\n')
-    assert.equal(registry.checkCompatibility('claude', gateway).compatible, true)
-    fs.writeFileSync(trustFile, 'http://other.example\n')
-    assert.equal(registry.checkCompatibility('claude', gateway).compatible, false, 'trust file is read fresh without restart')
-  } finally {
-    if (previousEnv === undefined) delete process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
-    else process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS = previousEnv
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    fs.rmSync(tempHome, { recursive: true, force: true })
+  const cases = [
+    ['http://172.21.11.82/public/', 'http://172.21.11.82/public'],
+    ['http://172.21.11.82/public/v1', 'http://172.21.11.82/public'],
+    ['http://172.21.11.82/public/v1/messages', 'http://172.21.11.82/public'],
+    ['https://api.deepseek.com/anthropic', 'https://api.deepseek.com/anthropic'],
+    ['https://api.anthropic.com', 'https://api.anthropic.com'],
+  ]
+  for (const [endpoint, expectedBase] of cases) {
+    const config = { ...base, endpoint }
+    const compat = registry.checkCompatibility('claude', config)
+    assert.equal(compat.compatible, true, `${endpoint}: ${JSON.stringify(compat)}`)
+    const sdk = registry.buildSdkConfig('claude', config, { secretValue: 'sk-gateway' })
+    assert.equal(sdk.env.ANTHROPIC_BASE_URL, expectedBase, endpoint)
+    assert.equal(sdk.model, 'glm-5.3-flash-zp')
   }
+  const invalid = registry.checkCompatibility('claude', { ...base, endpoint: 'not-a-url' })
+  assert.equal(invalid.compatible, false)
+  assert.ok(invalid.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
 })
 
 test('OpenCode adapter: documented config shape, isolated temp file/env handoff, unverified fail-closed, no secret in config', () => {
@@ -405,9 +389,9 @@ test('ModelBindingService: create, persistence, resume keeps binding, credential
   assert.equal(refreshed.binding.credentialRefreshedAt, 4000)
   assert.equal(refreshed.binding.createdAt, 1000)
 
-  // Incompatible model on resume is blocked (Claude adapter rejects OpenAI endpoint).
+  // Incompatible model on resume is blocked (unsupported reasoning effort).
   clock = 5000
-  state.settings = [{ ns: 'llm-deepseek', revision: 5, value: { baseURL: 'http://127.0.0.1:1234/v1', apiKeyEnv: 'DEEPSEEK_API_KEY_2' } }]
+  state.selection = { provider: 'deepseek-official', model: 'deepseek-pro', reasoningEffort: 'ultra' }
   state.credentialStatus = async (ref) => ({ secretRef: ref, configured: true })
   await assert.rejects(
     () => service.resolveForSession({ sessionId: 's-1', runtimeId: 'claude-code', driverId: 'claude', mode: 'resume', allowSwitch: true }),
@@ -517,11 +501,11 @@ test('RuntimeModelResolver: pi-ai per-model endpoint/protocol/efforts fallback a
   // A user-supplied non-OpenCode endpoint is not routed to the Anthropic
   // gateway: Claude stays fail-closed there and for every other provider.
   const overriddenClaude = registry.checkCompatibility('claude', overridden)
-  assert.equal(overriddenClaude.compatible, false)
-  assert.ok(overriddenClaude.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  assert.equal(overriddenClaude.compatible, true, 'custom base URL is attempted with /v1/messages')
+  const overriddenClaudeSdk = registry.buildSdkConfig('claude', overridden, { secretValue: 'sk-test' })
+  assert.equal(overriddenClaudeSdk.env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:4321')
   const foreignProvider = registry.checkCompatibility('claude', { ...resolved, providerId: 'custom-provider' })
-  assert.equal(foreignProvider.compatible, false)
-  assert.ok(foreignProvider.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  assert.equal(foreignProvider.compatible, true, 'custom provider endpoint is attempted; real gateway response decides')
 
   // Anthropic-protocol opencode-go models resolve the /anthropic endpoint and pass both adapters.
   state.settings = [{ ns: 'llm-pi-ai', revision: 9, value: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY' } } } }]

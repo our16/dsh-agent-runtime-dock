@@ -359,10 +359,10 @@ export function buildUiApiErrorHint(error) {
       if (hasReason('CHECK_PROVIDER')) {
         return `当前 DSH 模型 ${label} 的 Provider 不受 Claude Code 支持。请到 DSH 模型选择器改用 Anthropic Messages 协议模型（如 deepseek-official，或 opencode-go 的 minimax-m3 等 /anthropic 端点模型），或改选 OpenCode / dsh 驱动后重试。`
       }
-      const trustHint = hasReason('CHECK_ENDPOINT')
-        ? '若使用 LiteLLM / OneAPI / new-api 等同时支持 Anthropic 协议的双协议网关，可将网关 origin 写入 ~/.dsh/agent-runtime-dock/anthropic-endpoints.txt，或设置环境变量 DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS，或在模型 metadata 中声明 protocol: anthropic-messages 后重试（无需额外安装 CLI）。'
+      const endpointHint = hasReason('CHECK_ENDPOINT')
+        ? '请确认 DSH 中该模型的 baseURL 是有效的 http(s) 地址；Claude Code 会基于该 baseURL 请求 /v1/messages（Anthropic 消息格式），具体连通性由实际网关响应决定。'
         : ''
-      return `当前 DSH 模型 ${label}${detail} 无法由 Claude Code 按 Anthropic Messages 协议访问。deepseek-official 等 Anthropic 端点模型可直接使用；opencode-go 的官方端点会自动经 OpenCode Go 的 Anthropic 网关（Console 协议转译），无需改用其他模型；若 opencode-go 配置了自定义 baseURL，请移除后重试。${trustHint}也可改选 OpenCode / dsh 驱动后重试。`
+      return `当前 DSH 模型 ${label}${detail} 无法由 Claude Code 按 Anthropic Messages 协议访问。deepseek-official 等 Anthropic 端点模型可直接使用；opencode-go 的官方端点会自动经 OpenCode Go 的 Anthropic 网关（Console 协议转译），无需改用其他模型；若 opencode-go 配置了自定义 baseURL，请移除后重试。${endpointHint}也可改选 OpenCode / dsh 驱动后重试。`
     }
     if (hasReason('CHECK_ENDPOINT') && facts.endpoint === undefined) {
       return `无法为当前 DSH 模型 ${label} 解析可用的 endpoint${protocolLabel === undefined ? '' : `（协议：${protocolLabel}）`}。请检查 DSH 中该 Provider 的 endpoint/baseURL 配置，或到 DSH 模型选择器改用其他模型；也可改选 dsh 驱动后重试。`

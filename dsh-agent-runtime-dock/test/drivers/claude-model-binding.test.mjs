@@ -300,10 +300,10 @@ dshTest('MB04 missing/invalid credential and incompatible endpoint fail closed b
     }
   }
 
-  // Non-Anthropic endpoint -> adapter incompatibility; unsupported effort remains fail-closed.
+  // Non-http endpoint -> adapter incompatibility; unsupported effort remains fail-closed.
   {
     const { host, sdk, dock, manager, modelState } = await setupHost({
-      modelOptions: { endpoint: 'http://127.0.0.1:11434/v1' },
+      modelOptions: { endpoint: 'ftp://127.0.0.1/v1' },
     })
     try {
       dock.selectDriver('sess-mb04-endpoint', 'claude')

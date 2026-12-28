@@ -50,6 +50,16 @@ const TURN_COMPLETING_NATIVE_EVENTS = new Set(['session.execution.succeeded', 's
 // revalidates the runtime config and the executable's mtime/size before reuse.
 const RUNTIME_DETECTION_REUSE_MS = 5 * 60_000
 
+function openCodeDetectedVersion(detected) {
+  const cliVersion = detected?.cli?.installed === true && typeof detected?.version === 'string' && detected.version.length > 0
+    ? detected.version
+    : undefined
+  return {
+    version: cliVersion ?? OPENCODE_SDK_VERSION,
+    allowMissingCli: cliVersion === undefined,
+  }
+}
+
 function copyStateDir(from, to) {
   if (typeof from !== 'string' || typeof to !== 'string' || !fs.existsSync(from)) return false
   fs.mkdirSync(path.dirname(to), { recursive: true })
@@ -829,6 +839,7 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
     let spec
     try {
       const detail = await manager.detectRuntime(ctx.runtimeId, { reuseRecentMs: RUNTIME_DETECTION_REUSE_MS })
+      const detected = openCodeDetectedVersion(detail)
       spec = await manager.prepareLaunch(ctx.runtimeId, {
         detail,
         modelConfig: launchModelConfig,
@@ -836,6 +847,8 @@ class OpenCodeSessionRuntime extends StandardDriverRuntime {
         extraArgs: [],
         cwd: ctx.projectDirectory,
         sessionId: ctx.dshSessionId,
+        allowMissingCli: detected.allowMissingCli,
+        runtimeVersion: detected.version,
       })
     } catch (error) {
       throw openCodeModelBindingError(error, 'Could not prepare OpenCode model switch launch')
@@ -1310,7 +1323,8 @@ function buildOpenCodeDriver(options = {}) {
     } catch (error) {
       throw openCodeError('OPENCODE_START_FAILED', `Could not detect OpenCode runtime: ${redactText(String(error?.message ?? error), [])}`, { cause: error })
     }
-    const detectedVersion = detected?.version
+    const detectedRuntime = openCodeDetectedVersion(detected)
+    const detectedVersion = detectedRuntime.version
 
     let preResolvedBinding = precommittedBinding
     let creating = resume === undefined && precommittedBinding === undefined
@@ -1392,6 +1406,8 @@ function buildOpenCodeDriver(options = {}) {
         extraArgs: [],
         cwd: meta?.cwd,
         sessionId: dshSessionId,
+        allowMissingCli: detectedRuntime.allowMissingCli,
+        runtimeVersion: detectedVersion,
       })
     } catch (error) {
       const code = error?.code === 'MODEL_ADAPTER_UNVERIFIED' || error?.code === 'MODEL_INCOMPATIBLE'
@@ -1665,7 +1681,7 @@ function buildOpenCodeDriver(options = {}) {
     let detectedVersion
     try {
       const detected = await manager.detectRuntime(runtimeId, { reuseRecentMs: RUNTIME_DETECTION_REUSE_MS })
-      detectedVersion = detected?.version
+      detectedVersion = openCodeDetectedVersion(detected).version
     } catch (error) {
       throw openCodeError('OPENCODE_START_FAILED', `Could not detect OpenCode runtime: ${redactText(String(error?.message ?? error), [])}`, { cause: error })
     }
