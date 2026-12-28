@@ -208,6 +208,55 @@ test('Claude adapter: Anthropic endpoint rule, env/arg mapping, unsupported para
   assert.equal(registry.checkCompatibility('claude', { ...config, providerId: 'local-custom', endpoint: 'http://localhost:1234/v1' }).compatible, false)
 })
 
+test('Claude adapter: explicit trust env/file and metadata protocol accept dual-protocol gateways hot', () => {
+  const registry = new ModelAdapterRegistry()
+  const gateway = makeResolved({
+    providerId: 'claude-gateway',
+    modelId: 'glm-5.3-flash-zp',
+    endpoint: 'http://172.21.11.82/public/',
+    credentials: { source: 'dsh', secretRef: 'GATEWAY_KEY', configured: true },
+    metadata: { modelName: 'GLM 5.3 Flash', providerName: 'LiteLLM', protocol: 'openai-completions' },
+  })
+  const rejected = registry.checkCompatibility('claude', gateway)
+  assert.equal(rejected.compatible, false)
+  assert.ok(rejected.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
+  assert.match(rejected.reasons.find((reason) => reason.code === 'CHECK_ENDPOINT').message, /anthropic-endpoints\.txt/)
+  assert.match(rejected.reasons.find((reason) => reason.code === 'CHECK_ENDPOINT').message, /DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS/)
+
+  // Declarative metadata protocol is sufficient for a known Anthropic-compatible endpoint.
+  const declared = registry.checkCompatibility('claude', {
+    ...gateway,
+    metadata: { ...gateway.metadata, protocol: 'anthropic-messages' },
+  })
+  assert.equal(declared.compatible, true, JSON.stringify(declared))
+
+  // Env and file trust are origin-level and re-read on every check.
+  const previousEnv = process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
+  const previousHome = process.env.DSH_HOME
+  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-anthropic-trust-'))
+  try {
+    process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS = 'http://172.21.11.82'
+    assert.equal(registry.checkCompatibility('claude', gateway).compatible, true)
+    assert.equal(registry.checkCompatibility('claude', { ...gateway, endpoint: 'http://172.21.11.82:8443/public/' }).compatible, false)
+    delete process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
+
+    process.env.DSH_HOME = tempHome
+    const trustDir = path.join(tempHome, 'agent-runtime-dock')
+    fs.mkdirSync(trustDir, { recursive: true })
+    const trustFile = path.join(trustDir, 'anthropic-endpoints.txt')
+    fs.writeFileSync(trustFile, '# enterprise gateway\nhttp://172.21.11.82\n')
+    assert.equal(registry.checkCompatibility('claude', gateway).compatible, true)
+    fs.writeFileSync(trustFile, 'http://other.example\n')
+    assert.equal(registry.checkCompatibility('claude', gateway).compatible, false, 'trust file is read fresh without restart')
+  } finally {
+    if (previousEnv === undefined) delete process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS
+    else process.env.DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS = previousEnv
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    fs.rmSync(tempHome, { recursive: true, force: true })
+  }
+})
+
 test('OpenCode adapter: documented config shape, isolated temp file/env handoff, unverified fail-closed, no secret in config', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m2-opencode-'))
   try {

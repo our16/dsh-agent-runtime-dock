@@ -79,7 +79,7 @@ DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 - Node.js >= 24（已用 DSH 自带 Node v24.22.3 验证）
 - DeepSeek Harness 0.4.0-rc.1（peer 宿主）
-- OpenCode 2.6.7（OpenCode Driver 的 CLI 版本探测与门禁，其他版本 fail-closed）
+- OpenCode 2.6.7（OpenCode Driver 的可选 CLI 版本探测与门禁，其他版本 fail-closed；不安装外部 CLI 不影响 Native/Claude）
 - `@anthropic-ai/claude-agent-sdk@0.3.358`（Claude Driver 的官方 SDK 依赖；使用本机 Claude Code 认证）
 - `@opencode/sdk@2.6.7`（OpenCode Driver 的官方嵌入式 SDK 依赖）
 

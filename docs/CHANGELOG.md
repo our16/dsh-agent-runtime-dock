@@ -9,6 +9,7 @@
 - **安全加固**：console-server 无 token 改为 fail-closed、`timingSafeEqual` 比较、移除 UI URL query token；插件 UI API 拒绝跨站 POST 和非 JSON 写请求（403 `UI_API_FORBIDDEN`）。
 - **契约与解耦**：`AgentRuntimeManager` 显式保存 `ctx` / `dock`；`boundMaxTokens` 改为 Runtime 通用 hook；`plugin` / `native-driver` / `link-store` 统一经 `importDshPackage()` 加载 DSH 包；同步修正 AGENTS/README/docs08 的过期口径。
 - **OpenCode 空白会话懒启动**：`createFromData` 切换时只做 runtime/模型/凭证预检、提交 Model Binding 并写入 `nativeSessionId: null` 的 lazy Link；第一条消息才创建嵌入 host/SQLite/event stream/native session，并补写带真实 `nativeSessionId` 的 Link；未发送即切换/关闭不启动 host；空白 lazy 会话重启恢复会回退到安全的 blank 草稿恢复路径。
+- **Claude 双协议网关端点预检**：`claudeEndpointCheck` 增加显式信任通道（`~/.dsh/agent-runtime-dock/anthropic-endpoints.txt` origin 白名单、`DSH_ANTHROPIC_COMPATIBLE_ENDPOINTS`、`metadata.protocol: 'anthropic-messages'`），支持 LiteLLM / OneAPI / new-api 等中性 URL 的 Anthropic Messages 网关；热读取、未信任端点仍 fail-closed，不依赖外部 CLI。
 - **测试**：新增 P0/P1/安全/lazy 回归（OpenCode 失败清理、Dock invalid handle、lazy 首消息/首个 Link 刷新、lazy 空白 resume、UI CSRF、console fail-closed）。真实 DSH 0.4 套件与默认套件均通过。
 
 ## 2.0.0 — 2026-12-27

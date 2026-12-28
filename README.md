@@ -79,7 +79,7 @@ See [`docs/00-joint-audit-report.md`](./docs/00-joint-audit-report.md) (joint au
 
 - Node.js >= 24 (DSH bundled Node v24.22.3 verified)
 - DeepSeek Harness 0.4.0-rc.1 (peer runtime)
-- OpenCode 2.6.7 (CLI/runtime detection for the OpenCode Driver; version-gated, fail-closed for other versions)
+- OpenCode 2.6.7 (optional CLI/runtime detection for the OpenCode Driver; version-gated, fail-closed for other versions; installing no external CLI does not block Native/Claude)
 - `@anthropic-ai/claude-agent-sdk@0.3.358` (bundled dependency of the Claude Driver; official SDK, local Claude Code auth)
 - `@opencode/sdk@2.6.7` (bundled dependency of the OpenCode Driver; official embedded OpenCode host)
 
