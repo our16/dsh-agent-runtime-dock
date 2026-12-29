@@ -2,10 +2,13 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
-## Unreleased — relax OpenCode/Claude runtime version gates
+## 2.0.2 — 2026-12-29
+
+2.0.2 为 2.0.1 的运行时兼容性与设置页体验补丁：取消 Claude Code / OpenCode 版本号强校验，并展示驱动安装状态。
 
 - **不再强校验 OpenCode / Claude Code 运行时版本**：`CLAUDE_VERSION_SUPPORT` / `OPENCODE_VERSION_SUPPORT` 仅保留已验证版本信息，不再按版本号拒绝调用（DSH 宿主版本门禁保持不变）；OpenCode 模型适配器移除 `testedVersions` 版本门禁，OpenCode Driver 移除 SDK/CLI 版本校验，只要能加载并调用即可启动。
-- 更新版本支持测试、管理台状态测试与浏览器端/客户端错误提示文案。
+- **驱动安装状态小点**：Agent Runtime 设置页已注册驱动卡片在图标旁展示状态点——已安装为绿色、未安装为灰色；`dsh` Native 始终为已安装，Claude/OpenCode 通过运行时 CLI 发现结果判断（不启动进程、不做版本探测）。
+- 更新版本支持测试、管理台状态测试、客户端渲染测试与错误提示/README 文案。
 
 ## 2.0.1 — 2026-12-28
 

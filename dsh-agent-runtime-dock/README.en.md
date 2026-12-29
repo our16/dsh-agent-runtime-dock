@@ -4,7 +4,7 @@
 
 A DeepSeek Harness (DSH) 0.4 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
-> Current version: **2.0.1**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.0.1 acceptance report](../docs/2.0.1/acceptance-report.md) for verification and known limitations.
+> Current version: **2.0.2**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.0.2 acceptance report](../docs/2.0.2/acceptance-report.md) for verification and known limitations.
 
 Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm: <https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
@@ -21,6 +21,7 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 
 **Capabilities**
 
+- **2.0.2 updates**: Claude/OpenCode runtime versions are not hard-gated (any callable runtime is accepted); registered driver cards show green/gray install dots.
 - **2.0.1 fixes**: failed resource cleanup, rebind moved into Dock with rollback, console/UI API hardening, lazy OpenCode host startup for blank sessions, Claude accepting any http(s) base URL and calling `/v1/messages`, and OpenCode falling back to the bundled SDK when no external CLI is installed.
 - **DSH 0.4 adaptation and live fixes (2.0.0)**: supports DSH `>=0.4.0-rc.1 <0.5.0-0` (DSH 0.3 is no longer supported); adapts `AgentFactory.start`, `ctx.agents.resume` and `Agent.wake()`; AskUserQuestion uses the `wait.callId` Client card; queued/steer messages are appended as `user/message` after the facade's next-step claim so they appear in the transcript.
 - **Per-session routing**: one Agent Loop per session; the default driver is used for new sessions, blank sessions can switch, and sessions lock once a turn starts.
@@ -80,7 +81,7 @@ The console URL is exposed through the `agentRuntimeConsole` service; it is disa
 ## Docs and license
 
 - [Changelog](../docs/CHANGELOG.md) — version history and verification reports live under `docs/`
-- [2.0.1 acceptance report](../docs/2.0.1/acceptance-report.md) (lifecycle, security, lazy startup and base URL fixes); [2.0.0 report](../docs/2.0.0/acceptance-report.md) (DSH 0.4 adaptation); the [0.4 adaptation report](../docs/0.4/adaptation-report.md) and [1.5.2 report](../docs/1.5.2/acceptance-report.md) are accompanying/historical records
+- [2.0.2 acceptance report](../docs/2.0.2/acceptance-report.md) (version relaxation and install status dots); [2.0.1 report](../docs/2.0.1/acceptance-report.md) (lifecycle, security, lazy startup and base URL fixes); [2.0.0 report](../docs/2.0.0/acceptance-report.md) (DSH 0.4 adaptation); the [0.4 adaptation report](../docs/0.4/adaptation-report.md) and [1.5.2 report](../docs/1.5.2/acceptance-report.md) are accompanying/historical records
 - [Agent Driver interface standard](../docs/protocol/agent-driver-interface.md) / [event mapping standard](../docs/protocol/agent-event-mapping.md) / [standard Agent Driver interface definition](../docs/10-standard-agent-driver-interface.md)
 - [Architecture and M2 docs index](../docs/m2/README.md)
 - [M3 OpenCode acceptance report](../docs/m3/m3-acceptance-report.md)

@@ -4,7 +4,7 @@
 
 [GitHub 仓库](https://github.com/our16/dsh-agent-runtime-dock) · [npm 包](https://www.npmjs.com/package/dsh-agent-runtime-dock) · [MIT 许可证](./LICENSE)
 
-> **DeepSeek Harness (DSH) 0.4.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [2.0.1 验收报告](./docs/2.0.1/acceptance-report.md)。
+> **DeepSeek Harness (DSH) 0.4.x 外部 Agent Driver 基础设施**：标准 `StandardAgentDriver` 基础接口、通用的 `ExternalAgentFacade`、OpenCode Driver（官方嵌入式 `@opencode/sdk` 2.6.7），以及 Claude Driver（官方 Claude Agent SDK）。两个外部 Driver 当前兼容等级均为 **L2**（`tools.hostBridge: 'full'`、`tools.parallelCalls: false`）；当前能力、限制与验证结果见 [2.0.2 验收报告](./docs/2.0.2/acceptance-report.md)。
 
 ## 项目简介
 
@@ -52,6 +52,7 @@ DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 ## 当前进度
 
+- **2.0.2 — 运行时版本放宽 + 驱动安装状态小点（2026-12-29）**：Claude Code / OpenCode 运行时版本不再按版本号强校验（DSH 宿主范围门禁保持）；OpenCode 接受任意可调用的 SDK/CLI 版本；设置页驱动卡片根据 CLI 发现结果显示绿/灰安装状态点。验证见 [2.0.2 验收报告](./docs/2.0.2/acceptance-report.md)。
 - **2.0.1 — 生命周期、安全、OpenCode 懒启动与 Claude baseURL 修复（2026-12-28）**：补齐失败资源回收、将空白会话 rebind 下沉到 Dock 并修复回滚；收紧控制台/UI API 安全；OpenCode 空白会话切换改为首条消息懒启动并刷新 Link；Claude 接受任意合法 http(s) baseURL，归一化尾部 `/v1`/`/v1/messages` 并请求 `<base>/v1/messages`；未安装外部 CLI 时 OpenCode 回退随包 `@opencode/sdk` 2.6.7。验证见 [2.0.1 验收报告](./docs/2.0.1/acceptance-report.md)。
 - **2.0.0 — DSH 0.4.0-rc.1 适配（2026-12-27）**：宿主支持范围改为 `>=0.4.0-rc.1 <0.5.0-0`，不再兼容 DSH 0.3（宿主范围不兼容变更）。Factory Capture / `Dock.start` / Native `factory.start` 适配 0.4 的 `AgentFactory.start` 与 `ctx.agents.resume`；`ExternalAgentFacade` 实现 `Agent.wake()`；AskUserQuestion 通过 `ctx.get('userQuestions')` 访问服务并使用 0.4 的 `wait.callId` 提问卡片；连续 priority-now steer 不再把中间 `error_during_execution` 误报为 `CLAUDE_EXECUTION_FAILED`；排队/steer 消息在 Facade next-step claim 后写入 `user/message`，聊天记录正常显示。验证见 [2.0.0 验收报告](./docs/2.0.0/acceptance-report.md) 与 [0.4 适配报告](./docs/0.4/adaptation-report.md)。
 - **1.5.2 — Claude 续跑/流式修复 + OpenCode 切换提速（2026-12-27）**：Claude 恢复会话排空后台任务（`task-notification` result）或 steer 后仍有排队提示（`queued_turn_count > 0` 的中间 result）时不再提前关闭 turn/query，排队提示不会丢失；同一 API 响应（相同 `message.id`）的逐 block 流式 `assistant` 事件合并为一个 step / `assistant/message`，全部工具调用一起声明，不再产生虚假工具失败。OpenCode 最近检测结果 5 分钟内可复用（配置或可执行文件变化即失效），空白会话 rebind 不再阻塞等待 Host Tool MCP 握手（首个 `send()` 前等待就绪），客户端首次 `/state` 轮询后台预热检测；启动 GC 仅扫描 `dsh-runtime-launch-*` 目录。验证见 [1.5.2 验收报告](./docs/1.5.2/acceptance-report.md)。
@@ -74,7 +75,7 @@ DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 - **M4-L2.2 Model Binding — PASS，已验收（2026-12-26）**：Session create 时绑定 DSH 模型（`version:1` 快照）、`modelId → SDK options.model`、每 turn 按需解析凭证并注入 SDK 子进程 env 且脱敏、配置不可用/不兼容时 fail-closed、按 Session 选择模型并在下一 turn 生效、reasoningEffort 映射（`low/medium/high/xhigh/max`，`off → thinking.disabled`）。能力声明：`models.selection: true`、`models.effort: true`、`models.dynamicDirectory: false`、`compatLevel: 'L1'`；全量 **257/257**。报告：[`docs/m4/m4-l2-model-binding-acceptance-report.md`](./docs/m4/m4-l2-model-binding-acceptance-report.md)。
 - **M4-L2.3 Cross-process Native Session Resume — 已实现，待人工验收**：校验持久化 SessionLink 与 `model-binding`，经 `loopCtx.sessionData.open` 恢复，`resolveModelForSession({ mode:'resume' })` 保留绑定，恢复后首个 turn 使用 SDK `resume: nativeSessionId`，失败显式 `DRIVER_RESUME_FAILED`；真实 OS 进程重启仍为 UNVERIFIED。报告：[`docs/m4/m4-l2-cross-process-resume-report.md`](./docs/m4/m4-l2-cross-process-resume-report.md)。
 
-**2.0.1 文档**：[验收报告](./docs/2.0.1/acceptance-report.md)、[2.0.0 报告](./docs/2.0.0/acceptance-report.md)、[0.4 适配报告](./docs/0.4/adaptation-report.md)、[0.4 修复计划](./docs/0.4/follow-up-plan.md)、[1.5.2 报告](./docs/1.5.2/acceptance-report.md)、[1.5.1 报告](./docs/1.5.1/acceptance-report.md)、[1.5.0 报告](./docs/1.5/acceptance-report.md)、[1.4 设计](./docs/11-1.4-optimization-design.md)、[1.4 执行计划](./docs/1.4/execution-plan.md)。下方历史里程碑条目保留为版本记录；当前能力与限制以 2.0.1 验收报告与包 README 为准。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
+**2.0.2 文档**：[验收报告](./docs/2.0.2/acceptance-report.md)、[2.0.1 报告](./docs/2.0.1/acceptance-report.md)、[2.0.0 报告](./docs/2.0.0/acceptance-report.md)、[0.4 适配报告](./docs/0.4/adaptation-report.md)、[0.4 修复计划](./docs/0.4/follow-up-plan.md)、[1.5.2 报告](./docs/1.5.2/acceptance-report.md)、[1.5.1 报告](./docs/1.5.1/acceptance-report.md)、[1.5.0 报告](./docs/1.5/acceptance-report.md)、[1.4 设计](./docs/11-1.4-optimization-design.md)、[1.4 执行计划](./docs/1.4/execution-plan.md)。下方历史里程碑条目保留为版本记录；当前能力与限制以 2.0.2 验收报告与包 README 为准。路线图：[`docs/m2/m3-roadmap.md`](./docs/m2/m3-roadmap.md)。
 
 ## 环境要求
 
