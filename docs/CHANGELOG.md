@@ -2,6 +2,15 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 2.0.5 — 2026-12-29
+
+2.0.5 为插件图标发布版本（2.0.2 之后的图标专项版本）：新增 DSH 大鲸鱼领队 + 外部 Agent Core 小鲸鱼漩涡 SVG 图标，并固化后续图标更新规则。
+
+- **新增插件图标**：`dsh-agent-runtime-dock/icon.svg`（256×256，约 15 KiB，扁平暖米色底）——中心固定为 DSH 蓝色大鲸鱼，外围漩涡队列当前包含 Claude、OpenCode、Pi 与一个未来 Core 占位小鲸鱼；每条小鲸鱼带品牌徽标。
+- **包元数据**：`package.json` 增加 `"icon": "./icon.svg"`、`exports["./icon"]`，并将 `icon.svg` 纳入 `files`；npm 包内可直接读取图标。
+- **图标更新规则**：新增 [`docs/icon-update-guide.md`](./icon-update-guide.md)，记录当前槽位参数、徽标来源、新增 Core 时的占位替换/统一缩放流程（DSH 主鲸鱼固定不变）、包与插件索引读取要求及设计红线。
+- **验证**：`npm pack --dry-run` 确认包内包含 `icon.svg`；默认测试套件通过。
+
 ## 2.0.2 — 2026-12-29
 
 2.0.2 为 2.0.1 的运行时兼容性与设置页体验补丁：取消 Claude Code / OpenCode 版本号强校验，并展示驱动安装状态。

@@ -52,6 +52,7 @@ DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 ## 当前进度
 
+- **2.0.5 — 插件图标发布（2026-12-29）**：新增 256×256 SVG 插件图标（`dsh-agent-runtime-dock/icon.svg`）——中心为 DSH 蓝色大鲸鱼领队，外围是 Claude / OpenCode / Pi / 未来 Core 小鲸鱼漩涡队列，每条小鲸鱼带紧凑品牌徽标；`package.json` 暴露 `icon` / `./icon` 并将 `icon.svg` 纳入发布文件。更新规则见 [图标更新指南](./docs/icon-update-guide.md)。
 - **2.0.2 — 运行时版本放宽 + 驱动安装状态小点（2026-12-29）**：Claude Code / OpenCode 运行时版本不再按版本号强校验（DSH 宿主范围门禁保持）；OpenCode 接受任意可调用的 SDK/CLI 版本；设置页驱动卡片根据 CLI 发现结果显示绿/灰安装状态点。验证见 [2.0.2 验收报告](./docs/2.0.2/acceptance-report.md)。
 - **2.0.1 — 生命周期、安全、OpenCode 懒启动与 Claude baseURL 修复（2026-12-28）**：补齐失败资源回收、将空白会话 rebind 下沉到 Dock 并修复回滚；收紧控制台/UI API 安全；OpenCode 空白会话切换改为首条消息懒启动并刷新 Link；Claude 接受任意合法 http(s) baseURL，归一化尾部 `/v1`/`/v1/messages` 并请求 `<base>/v1/messages`；未安装外部 CLI 时 OpenCode 回退随包 `@opencode/sdk` 2.6.7。验证见 [2.0.1 验收报告](./docs/2.0.1/acceptance-report.md)。
 - **2.0.0 — DSH 0.4.0-rc.1 适配（2026-12-27）**：宿主支持范围改为 `>=0.4.0-rc.1 <0.5.0-0`，不再兼容 DSH 0.3（宿主范围不兼容变更）。Factory Capture / `Dock.start` / Native `factory.start` 适配 0.4 的 `AgentFactory.start` 与 `ctx.agents.resume`；`ExternalAgentFacade` 实现 `Agent.wake()`；AskUserQuestion 通过 `ctx.get('userQuestions')` 访问服务并使用 0.4 的 `wait.callId` 提问卡片；连续 priority-now steer 不再把中间 `error_during_execution` 误报为 `CLAUDE_EXECUTION_FAILED`；排队/steer 消息在 Facade next-step claim 后写入 `user/message`，聊天记录正常显示。验证见 [2.0.0 验收报告](./docs/2.0.0/acceptance-report.md) 与 [0.4 适配报告](./docs/0.4/adaptation-report.md)。
