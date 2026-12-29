@@ -10,7 +10,7 @@
 - 同一 DSH Session 可选择三种 Runtime/Driver：
   - `native`（默认，显示为 `dsh`）：包装官方 DSH `AgentLoop`。
   - `claude`：基于官方 `@anthropic-ai/claude-agent-sdk@0.3.358`。
-  - `opencode`：每 Session 一个私有 `opencode serve`（验证版本 `2.6.7`）。
+  - `opencode`：每 Session 一个私有嵌入式 `@opencode/sdk` 宿主（验证版本 `2.6.7`，无子进程/本地端口）。
 - 外部 Driver 统一通过 `ExternalAgentFacade` 发布为 DSH 原生 Agent，不再触发第二套模型请求。
 - 模型、Provider、Endpoint、凭证统一来自 DSH 的 Model Resolver / Model Adapter / Session Model Binding；Driver 不自行选择模型或读取凭证。
 
@@ -28,7 +28,7 @@
 │  └─ 1.2/                             # 1.2 迁移执行计划、故障矩阵、Spike 报告
 ├─ openspec/                           # OpenSpec change 提案与规格
 └─ dsh-agent-runtime-dock/             # 发布的 npm 包
-   ├─ package.json / package-lock.json
+   ├─ package.json / package-lock.json / icon.svg
    ├─ src/
    │  ├─ index.mjs                     # 公共入口（不静态依赖 DSH 包）
    │  ├─ plugin.mjs                    # Cordis 插件装配与 UI API 挂载
@@ -81,7 +81,7 @@ Set-Location dsh-agent-runtime-dock
 3. **路由与 Link 唯一归属 Dock**：Driver 不直接写 Session Link、不直接选择 Driver；Link 以 DSH Session 日志中的最新 `plugin:agent-driver/session-link` 为准。
 4. **外部会话不跑第二套模型请求**：外部 Driver 使用 `ExternalAgentFacade`；`loopCtx` 中官方 AgentLoop 只为捕获 Factory，不承担外部会话推理。
 5. **模型与凭证单一来源**：模型/Provider/Endpoint/凭证只能来自 DSH Model Resolver / Adapter / Session Model Binding；禁止在 Driver 或 `queryOptions` 中写死或覆盖 model/effort/thinking/`ANTHROPIC_*` 等保留配置。凭证只能瞬时注入子进程环境，不得进入 argv、临时文件、日志、Link 或 binding 记录。
-6. **Fail-closed**：Host 版本不识别/超范围、模型不兼容、凭证不可用、Driver 版本未验证、能力不支持时必须显式报错并拒绝启动或拒绝请求，不能静默降级。
+6. **Fail-closed**：Host 版本不识别/超范围、模型不兼容、凭证不可用、Driver 无法调用、能力不支持时必须显式报错并拒绝启动或拒绝请求，不能静默降级。
 7. **资源所有权**：谁打开 `SessionData` / 子进程 / MCP server，谁负责在所有失败路径关闭；`createFromData` 失败、handle 校验失败、重绑失败回滚都必须释放写句柄，避免 `SessionAlreadyOwnedError` 或孤立 Session。handle `dispose()` 必须幂等。DSH 0.4 下持久化恢复统一走 `ctx.agents.resume({ resumeSessionId })`；`createFromData` 只接受 `mode: 'create'`，`mode: 'restore'` 已由宿主移除。
 8. **不修改官方 DSH 包**：不修改解包目录、生产 DSH profile 的依赖源码或参考项目；通过公共契约和插件适配实现需求。
 9. **历史会话与空白会话**：只有尚未开始 turn 的空白会话允许切换 Driver；非空白/冷历史会话必须保持锁定，不能写入错误选择或破坏 persisted Link/Model Binding。
@@ -89,6 +89,19 @@ Set-Location dsh-agent-runtime-dock
 ## 5. 版本号与发布规范
 
 版本号遵循 **SemVer**：`MAJOR.MINOR.PATCH`，以 `dsh-agent-runtime-dock` npm 包版本为准。
+
+### 5.0 当前迭代基线（2026-12-29）
+
+- **当前发布版本：`dsh-agent-runtime-dock@2.0.5`**（npm `latest`；对应发布 commit `44e9db8`，图标专项版本）。
+- **下一个版本从 `2.0.6` 开始**（按变更类型选择 PATCH/MINOR/MAJOR）；不要基于记忆或历史文档从 `2.0.0` / `2.0.1` / `2.0.2` 重新递增。
+- **已发布版本序列（截至 2026-12-29）**：`2.0.5`（插件图标）← `2.0.2`（运行时版本放宽 + 驱动安装状态点）← `2.0.1`（生命周期/安全/OpenCode 懒启动/Claude baseURL）← `2.0.0`（DSH 0.4 适配）。`2.0.3`、`2.0.4` **从未发布**，不要回填或当作已发布版本。
+- **每次跨版本升级前必须核对以下来源**，取“当前最高已发布版本 + 本次递增位”：
+  1. `node -p "require('./dsh-agent-runtime-dock/package.json').version"`
+  2. `docs/CHANGELOG.md` 最上方的 `## X.Y.Z — YYYY-MM-DD`
+  3. `npm view dsh-agent-runtime-dock version dist-tags --registry=https://registry.npmjs.org/`
+  4. `git log --oneline -5` 与 `git tag --list 'v*'`
+- 当前 DSH 宿主范围：`>=0.4.0-rc.1 <0.5.0-0`；自 `2.0.0` 起不支持 DSH 0.3。
+- 插件图标规则与后续新增 Core 的更新流程见 [`docs/icon-update-guide.md`](./docs/icon-update-guide.md)。
 
 ### 5.1 递增规则
 
