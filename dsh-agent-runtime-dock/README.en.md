@@ -12,11 +12,11 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 
 **Host version**: DeepSeek Harness 0.4.x, requiring `@deepseek-ai/dsh-agent-loop` **`>=0.4.0-rc.1 <0.5.0-0`**. Out-of-range or undetectable host versions fail closed; the plugin does not load and registers no services, drivers or factory.
 
-| Driver | Runtime | CLI support range | Verified version | Notes |
+| Driver | Runtime | Version requirement | Verified version | Notes |
 |---|---|---|---|---|
 | `dsh` (default) | DSH Native | `>=0.4.0-rc.1 <0.5.0-0` | `0.4.0-rc.1` | Wraps the official Agent Loop |
-| `claude` | Claude Code (official Agent SDK `0.3.358`, embedded `2.1.358`) | `>=2.1.0 <2.2.0-0` | `2.1.358` | Available |
-| `opencode` | OpenCode (official embedded `@opencode/sdk` 2.6.7) | `>=2.6.7 <2.7.0-0` | `2.6.7` | Available; other versions are untested and the adapter fails closed by default |
+| `claude` | Claude Code (official Agent SDK `0.3.358`, embedded `2.1.358`) | Not gated (callable is enough) | `2.1.358` | Available; newer versions are not rejected |
+| `opencode` | OpenCode (official embedded `@opencode/sdk` 2.6.7) | Not gated (callable is enough) | `2.6.7` | Available; newer versions are not rejected, bundled SDK is used when CLI is absent |
 | `pi` | Pi | — | — | Not implemented |
 
 **Capabilities**

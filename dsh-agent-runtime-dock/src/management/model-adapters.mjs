@@ -461,10 +461,8 @@ export const openCodeModelAdapter = {
   displayName: 'OpenCode',
   // Verified against OpenCode v2.6.7 during M3-A (real DeepSeek request,
   // streaming JSON events, local Anthropic mock endpoint, isolated config env).
-  // Version-gated: any other OpenCode version remains fail-closed until
-  // explicitly tested and added to testedVersions.
+  // Any callable OpenCode/SDK version is accepted; testedVersions is informational.
   verified: true,
-  testedVersions: ['2.6.7'],
   runtimeModes: ['cli', 'server'],
   supportedProviders: ['deepseek-official', 'openai', 'anthropic', 'opencode', 'opencode-go'],
   acceptsCustomProviders: true,
@@ -613,7 +611,6 @@ export const openCodeModelAdapter = {
   describe() {
     return {
       id: 'opencode', runtimeId: 'opencode', displayName: 'OpenCode', verified: true,
-      testedVersions: [...this.testedVersions],
       runtimeModes: ['cli', 'server'], supportedProviders: [...this.supportedProviders], acceptsCustomProviders: true,
       requiresEndpoint: true, requiresCredential: true, credentialInjection: { ...this.credentialInjection },
       parameters: JSON.parse(JSON.stringify(this.parameters)), capabilities: { ...this.capabilities },

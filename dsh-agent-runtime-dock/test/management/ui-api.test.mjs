@@ -57,8 +57,8 @@ test('ui-api: state exposes driver entries, default driver and a session effecti
   assert.equal(initial.drivers[1].runtimeKind, 'claude')
   assert.deepEqual(initial.drivers[1].features, ['steer', 'questions', 'images', 'host-tools'])
   assert.equal(initial.drivers[0].versionSupport.range, '>=0.4.0-rc.1 <0.5.0-0')
-  assert.equal(initial.drivers[1].versionSupport.range, '>=2.1.0 <2.2.0-0')
-  assert.equal(initial.drivers[2].versionSupport.range, '>=2.6.7 <2.7.0-0')
+  assert.equal(initial.drivers[1].versionSupport.range, '>=0.0.0')
+  assert.equal(initial.drivers[2].versionSupport.range, '>=0.0.0')
   assert.equal(initial.defaultDriver, 'native')
   assert.equal(initial.session, null)
 
@@ -152,6 +152,20 @@ test('ui-api: HTTP write route rejects cross-origin and non-JSON browser request
     headers: { origin: 'http://localhost:3000', host: 'localhost:3000', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
   })
   assert.equal(sameOrigin.status, 200)
+})
+
+test('ui-api: optional driverInstalled hook annotates every driver entry', async () => {
+  const dock = makeFakeDock()
+  const handler = createAgentRuntimeDockUiApi({
+    dock,
+    configPath: tempConfigPath(),
+    driverInstalled: async (drivers) => Object.fromEntries(drivers.map((driver) => [driver.id, driver.id !== 'claude'])),
+  })
+  const state = await invoke(handler, { url: UI_API_PREFIX + '/state' })
+  assert.equal(state.status, 200)
+  assert.deepEqual(state.body.drivers.map((driver) => [driver.id, driver.installed]), [
+    ['native', true], ['claude', false], ['opencode', true],
+  ])
 })
 
 test('ui-api: HTTP route serves state, mutates default/session driver and maps forbidden to 409', async () => {
@@ -329,8 +343,8 @@ test('ui-api: hint builder explains model incompatibility, endpoint, parameters,
   const opencodeCredentialHint = buildUiApiErrorHint(opencodeCredential)
   assert.match(opencodeCredentialHint, /OPENCODE_GO_API_KEY/)
   assert.match(opencodeCredentialHint, /DSH 设置/)
-  const unverified = Object.assign(new Error('OpenCode adapter/version is not verified; refusing to launch'), { code: 'OPENCODE_MODEL_BINDING_FAILED', details: { version: '2.7.0' } })
-  assert.match(buildUiApiErrorHint(unverified), /已验证版本/)
+  const unverified = Object.assign(new Error('OpenCode adapter is not verified; refusing to launch'), { code: 'OPENCODE_MODEL_BINDING_FAILED', details: { version: '2.7.0' } })
+  assert.match(buildUiApiErrorHint(unverified), /不可用|未通过适配检查/)
   const unknown = Object.assign(new Error('driver unavailable'), { code: 'DRIVER_UNKNOWN' })
   assert.match(buildUiApiErrorHint(unknown), /刷新页面/)
   assert.match(buildUiApiErrorHint(new Error('unexpected failure')), /dsh/)

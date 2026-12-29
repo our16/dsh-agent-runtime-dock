@@ -98,6 +98,9 @@ test('AgentRuntimeManager: detectAll state machine, model status, config updates
     assert.equal(byId['claude-code'].model.compatibility.adapterVerified, true)
     assert.equal(byId['opencode'].status, 'not_installed')
     assert.equal(byId['pi'].status, 'not_installed')
+    assert.equal(manager.isRuntimeInstalled('claude-code'), true)
+    assert.equal(manager.isRuntimeInstalled('opencode'), false)
+    assert.equal(manager.isRuntimeInstalled('pi'), false)
     assert.equal(all.summary.available, 1)
     assert.equal(byId['claude-code'].authentication.status, 'authenticated')
     assert.equal(JSON.stringify(all).includes(SECRET), false, 'management snapshot must not contain secret values')
@@ -235,7 +238,7 @@ test('AgentRuntimeManager: model binding through manager and launch with verifie
   }
 })
 
-test('AgentRuntimeManager: out-of-range CLI version is reported incompatible with its supported range', async () => {
+test('AgentRuntimeManager: CLI version is informational and a newer version stays usable', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m2-manager-version-'))
   const binDir = path.join(dir, 'bin')
   fs.mkdirSync(binDir, { recursive: true })
@@ -245,18 +248,17 @@ test('AgentRuntimeManager: out-of-range CLI version is reported incompatible wit
     manager.registry.updateConfig('claude-code', { customPath: cli })
     const detail = await manager.detectRuntime('claude-code')
     assert.equal(detail.version, '2.2.0')
-    assert.equal(detail.status, 'version_incompatible')
-    assert.equal(detail.ready, false)
-    assert.equal(detail.versionSupport.range, '>=2.1.0 <2.2.0-0')
-    assert.equal(detail.versionCompatibility.status, 'incompatible')
-    assert.match(detail.versionCompatibility.message, /此版本不适配/)
-    assert.ok(detail.health.reasons.some((reason) => reason.code === 'VERSION_INCOMPATIBLE' && /不适配/.test(reason.message)))
+    assert.equal(detail.status, 'ready')
+    assert.equal(detail.ready, true)
+    assert.equal(detail.versionSupport.range, '>=0.0.0')
+    assert.equal(detail.versionCompatibility.status, 'compatible')
+    assert.equal(detail.health.reasons.some((reason) => reason.code === 'VERSION_INCOMPATIBLE'), false)
 
     const all = await manager.detectAll()
     const detected = all.runtimes.find((runtime) => runtime.id === 'claude-code')
-    assert.equal(detected.status, 'version_incompatible')
-    assert.equal(detected.versionCompatibility.status, 'incompatible')
-    assert.equal(detected.versionSupport.range, '>=2.1.0 <2.2.0-0')
+    assert.equal(detected.status, 'ready')
+    assert.equal(detected.versionCompatibility.status, 'compatible')
+    assert.equal(detected.versionSupport.range, '>=0.0.0')
   } finally {
     manager.dispose()
     fs.rmSync(dir, { recursive: true, force: true })

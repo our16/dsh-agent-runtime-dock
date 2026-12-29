@@ -102,7 +102,7 @@ export function openCodeManifest(options = {}) {
     capabilities,
     runtime: {
       kind: OPENCODE_RUNTIME_KIND,
-      minVersion: '2.6.7',
+      minVersion: '0.0.0',
       testedVersions: [...OPENCODE_TESTED_VERSIONS],
     },
     permissions: [

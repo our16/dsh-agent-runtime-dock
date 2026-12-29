@@ -16,7 +16,7 @@
 import fs from 'node:fs'
 import { RuntimeManagementError } from './errors.mjs'
 import { RuntimeRegistry } from './runtime-registry.mjs'
-import { detectRuntimeCli } from './cli-discovery.mjs'
+import { detectRuntimeCli, discoverRuntime } from './cli-discovery.mjs'
 import { RUNTIME_STATUS, evaluateRuntimeHealth, summarizeRuntimes } from './health.mjs'
 import { DshModelSource, RuntimeModelResolver, describeModelConfig } from './model-resolver.mjs'
 import { BUILTIN_MODEL_ADAPTERS, ModelAdapterRegistry } from './model-adapters.mjs'
@@ -218,6 +218,23 @@ export class AgentRuntimeManager {
       return { status: 'unknown' }
     } catch (error) {
       return { status: 'unknown', reason: `auth probe failed: ${error?.message ?? error}` }
+    }
+  }
+
+  /** Whether the runtime executable is installed (no version/probe execution). */
+  isRuntimeInstalled(runtimeId) {
+    try {
+      const snapshot = this.registry.snapshot(runtimeId)
+      if (snapshot?.cli === undefined) return false
+      const discovery = discoverRuntime({
+        runtime: snapshot,
+        config: snapshot.config,
+        env: this.env,
+        platform: this.platform,
+      })
+      return discovery?.found === true
+    } catch {
+      return false
     }
   }
 

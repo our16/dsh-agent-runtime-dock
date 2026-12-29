@@ -30,11 +30,13 @@ const FOUND = {
   errors: [],
 }
 
-test('version-support: declares conservative host and CLI support ranges', () => {
+test('version-support: DSH host stays range-gated; Claude/OpenCode runtime versions are informational', () => {
   assert.equal(DSH_COMPAT_RANGE, '>=0.4.0-rc.1 <0.5.0-0')
   assert.equal(DSH_VERSION_SUPPORT.range, DSH_COMPAT_RANGE)
-  assert.equal(CLAUDE_VERSION_SUPPORT.range, '>=2.1.0 <2.2.0-0')
-  assert.equal(OPENCODE_VERSION_SUPPORT.range, '>=2.6.7 <2.7.0-0')
+  assert.equal(CLAUDE_VERSION_SUPPORT.range, '>=0.0.0')
+  assert.equal(OPENCODE_VERSION_SUPPORT.range, '>=0.0.0')
+  assert.deepEqual([...CLAUDE_VERSION_SUPPORT.testedVersions], ['2.1.358'])
+  assert.deepEqual([...OPENCODE_VERSION_SUPPORT.testedVersions], ['2.6.7'])
   assert.equal(PI_VERSION_SUPPORT.verified, false)
   assert.equal(RUNTIME_VERSION_SUPPORT['claude-code'], CLAUDE_VERSION_SUPPORT)
   assert.equal(RUNTIME_VERSION_SUPPORT.opencode, OPENCODE_VERSION_SUPPORT)
@@ -51,7 +53,6 @@ test('version-support: driver manifests and package metadata stay aligned', () =
   assert.equal(opencode.runtime.minVersion, OPENCODE_VERSION_SUPPORT.minVersion)
   assert.deepEqual(opencode.runtime.testedVersions, [...OPENCODE_VERSION_SUPPORT.testedVersions])
   assert.deepEqual([...OPENCODE_TESTED_VERSIONS], [...OPENCODE_VERSION_SUPPORT.testedVersions])
-  assert.deepEqual(openCodeModelAdapter.testedVersions, [...OPENCODE_VERSION_SUPPORT.testedVersions])
 
   assert.equal(versionSupportForDriver('claude', claude).range, CLAUDE_VERSION_SUPPORT.range)
   assert.equal(versionSupportForDriver('opencode', opencode).range, OPENCODE_VERSION_SUPPORT.range)
@@ -59,32 +60,23 @@ test('version-support: driver manifests and package metadata stay aligned', () =
   assert.equal(versionSupportForDriver('pi', {}).verified, false)
 })
 
-test('version-support: evaluateVersionSupport reports supported, untested, incompatible and unknown versions', () => {
+test('version-support: evaluateVersionSupport reports tested, compatible and unknown versions without rejecting newer ones', () => {
   const tested = evaluateVersionSupport('2.1.358', CLAUDE_VERSION_SUPPORT)
   assert.equal(tested.compatible, true)
   assert.equal(tested.status, 'supported')
   assert.equal(tested.tested, true)
 
-  const untested = evaluateVersionSupport('2.1.0', CLAUDE_VERSION_SUPPORT)
-  assert.equal(untested.compatible, true)
-  assert.equal(untested.status, 'compatible')
-  assert.equal(untested.tested, false)
-  assert.match(untested.message, /未单独实机验证/)
-
-  for (const version of ['2.0.9', '2.2.0-0', '2.2.0', '3.0.0']) {
+  for (const version of ['2.0.9', '2.1.0', '2.2.0', '3.0.0']) {
     const result = evaluateVersionSupport(version, CLAUDE_VERSION_SUPPORT)
-    assert.equal(result.compatible, false, version)
-    assert.equal(result.status, 'incompatible', version)
-    assert.match(result.message, /超出支持范围/)
-    assert.match(result.message, /不适配/)
-    assert.equal(result.supportedRange, CLAUDE_VERSION_SUPPORT.range)
+    assert.equal(result.compatible, true, version)
+    assert.equal(result.status, 'compatible', version)
+    assert.equal(result.tested, false, version)
   }
 
-  for (const version of ['2.6.6', '2.7.0-0', '2.7.0']) {
-    assert.equal(evaluateVersionSupport(version, OPENCODE_VERSION_SUPPORT).compatible, false, version)
-  }
   assert.equal(evaluateVersionSupport('2.6.7', OPENCODE_VERSION_SUPPORT).status, 'supported')
-  assert.equal(evaluateVersionSupport('2.6.8', OPENCODE_VERSION_SUPPORT).status, 'compatible')
+  for (const version of ['2.6.6', '2.6.8', '2.7.0', '3.0.0']) {
+    assert.equal(evaluateVersionSupport(version, OPENCODE_VERSION_SUPPORT).compatible, true, version)
+  }
 
   const unknown = evaluateVersionSupport(undefined, CLAUDE_VERSION_SUPPORT)
   assert.equal(unknown.compatible, null)
@@ -99,7 +91,7 @@ test('version-support: evaluateVersionSupport reports supported, untested, incom
 test('version-support: runtime registry snapshots expose cloned support metadata', () => {
   const registry = new RuntimeRegistry()
   const claude = registry.snapshot('claude-code')
-  assert.equal(claude.minVersion, '2.1.0')
+  assert.equal(claude.minVersion, '0.0.0')
   assert.deepEqual(claude.versionSupport, cloneVersionSupport(CLAUDE_VERSION_SUPPORT))
   assert.equal(claude.versionSupport.range, CLAUDE_VERSION_SUPPORT.range)
   assert.notEqual(claude.versionSupport.testedVersions, CLAUDE_VERSION_SUPPORT.testedVersions)
@@ -120,21 +112,20 @@ test('version-support: runtime registry snapshots expose cloned support metadata
   assert.equal(versionSupportForRuntime({ supportedRange: '>=2.0.0 <3.0.0-0' }).range, '>=2.0.0 <3.0.0-0')
 })
 
-test('version-support: health marks out-of-range CLI versions incompatible with an explicit hint', () => {
+test('version-support: health does not reject newer Claude/OpenCode CLI versions', () => {
   const registry = new RuntimeRegistry()
   const claude = registry.snapshot('claude-code')
   const readyModel = { status: 'compatible', compatible: true, adapterVerified: true, reasons: [] }
 
-  const outOfRange = evaluateRuntimeHealth({
+  const newer = evaluateRuntimeHealth({
     runtime: claude, discovery: FOUND, probe: { ok: true, code: 0 }, version: '2.2.0',
     auth: 'authenticated', model: readyModel, driverRegistered: true,
   })
-  assert.equal(outOfRange.status, RUNTIME_STATUS.VERSION_INCOMPATIBLE)
-  assert.equal(outOfRange.ready, false)
-  assert.equal(outOfRange.versionSupport.range, CLAUDE_VERSION_SUPPORT.range)
-  assert.equal(outOfRange.versionCompatibility.status, 'incompatible')
-  assert.match(outOfRange.versionCompatibility.message, /此版本不适配/)
-  assert.ok(outOfRange.reasons.some((reason) => reason.code === 'VERSION_INCOMPATIBLE' && /不适配/.test(reason.message)))
+  assert.equal(newer.status, RUNTIME_STATUS.READY)
+  assert.equal(newer.ready, true)
+  assert.equal(newer.versionSupport.range, '>=0.0.0')
+  assert.equal(newer.versionCompatibility.status, 'compatible')
+  assert.equal(newer.reasons.some((reason) => reason.code === 'VERSION_INCOMPATIBLE'), false)
 
   const inRange = evaluateRuntimeHealth({
     runtime: claude, discovery: FOUND, probe: { ok: true, code: 0 }, version: '2.1.0',

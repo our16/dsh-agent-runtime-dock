@@ -21,19 +21,20 @@ export const DSH_VERSION_SUPPORT = Object.freeze({
 
 export const CLAUDE_VERSION_SUPPORT = Object.freeze({
   label: 'Claude Code',
-  range: '>=2.1.0 <2.2.0-0',
-  minVersion: '2.1.0',
+  // Version ranges are informational only: any callable Claude Code/SDK is
+  // accepted; testedVersions records the version used for acceptance.
+  range: '>=0.0.0',
+  minVersion: '0.0.0',
   testedVersions: Object.freeze(['2.1.358']),
   verified: true,
 })
 
 export const OPENCODE_VERSION_SUPPORT = Object.freeze({
   label: 'OpenCode',
-  // M3-A verified OpenCode 2.6.7 end-to-end. Other 2.6.x patches are inside
-  // the compatibility window but are reported as untested, and the model
-  // adapter remains fail-closed unless the version is in testedVersions.
-  range: '>=2.6.7 <2.7.0-0',
-  minVersion: '2.6.7',
+  // Version ranges are informational only: the bundled SDK (or a detected CLI)
+  // is invoked whenever available; testedVersions records the acceptance version.
+  range: '>=0.0.0',
+  minVersion: '0.0.0',
   testedVersions: Object.freeze(['2.6.7']),
   verified: true,
 })

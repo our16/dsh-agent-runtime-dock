@@ -229,6 +229,22 @@ export async function apply(ctx, config = {}) {
           const handler = createAgentRuntimeDockUiApi({
             dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession,
             onStateRequest: () => { if (openCodePrewarmEnabled) warmOpenCodeDetection() },
+            driverInstalled: async (drivers) => {
+              const result = {}
+              for (const driver of drivers) {
+                if (driver.id === 'native' || driver.runtimeKind === 'dsh-native') {
+                  result[driver.id] = true
+                  continue
+                }
+                const runtimeId = driver.runtimeKind === 'claude-code' || driver.id === 'claude'
+                  ? 'claude-code'
+                  : driver.runtimeKind === 'opencode' || driver.id === 'opencode'
+                    ? 'opencode'
+                    : (typeof driver.runtimeKind === 'string' && driver.runtimeKind.length > 0 ? driver.runtimeKind : undefined)
+                result[driver.id] = runtimeId !== undefined && manager?.isRuntimeInstalled?.(runtimeId) === true
+              }
+              return result
+            },
           })
           const dispose = webServer.register({ kind: 'prefix', path: UI_API_PREFIX, auth: 'anonymous', handler })
           webCtx.effect(() => () => { try { dispose() } catch { /* ignore */ } }, 'agentRuntimeDock.uiApi.dispose()')

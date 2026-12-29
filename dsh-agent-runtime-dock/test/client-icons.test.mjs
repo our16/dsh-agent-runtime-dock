@@ -7,9 +7,9 @@ const CLIENT_PATH = new URL('../client.js', import.meta.url)
 
 const DRIVER_STATE = {
   drivers: [
-    { id: 'native', displayName: 'dsh', features: [] },
-    { id: 'claude', displayName: 'Claude Code', features: [] },
-    { id: 'opencode', displayName: 'OpenCode', features: [] },
+    { id: 'native', displayName: 'dsh', features: [], installed: true },
+    { id: 'claude', displayName: 'Claude Code', features: [], installed: false },
+    { id: 'opencode', displayName: 'OpenCode', features: [], installed: true },
   ],
   defaultDriver: 'native',
   sessionDrivers: {},
@@ -207,6 +207,11 @@ test('client icons: settings driver cards, session list and default picker keep 
   assert.equal(walkNodes(tree, (node) => node.type === 'code' && textOfNode(node) === 'session-1').length, 1, 'session id must stay visible')
   const text = textOfNode(tree)
   for (const label of ['dsh', 'claude', 'opencode']) assert.ok(text.includes(label), 'missing label ' + label)
+  const installedDots = walkNodes(tree, (node) => node.props && node.props['data-driver-installed'] !== undefined)
+  assert.equal(installedDots.length, 3, 'each registered driver card shows an installed status dot')
+  assert.deepEqual(installedDots.map((dot) => dot.props['data-driver-installed']), ['true', 'false', 'true'])
+  assert.deepEqual(installedDots.map((dot) => dot.props.style.background), ['#22c55e', '#6b7280', '#22c55e'])
+  assert.deepEqual(installedDots.map((dot) => dot.props.title), ['已安装', '未安装', '已安装'])
 
   trigger.props.onClick()
   tree = runtime.render(settings, {})

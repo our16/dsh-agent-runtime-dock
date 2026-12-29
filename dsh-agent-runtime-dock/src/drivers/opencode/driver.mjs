@@ -18,7 +18,7 @@ import { redactText } from '../../management/runtime-launcher.mjs'
 import { createExternalAgentHandle } from '../../runtime/external-agent-facade.mjs'
 import { DriverResumeFailedError } from '../../errors.mjs'
 import { StandardAgentDriver, StandardDriverRuntime } from '../standard-driver.mjs'
-import { openCodeManifest, OPENCODE_DRIVER_ID, OPENCODE_RUNTIME_ID, OPENCODE_TESTED_VERSIONS } from './capabilities.mjs'
+import { openCodeManifest, OPENCODE_DRIVER_ID, OPENCODE_RUNTIME_ID } from './capabilities.mjs'
 import { openCodeError } from './errors.mjs'
 import { OPENCODE_SDK_VERSION, OpenCodeSdkClient, OpenCodeSdkEventStream, loadOpenCodeSdk } from './sdk-client.mjs'
 import {
@@ -1418,10 +1418,10 @@ function buildOpenCodeDriver(options = {}) {
         ...(code === 'OPENCODE_MODEL_BINDING_FAILED' && typeof error?.code === 'string' ? { details: { causeCode: error.code } } : {}),
       })
     }
-    if (spec.compatibility?.adapterVerified !== true || !OPENCODE_TESTED_VERSIONS.includes(detectedVersion)) {
+    if (spec.compatibility?.adapterVerified !== true) {
       await manager.launcher.cleanupSpec(spec)
-      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode adapter/version is not verified; refusing to launch', {
-        details: { version: detectedVersion, testedVersions: [...OPENCODE_TESTED_VERSIONS], causeCode: 'MODEL_ADAPTER_UNVERIFIED' },
+      throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', 'OpenCode model adapter is not verified; refusing to launch', {
+        details: { version: detectedVersion, causeCode: 'MODEL_ADAPTER_UNVERIFIED' },
       })
     }
     const cwd = spec.cwd ?? meta?.cwd ?? spec.tempDir ?? process.cwd()
@@ -1461,11 +1461,6 @@ function buildOpenCodeDriver(options = {}) {
     let client
     let stream
     try {
-      if (!OPENCODE_TESTED_VERSIONS.includes(OPENCODE_SDK_VERSION)) {
-        throw openCodeError('OPENCODE_MODEL_BINDING_FAILED', `OpenCode SDK ${OPENCODE_SDK_VERSION} is not in verified versions`, {
-          details: { version: OPENCODE_SDK_VERSION, testedVersions: [...OPENCODE_TESTED_VERSIONS], causeCode: 'MODEL_ADAPTER_UNVERIFIED' },
-        })
-      }
       let sdkConfig
       let hostCatalog
       try {
@@ -1502,8 +1497,8 @@ function buildOpenCodeDriver(options = {}) {
       sdkConfig.content = ''
       client = new OpenCodeSdkClient({ sdk, cwd, version: OPENCODE_SDK_VERSION, secrets })
       const info = await client.getInfo()
-      if (info?.status !== 200 || !OPENCODE_TESTED_VERSIONS.includes(info.json?.version)) {
-        throw new Error('OpenCode SDK info unavailable or version not verified')
+      if (info?.status !== 200) {
+        throw new Error('OpenCode SDK info unavailable')
       }
       stream = new OpenCodeSdkEventStream({ sdk })
       const nativeModel = openCodeNativeModelFromConfig({

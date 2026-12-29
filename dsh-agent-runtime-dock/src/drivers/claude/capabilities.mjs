@@ -106,7 +106,7 @@ export function claudeManifest(options = {}) {
     capabilities: claudeCapabilities(),
     runtime: {
       kind: CLAUDE_RUNTIME_KIND,
-      minVersion: '2.1.0',
+      minVersion: '0.0.0',
       testedVersions: [...CLAUDE_TESTED_VERSIONS],
     },
     permissions: [

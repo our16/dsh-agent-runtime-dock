@@ -241,19 +241,18 @@ test('Claude adapter: arbitrary http(s) base URLs are accepted and normalized fo
   assert.ok(invalid.reasons.some((reason) => reason.code === 'CHECK_ENDPOINT'))
 })
 
-test('OpenCode adapter: documented config shape, isolated temp file/env handoff, unverified fail-closed, no secret in config', () => {
+test('OpenCode adapter: documented config shape, isolated temp file/env handoff, version-agnostic, no secret in config', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-m2-opencode-'))
   try {
     const registry = new ModelAdapterRegistry()
     const config = makeResolved({ endpoint: 'http://127.0.0.1:4000/v1', credentials: { source: 'dsh', secretRef: 'LOCAL_KEY', configured: true } })
     const compat = registry.checkCompatibility('opencode', config)
     assert.equal(compat.compatible, true)
-    assert.equal(compat.adapterVerified, false)
-    assert.match(compat.unverifiedReason, /version has not been checked/)
-    // Version-gated verification: OpenCode 2.6.7 verified in M3-A; other versions fail closed.
+    assert.equal(compat.adapterVerified, true)
+    assert.equal(compat.unverifiedReason, undefined)
+    // Any callable OpenCode/SDK version is accepted; 2.6.7 is only the tested reference.
     assert.equal(registry.checkCompatibility('opencode', config, { runtimeVersion: '2.6.7' }).adapterVerified, true)
-    assert.equal(registry.checkCompatibility('opencode', config, { runtimeVersion: '2.7.0' }).adapterVerified, false)
-    assert.match(registry.checkCompatibility('opencode', config, { runtimeVersion: '2.7.0' }).unverifiedReason, /not in verified versions/)
+    assert.equal(registry.checkCompatibility('opencode', config, { runtimeVersion: '2.7.0' }).adapterVerified, true)
 
     const generated = openCodeModelAdapter.ensureConfig(config, { credentialConfigured: true })
     assert.equal(generated.$schema, 'https://opencode.ai/config.json')
@@ -270,10 +269,12 @@ test('OpenCode adapter: documented config shape, isolated temp file/env handoff,
     const anthropic = openCodeModelAdapter.ensureConfig(makeResolved(), {})
     assert.equal(anthropic.providers['dsh-deepseek-official'].package, '@opencode/ai/providers/anthropic-compatible')
 
-    // No runtime version (or an untested version) fails closed...
-    assert.throws(() => openCodeModelAdapter.buildLaunchConfig(config, { tempDir: dir, secretValue: 'sk-secret-value' }), (e) => e.code === 'MODEL_ADAPTER_UNVERIFIED')
-    assert.throws(() => openCodeModelAdapter.buildLaunchConfig(config, { tempDir: dir, secretValue: 'sk-secret-value', runtimeVersion: '2.7.0' }), (e) => e.code === 'MODEL_ADAPTER_UNVERIFIED')
-    // ...verified version 2.6.7 works via the normal path, and spike override still generates config.
+    // Missing runtime version or a newer version still works: version is informational.
+    const noVersionLaunch = openCodeModelAdapter.buildLaunchConfig(config, { tempDir: dir, secretValue: 'sk-secret-value' })
+    assert.equal(noVersionLaunch.compatibility.adapterVerified, true)
+    const newerLaunch = openCodeModelAdapter.buildLaunchConfig(config, { tempDir: dir, secretValue: 'sk-secret-value', runtimeVersion: '2.7.0' })
+    assert.equal(newerLaunch.compatibility.adapterVerified, true)
+    assert.equal(newerLaunch.warnings.length, 0)
     const verifiedLaunch = openCodeModelAdapter.buildLaunchConfig(config, { tempDir: dir, secretValue: 'sk-secret-value', runtimeVersion: '2.6.7' })
     assert.equal(verifiedLaunch.compatibility.adapterVerified, true)
     assert.equal(verifiedLaunch.warnings.length, 0)
@@ -295,7 +296,7 @@ test('OpenCode adapter: documented config shape, isolated temp file/env handoff,
     assert.equal(launch.env.DSH_RUNTIME_MODEL_KEY, 'sk-secret-value')
     assert.equal(launch.files[0].content.includes('sk-secret-value'), false, 'secret must not be written into the config file')
     assert.equal(launch.env.OPENCODE_CONFIG_CONTENT.includes('sk-secret-value'), false)
-    assert.equal(launch.warnings.length, 1)
+    assert.equal(launch.warnings.length, 0, 'version is informational; no unverified warning')
 
     // Unsupported param blocks.
     const bad = registry.checkCompatibility('opencode', { ...config, parameters: { ...config.parameters, topP: 0.9 } })

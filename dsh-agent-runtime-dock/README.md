@@ -12,11 +12,11 @@ DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 **宿主版本**：DeepSeek Harness 0.4.x，要求 `@deepseek-ai/dsh-agent-loop` 满足 `>=0.4.0-rc.1 <0.5.0-0`。版本超出范围或无法识别时插件拒绝加载（不注册任何服务 / Driver / Factory）。
 
-| 驱动 | Runtime | CLI 支持范围 | 已验证版本 | 说明 |
+| 驱动 | Runtime | 版本要求 | 已验证版本 | 说明 |
 |---|---|---|---|---|
 | `dsh`（默认） | DSH Native | `>=0.4.0-rc.1 <0.5.0-0` | `0.4.0-rc.1` | 代理官方 Agent Loop |
-| `claude` | Claude Code（官方 Agent SDK `0.3.358` 内嵌 `2.1.358`） | `>=2.1.0 <2.2.0-0` | `2.1.358` | 可用 |
-| `opencode` | OpenCode（官方嵌入式 `@opencode/sdk` 2.6.7） | `>=2.6.7 <2.7.0-0` | `2.6.7` | 可用；其他版本未单独验证，适配器默认 fail-closed |
+| `claude` | Claude Code（官方 Agent SDK `0.3.358` 内嵌 `2.1.358`） | 不校验（只要可调用） | `2.1.358` | 可用；不因版本号拒绝调用 |
+| `opencode` | OpenCode（官方嵌入式 `@opencode/sdk` 2.6.7） | 不校验（只要可调用） | `2.6.7` | 可用；不因版本号拒绝调用，未安装 CLI 时用随包 SDK |
 | `pi` | Pi | — | — | 尚未实现，不支持 |
 
 **已支持的能力**

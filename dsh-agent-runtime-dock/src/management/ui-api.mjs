@@ -336,7 +336,7 @@ export function buildUiApiErrorHint(error) {
     return `没有为 ${driverName} 注册模型适配器，无法切换。请改用 dsh 驱动，或重新加载插件后重试。`
   }
   if (hasCode('MODEL_ADAPTER_UNVERIFIED') || hasReason('MODEL_ADAPTER_UNVERIFIED') || /not verified|unverified/i.test(String(error?.message ?? ''))) {
-    return '所选驱动或运行时版本尚未验证，已拒绝启动。请使用已验证版本（如 OpenCode 2.6.7、Claude Agent SDK 0.3.358），或改用 dsh 驱动后重试。'
+    return '所选驱动或运行时当前不可用或未通过适配检查，已拒绝启动。请确认运行时可以正常调用，或改用 dsh 驱动后重试。'
   }
   if (hasCode('MODEL_BINDING_COMMIT_FAILED') || hasCode('MODEL_BINDING_PERSIST_FAILED')) {
     return '模型绑定未能保存到当前 DSH 会话。请重试；若持续失败，请检查 DSH 会话存储状态，或改用 dsh 驱动。'
@@ -428,14 +428,26 @@ function assertSameOriginJsonPost(req) {
 }
 
 /** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
-export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest }) {
-  const hooks = { isBlank, rebind, onStateRequest }
+export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest, driverInstalled }) {
+  const hooks = { isBlank, rebind, onStateRequest, driverInstalled }
   const stateFor = async (sessionId) => {
     let blank = false
     if (typeof isBlank === 'function' && typeof sessionId === 'string' && sessionId.length > 0) {
       try { blank = (await isBlank(sessionId)) === true } catch { blank = false }
     }
-    return buildUiState(dock, sessionId, { blank, knownBlank: typeof isBlank === 'function' })
+    const state = buildUiState(dock, sessionId, { blank, knownBlank: typeof isBlank === 'function' })
+    if (typeof driverInstalled === 'function') {
+      try {
+        const installed = await driverInstalled(state.drivers)
+        if (installed !== null && typeof installed === 'object') {
+          state.drivers = state.drivers.map((driver) => ({
+            ...driver,
+            installed: installed[driver.id] === true,
+          }))
+        }
+      } catch { /* runtime detection is optional for the settings view */ }
+    }
+    return state
   }
   return async function handleUiRequest(req, res) {
     try {
