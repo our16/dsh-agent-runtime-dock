@@ -69,7 +69,7 @@
 
 | 术语 | 所有权 | 定义 |
 |---|---|---|
-| **Core** | DSH 注册 | 一个已配置的执行后端实例，例如 `claude-sdk`、`opencode-sdk`、`acp.gemini` |
+| **Core** | DSH 注册 | 一个已配置的执行后端实例，例如 `claude`、`opencode`、`acp.gemini` |
 | **CoreDescriptor** | DSH | Core 的安装、Driver、协议、模型选择、认证引用、限制和 Subagent 配置 |
 | **Core Registry** | 插件 | 注册、发现、有效能力、健康状态和 Profile 的统一入口 |
 | **ACP Core Manager** | 插件 | 管理 ACP 进程、连接、协议协商、Session 池和资源释放 |
@@ -325,7 +325,7 @@ UI 和调度只能使用有效能力；未知能力按不支持处理。能力�
 插件为每个启用的 Core 注册一个官方 Provider：
 
 ```text
-name:            core.acp.gemini / core.acp.qwen / core.claude-sdk / core.opencode-sdk
+name:            core.acp.gemini / core.acp.qwen / core.claude / core.opencode
 inheritsParentContext: false
 continuable:    不设置（一次性外部执行）
 capabilities:   agentOptions=false, agentPreset=false, depthLimit=false（DSH 0.4 官方接口，首版）
@@ -339,7 +339,7 @@ start(request): 通过 Core 适配层执行一次任务，返回 SubagentRun
 - `start()` 在发布前失败时清理已创建的原生 Session、ACP 请求和连接引用。
 - 发布后通过 `SubagentRun.result` 返回终态；`dispose()` 幂等，负责取消和清理。
 - `SubagentRun.id` 由插件生成全局唯一、命名空间隔离的 ID，不复用 DSH Session ID 或 ACP 原生 Session ID 作为唯一标识。
-- Provider 不创建用户可见的 DSH Session，不自行发送完成通知。
+- Provider 不自行发送完成通知。ACP adapter 不创建 DSH Session；Claude/OpenCode 使用 driver-backed adapter，会创建一个短生命周期子 DSH Session（`origin: subagent`、`parentSession` 指向父会话），执行结束后 dispose，不登记为官方 Subagent catalog 子会话。
 
 ### 5.3 执行与结果
 
@@ -353,6 +353,8 @@ start(request)
   → 收集最终 assistant 内容
   → 生成 SubagentResult
 ```
+
+Claude Code / OpenCode 的 driver-backed adapter 复用各自 Driver 的 Session 能力：创建临时子 DSH Session、发送一次 prompt、读取最终 assistant 消息和 `turn/end` 状态、然后 dispose。这样模型绑定、Host Tool Bridge、审批、问题和 Transcript 投影继续走既有 Driver 实现，不复制第二套 SDK 调用链。
 
 结果映射：
 
@@ -618,8 +620,8 @@ subagent:
     - analysis
   allowedParentCores:
     - native
-    - claude-sdk
-    - opencode-sdk
+    - claude
+    - opencode
   model: dsh-model-selector:gemini-review
   permission: inherit
   maxDepth: provider-managed
@@ -639,7 +641,7 @@ subagent:
     - "测试生成和批量文件检查"
   allowedParentCores:
     - native
-    - claude-sdk
+    - claude
   permission: inherit
 ```
 
@@ -942,7 +944,7 @@ Claude Code SDK 能力矩阵已对齐：ACP 在 session/events/tools/permissions
 - **ACP 原生 Child Session** 目前不投影为 DSH Subagent；Routed Subagent 使用官方 `ctx.subagents` 与独立 Child activation。
 - **Plan/Mode/Command/Usage 等更新** 作为 `driver.raw` 保留，不伪造 DSH 语义。
 - **官方每 Core 一个 `dsh-tool-subagent` 实例（方式 A）** 未自动挂载；Provider 已注册，默认挂载方式 B 的 `subagent_core`。
-- **Claude/OpenCode Core 的 SubagentProvider** 未由本插件注册；已有官方 Provider 优先。
+- **Claude/OpenCode Core 的 SubagentProvider** 已由插件注册，使用 driver-backed adapter（短生命周期子 DSH Session）；官方同名 Provider 仍优先，不被覆盖。
 - **子任务工作区** 沿用官方 Subagent 的共享工作区，不提供隔离/补丁合并。
 - **场景选择** 仍由模型显式选择 Core，没有自动路由/回退。
 
@@ -974,8 +976,30 @@ acp:
           - "代码审查和长文本分析"
         avoidWhen:
           - "直接修改代码"
-        allowedParentCores: [native, claude-sdk, opencode-sdk]
+        allowedParentCores: [native, claude, opencode]
         permission: inherit
+claude:
+  driverId: claude
+  subagent:
+    enabled: true
+    provider: core.claude
+    description: "Claude Code (Agent SDK)"
+    whenToUse:
+      - "需要 Claude Code 工具链的实现任务"
+    avoidWhen:
+      - "只做轻量文本改写"
+    allowedParentCores: [native, acp.gemini, opencode]
+openCode:
+  driverId: opencode
+  subagent:
+    enabled: true
+    provider: core.opencode
+    description: "OpenCode (Embedded SDK)"
+    whenToUse:
+      - "需要 OpenCode 嵌入式 SDK 的实现任务"
+    avoidWhen:
+      - "只需要单次只读分析"
+    allowedParentCores: [native, acp.gemini, claude]
 ```
 
 ### 12.5 测试覆盖
@@ -986,6 +1010,8 @@ acp:
 - Provider/Profile/Selector 与真实 DSH Provider 注册接缝：`test/subagent/core-subagent.test.mjs`、`test/subagent/plugin-subagent-registration.test.mjs`
 - 通用 subagent 选择器 + 非 ACP fake adapter + 真实官方 `ctx.subagents` / 工具注册：`test/subagent/real-dsh-generic.test.mjs`
 - 真实官方 `ctx.subagents` activation + 真实工具注册 + ACP provider：`test/subagent/real-dsh-subagent.test.mjs`
+- 真实 Claude Code 父 Core / 子代理目标：`test/subagent/real-dsh-claude-parent.test.mjs`、`test/subagent/real-dsh-claude-target.test.mjs`
+- 真实 OpenCode 父 Core / 子代理目标（mock LLM + OpenCode 2.6.7）：`test/subagent/real-dsh-opencode-parent.test.mjs`、`test/subagent/real-dsh-opencode-target.test.mjs`
 - 可选真实 Pi E2E（Need `DSH_LIVE_PI_E2E=1` + Pi/pi-acp）：`test/subagent/live-pi-e2e.test.mjs`
 - ACP L3 能力 Profile 与 L3 推导：`test/drivers/acp-core.test.mjs`
 
@@ -1001,6 +1027,7 @@ acp:
 | `src/subagent/registration.mjs` | 从 Core 条目注册官方 SubagentProvider + 单个选择工具，处理禁用/已有 Provider/失败隔离 |
 | `src/subagent/provider.mjs` | 通用的一次性 `CoreSubagentProvider`，只依赖注入的 `adapter.run()` |
 | `src/drivers/acp/subagent-adapter.mjs` | ACP 专属的一次性执行适配（prompt 转换、审批、模型映射、`runOneShot`） |
+| `src/subagent/driver-adapter.mjs` | Claude/OpenCode 等 Standard Driver 的一次性适配：通过现有 Driver 创建临时子 Session、执行一次并回收 |
 
 新增 Core 时只需提供一个 `adapter.run({ request, profile, parentCore })`，无需再实现 Subagent 选择、Provider 注册、父 Core 校验或官方 selection 工具。
 

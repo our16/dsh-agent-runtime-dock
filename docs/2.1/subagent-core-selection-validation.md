@@ -4,16 +4,16 @@
 
 ## 范围
 
-本轮只验证从 ACP 中抽离出的通用能力：
+验证从 ACP 抽离出的通用能力，以及 Claude Code / OpenCode 两个真实 Core 的接入：
 
 - `SubagentProfile` 规范化与策略校验
 - 通用 `CoreSubagentProvider`
 - 通用 `subagent_core` 选择器
 - `attachSubagentCoreSelection` 注册层
 - 通过官方 `ctx.subagents` / `ctx.tools` 的真实激活链路
+- Claude Code / OpenCode：父 Core 判定、目标 Core adapter、场景描述注入
 
-验证对象不依赖 ACP：通用测试不导入任何 `src/drivers/acp/*` 模块，也不启动 ACP 进程。
-ACP 仅作为其中一个可选 adapter，另行回归，不作为本结论的依据。
+通用测试不导入任何 `src/drivers/acp/*` 模块，也不启动 ACP 进程。
 
 ## 结果
 
@@ -31,7 +31,7 @@ ACP 仅作为其中一个可选 adapter，另行回归，不作为本结论的�
 
 结果：15/15 通过，测试文件内无 ACP 引用。
 
-### 2. 真实 DSH 官方 Subagent 运行时
+### 2. 真实 DSH 官方 Subagent 运行时（非 ACP fake）
 
 文件：`dsh-agent-runtime-dock/test/subagent/real-dsh-generic.test.mjs`
 
@@ -54,11 +54,54 @@ selector tool (subagent_core)
 - 子代理结果 `GENERIC_OK` 正确回传
 - adapter 收到 prompt 与 cwd，父会话无 agent error
 
-结果：通过（301ms）。
+结果：通过。
 
-### 3. 完整测试套件
+### 3. Claude Code / OpenCode
 
-见下一节；通用能力相关测试均包含在包测试内。
+#### 父 Core 调用 `subagent_core`
+
+文件：
+
+- `test/subagent/real-dsh-claude-parent.test.mjs`
+- `test/subagent/real-dsh-opencode-parent.test.mjs`
+
+使用真实 Claude Driver（fake SDK）和真实 OpenCode Driver（OpenCode 2.6.7 + mock LLM）
+创建父会话，验证：
+
+- 父会话 Binding 解析为 `claude` / `opencode`
+- `allowedParentCores` 命中时，官方 `startActivation` 成功，结果回传
+- `allowedParentCores` 未命中时返回 `SUBAGENT_NOT_ALLOWED`，adapter 不执行
+
+结果：Claude 2/2、OpenCode 2/2 通过。
+
+#### 作为子代理目标 Core
+
+文件：
+
+- `test/subagent/real-dsh-claude-target.test.mjs`
+- `test/subagent/real-dsh-opencode-target.test.mjs`
+
+原生父会话通过 `subagent_core` 选择 `claude` / `opencode`，验证：
+
+- 插件注册 `core.claude` / `core.opencode` 官方 Provider
+- selector 描述包含 `Recommended when` / `Avoid when`
+- 官方 activation 调用 driver-backed adapter
+- adapter 使用现有 Driver 创建临时子 DSH Session、执行一次 prompt、读取最终结果并回收
+- 结果分别为 `CLAUDE_TARGET_OK` / `M3B1_DSH_OK`
+- 原生 DSH AgentLoop 未发起模型请求
+
+结果：Claude 1/1、OpenCode 1/1 通过。
+
+### 4. 完整测试套件
+
+```text
+tests   527
+pass    526
+fail    0
+skipped 1   # 需显式开启 DSH_LIVE_PI_E2E 的真实 Pi 模型测试
+```
+
+新增测试均包含在完整套件中。
 
 ## 执行命令
 
@@ -66,18 +109,17 @@ selector tool (subagent_core)
 cd dsh-agent-runtime-dock
 DSH_NODE_MODULES=<dsh-0.4 node_modules> node --test \
   test/subagent/core-subagent.test.mjs \
-  test/subagent/real-dsh-generic.test.mjs
+  test/subagent/real-dsh-generic.test.mjs \
+  test/subagent/real-dsh-claude-parent.test.mjs \
+  test/subagent/real-dsh-claude-target.test.mjs \
+  test/subagent/real-dsh-opencode-parent.test.mjs \
+  test/subagent/real-dsh-opencode-target.test.mjs
 ```
 
 ## 边界
 
-- 通用能力目前通过 `attachSubagentCoreSelection` 暴露，插件入口仍只为 ACP Core 组装
-  adapter；其他 Core 类型需要各自的 adapter 后复用同一注册层。
-- 本轮不验证 ACP 协议实现、ACP 主会话或 ACP 子代理 adapter。
-
-## 附：ACP 适配器回归（不属于本轮通用能力验证）
-
-上一轮曾在真实 `test-profile` 中跑过 ACP 主会话与 ACP 子代理，结果为各 3/3 成功。
-该结果只说明 ACP adapter 可用，不能作为“通用 subagent 自选 Core 能力”的验证依据。
-相关 ACP adapter 测试已从通用测试文件移出，放到
-`dsh-agent-runtime-dock/test/drivers/acp-core.test.mjs`。
+- Claude Code / OpenCode 的 driver-backed adapter 通过现有 Driver 创建短生命周期子 DSH
+  Session（`origin: subagent`、`parentSession`），以复用模型绑定、Host Tool Bridge、
+  审批和 Transcript 投影；任务结束后 dispose。它与 ACP 的纯 ACP Session one-shot 路径不同。
+- OpenCode 目标测试依赖本机 OpenCode 2.6.7 可执行文件；不存在时测试明确 skip。
+- 本轮不验证 ACP 协议实现、ACP 主会话或 ACP 子代理 adapter；ACP 作为独立 adapter 回归。

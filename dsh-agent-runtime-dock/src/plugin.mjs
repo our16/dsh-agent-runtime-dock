@@ -32,8 +32,11 @@ import { AcpCoreManager } from './drivers/acp/manager.mjs'
 import { createAcpDriver } from './drivers/acp/driver.mjs'
 import { createAcpSubagentAdapter } from './drivers/acp/subagent-adapter.mjs'
 import { attachSubagentCoreSelection } from './subagent/registration.mjs'
+import { normalizeSubagentProfile } from './subagent/profile.mjs'
+import { createDriverSubagentAdapter } from './subagent/driver-adapter.mjs'
 
 const { AgentLoop } = await importDshPackage('dsh-agent-loop')
+const { createUserMessage } = await importDshPackage('dsh-llm')
 
 export const name = 'agent-runtime-dock'
 export const inject = Object.freeze([
@@ -183,6 +186,15 @@ export async function apply(ctx, config = {}) {
     dock.registerDriver(claudeDriver)
     ctx.effect(() => () => claudeDriver.dispose(), 'agentRuntimeDock.claudeDriver.dispose()')
 
+    const openCodeSubagentProfile = normalizeSubagentProfile(config.openCode?.subagent, {
+      id: openCodeDriverId,
+      displayName: openCodeDriver?.manifest?.displayName ?? 'OpenCode',
+    })
+    const claudeSubagentProfile = normalizeSubagentProfile(config.claude?.subagent, {
+      id: claudeDriverId,
+      displayName: claudeDriver?.manifest?.displayName ?? 'Claude Code',
+    })
+
     // ACP Agent Cores: one shared ACP implementation, one Driver registration
     // per configured Core. Non-blank session switching is intentionally absent.
     const acpConfig = normalizeAcpConfig(config.acp)
@@ -206,6 +218,17 @@ export async function apply(ctx, config = {}) {
       ctx.effect(() => () => acpManager.dispose(), `agentRuntimeDock.acpCore.dispose(${core.id})`)
     }
 
+    const subagentEntries = acpCores.map((entry) => ({
+      coreId: entry.core.id,
+      profile: entry.profile,
+    }))
+    if (claudeSubagentProfile.enabled) {
+      subagentEntries.push({ coreId: claudeDriverId, profile: claudeSubagentProfile })
+    }
+    if (openCodeSubagentProfile.enabled) {
+      subagentEntries.push({ coreId: openCodeDriverId, profile: openCodeSubagentProfile })
+    }
+
     const resolveParentCore = (parent) => {
       try {
         const id = parent?.id ?? parent?.session?.id
@@ -223,7 +246,7 @@ export async function apply(ctx, config = {}) {
     }
 
     const attachCoreSubagentIntegration = async (subCtx = ctx) => {
-      if (!subagentCoreSelectionEnabled || acpCores.length === 0) return
+      if (!subagentCoreSelectionEnabled || subagentEntries.length === 0) return
       const subagents = subCtx?.subagents ?? subCtx?.get?.('subagents') ?? ctx.get?.('subagents') ?? ctx.subagents
       if (subagents === undefined || subagents === null || typeof subagents.registerProvider !== 'function') return
       let defineTool
@@ -233,18 +256,36 @@ export async function apply(ctx, config = {}) {
       } catch { /* selector is optional; provider registration still works */ }
       const effectFor = typeof subCtx?.effect === 'function' ? subCtx.effect.bind(subCtx) : ctx.effect.bind(ctx)
       attachSubagentCoreSelection({
-        entries: acpCores.map((entry) => ({
-          coreId: entry.core.id,
-          profile: entry.profile,
-        })),
+        entries: subagentEntries,
         adapterFor: (entry) => {
           const owner = acpCores.find((item) => item.core.id === entry.coreId)
-          return createAcpSubagentAdapter({
-            manager: owner.manager,
-            approval: ctx.approval ?? ctx.get?.('approval'),
-            dshCtx: ctx,
-            executionMs: owner.core.timeouts?.executionMs,
-          })
+          if (owner !== undefined) {
+            return createAcpSubagentAdapter({
+              manager: owner.manager,
+              approval: ctx.approval ?? ctx.get?.('approval'),
+              dshCtx: ctx,
+              executionMs: owner.core.timeouts?.executionMs,
+            })
+          }
+          if (entry.coreId === claudeDriverId) {
+            return createDriverSubagentAdapter({
+              driver: claudeDriver,
+              ctx,
+              manager,
+              createUserMessage,
+              driverId: claudeDriverId,
+            })
+          }
+          if (entry.coreId === openCodeDriverId) {
+            return createDriverSubagentAdapter({
+              driver: openCodeDriver,
+              ctx,
+              manager,
+              createUserMessage,
+              driverId: openCodeDriverId,
+            })
+          }
+          throw new Error(`no subagent adapter registered for core ${entry.coreId}`)
         },
         subagents,
         tools: ctx.tools,
@@ -254,7 +295,7 @@ export async function apply(ctx, config = {}) {
         effectFor,
       })
     }
-    if (subagentCoreSelectionEnabled && acpCores.length > 0) {
+    if (subagentCoreSelectionEnabled && subagentEntries.length > 0) {
       if (typeof ctx.inject === 'function') {
         try {
           ctx.inject(['subagents'], (subCtx) => {
