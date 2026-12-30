@@ -657,3 +657,56 @@ test('console-ui: missing management token fails closed instead of allowing anon
     await handle.close()
   }
 })
+
+test('client: SettingsSection auto-refreshes, hides session list, and toggles subagent availability', async () => {
+  const runtime = createMiniHookRuntime()
+  let claudeEnabled = true
+  let poll
+  const requests = []
+  const state = () => ({
+    drivers: [
+      { id: 'native', displayName: 'dsh', features: [] },
+      { id: 'claude', displayName: 'Claude Code', features: [], subagentSupported: true, subagentEnabled: claudeEnabled },
+    ],
+    defaultDriver: 'native',
+    sessionDrivers: { 'session-1': 'claude' },
+    session: null,
+  })
+  const fetchImpl = async (url, init) => {
+    requests.push({ url: String(url), init })
+    if (init && init.method === 'POST' && String(url).endsWith('/subagent-enabled')) {
+      claudeEnabled = JSON.parse(init.body).enabled
+      return { ok: true, status: 200, async json() { return state() } }
+    }
+    return { ok: true, status: 200, async json() { return state() } }
+  }
+  const { slots } = mountClientWidget({
+    React: runtime.React,
+    fetchImpl,
+    sandboxExtra: { setInterval: (fn) => { poll = fn; return 1 }, clearInterval() {} },
+  })
+  const settings = slots.items.find((item) => item.definition.name === 'settings.section').component
+  const flush = () => new Promise((resolve) => setImmediate(resolve))
+  runtime.render(settings, {})
+  await flush()
+  let tree = runtime.render(settings, {})
+  assert.equal(textOfNode(tree).includes('会话驱动选择'), false, 'session driver selection section must not be shown')
+  assert.equal(walkNodes(tree, (node) => node.type === 'button' && textOfNode(node) === '刷新').length, 0, 'manual refresh button must be removed')
+  assert.equal(typeof poll, 'function', 'settings must poll automatically')
+  const before = requests.length
+  poll()
+  await flush()
+  assert.ok(requests.length > before, 'automatic refresh must request state')
+  tree = runtime.render(settings, {})
+  const toggle = walkNodes(tree, (node) => node.props && node.props['data-subagent-enabled'] === 'claude')[0]
+  assert.ok(toggle, 'supported driver must show a subagent switch')
+  assert.equal(toggle.props.checked, true, 'subagent switch defaults on')
+  toggle.props.onChange({ target: { checked: false } })
+  await flush()
+  const post = requests.find((request) => request.init && request.init.method === 'POST' && request.url.endsWith('/subagent-enabled'))
+  assert.ok(post, 'switch must call subagent-enabled endpoint')
+  assert.deepEqual(JSON.parse(post.init.body), { driverId: 'claude', enabled: false })
+  tree = runtime.render(settings, {})
+  const nextToggle = walkNodes(tree, (node) => node.props && node.props['data-subagent-enabled'] === 'claude')[0]
+  assert.equal(nextToggle.props.checked, false)
+})

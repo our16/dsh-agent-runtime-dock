@@ -164,3 +164,78 @@ dshTest('subagentCoreSelection.enabled=false turns off both provider and selecto
     await host.dispose()
   }
 })
+
+dshTest('plugin subagent switch toggles provider and selector through the UI API', async () => {
+  const { Readable } = await import('node:stream')
+  const host = await createTestHost()
+  try {
+    const subagents = fakeSubagents()
+    host.ctx.provide('subagents', subagents)
+    let handler
+    host.ctx.provide('webServer', {
+      register(definition) {
+        handler = definition.handler
+        return () => {}
+      },
+    })
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-subagent-toggle-'))
+    const mounted = await host.mountPlugin({
+      acp: {
+        cores: [{
+          id: 'acp.test',
+          displayName: 'Fake ACP',
+          command: process.execPath,
+          args: [FAKE_AGENT],
+          subagent: {
+            enabled: true,
+            provider: 'core.acp.test',
+            description: 'Toggleable core.',
+            allowedParentCores: ['native'],
+          },
+        }],
+      },
+      management: {
+        stateFile: path.join(root, 'runtimes.json'),
+        autoDetectOnStart: false,
+        console: { enabled: false },
+      },
+    })
+    assert.equal(mounted.error, undefined, String(mounted.error?.stack ?? mounted.error))
+    assert.equal(await waitFor(() => subagents.providers.has('core.acp.test')), true)
+    assert.equal(await waitFor(() => host.ctx.tools.get('subagent_core') !== undefined), true)
+    assert.equal(await waitFor(() => typeof handler === 'function'), true)
+    const invoke = async (method, url, body) => {
+      const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
+      req.method = method
+      req.url = url
+      req.headers = body === undefined ? {} : { 'content-type': 'application/json' }
+      return await new Promise((resolve) => {
+        const res = {
+          status: 0,
+          writeHead(status) { this.status = status },
+          end(text) { resolve({ status: this.status, body: JSON.parse(String(text)) }) },
+        }
+        Promise.resolve(handler(req, res)).catch((error) => resolve({ status: 500, error }))
+      })
+    }
+    const initial = await invoke('GET', '/agent-runtime-dock/api/state')
+    assert.equal(initial.status, 200)
+    const initialDriver = initial.body.drivers.find((driver) => driver.id === 'acp.test')
+    assert.equal(initialDriver.subagentSupported, true)
+    assert.equal(initialDriver.subagentEnabled, true)
+
+    const off = await invoke('POST', '/agent-runtime-dock/api/subagent-enabled', { driverId: 'acp.test', enabled: false })
+    assert.equal(off.status, 200)
+    assert.equal(off.body.drivers.find((driver) => driver.id === 'acp.test').subagentEnabled, false)
+    assert.equal(subagents.providers.has('core.acp.test'), false)
+    assert.equal(host.ctx.tools.get('subagent_core'), undefined)
+
+    const on = await invoke('POST', '/agent-runtime-dock/api/subagent-enabled', { driverId: 'acp.test', enabled: true })
+    assert.equal(on.status, 200)
+    assert.equal(on.body.drivers.find((driver) => driver.id === 'acp.test').subagentEnabled, true)
+    assert.equal(subagents.providers.has('core.acp.test'), true)
+    assert.ok(host.ctx.tools.get('subagent_core'))
+  } finally {
+    await host.dispose()
+  }
+})

@@ -381,3 +381,52 @@ test('ui-api: failed rebind HTTP response carries a readable hint, preserves det
   assert.equal(dock.getBinding('s-1'), 'native')
   assert.equal(dock.getSelectedDriver('s-1'), undefined)
 })
+
+test('ui-api: subagent switch is exposed per supported driver, persists, and preserves config across other writes', async () => {
+  const dock = makeFakeDock()
+  const configPath = tempConfigPath()
+  const enabled = new Map([['claude', true]])
+  const calls = []
+  const handler = createAgentRuntimeDockUiApi({
+    dock,
+    configPath,
+    subagent: {
+      supported: () => new Set(['claude', 'opencode']),
+      isEnabled: (driverId) => enabled.get(driverId) !== false,
+      setEnabled: async (driverId, value) => {
+        calls.push({ driverId, value })
+        enabled.set(driverId, value)
+      },
+    },
+  })
+  let state = await invoke(handler, { url: UI_API_PREFIX + '/state' })
+  assert.equal(state.status, 200)
+  const byId = Object.fromEntries(state.body.drivers.map((driver) => [driver.id, driver]))
+  assert.equal(byId.native.subagentSupported, false)
+  assert.equal(byId.claude.subagentSupported, true)
+  assert.equal(byId.claude.subagentEnabled, true)
+  assert.equal(byId.opencode.subagentSupported, true)
+  assert.equal(byId.opencode.subagentEnabled, true)
+
+  const toggled = await invoke(handler, {
+    method: 'POST',
+    url: UI_API_PREFIX + '/subagent-enabled',
+    body: { driverId: 'claude', enabled: false },
+  })
+  assert.equal(toggled.status, 200)
+  assert.equal(toggled.body.drivers.find((driver) => driver.id === 'claude').subagentEnabled, false)
+  assert.deepEqual(calls, [{ driverId: 'claude', value: false }])
+  assert.equal(readUiConfig(configPath).subagentEnabled.claude, false)
+
+  await invoke(handler, { method: 'POST', url: UI_API_PREFIX + '/default-driver', body: { driverId: 'opencode' } })
+  assert.equal(readUiConfig(configPath).defaultDriver, 'opencode')
+  assert.equal(readUiConfig(configPath).subagentEnabled.claude, false)
+
+  const unsupported = await invoke(handler, {
+    method: 'POST',
+    url: UI_API_PREFIX + '/subagent-enabled',
+    body: { driverId: 'native', enabled: false },
+  })
+  assert.equal(unsupported.status, 400)
+  assert.equal(unsupported.body.error.code, 'UI_API_INVALID')
+})

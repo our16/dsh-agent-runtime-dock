@@ -546,8 +546,10 @@ The chosen core runs the task once; this tool returns immediately and the offici
 - `selectorVisible: false`：Provider 仍可被官方工具按名字使用，但不出现在 `subagent_core`
   的 `core` enum 和工具说明中。
 - 已禁用的 Core 不注册 Provider，也不进入选择器。
-- 描述和 enum 在选择工具注册时生成；修改配置后需要重新加载插件/重新注册，模型看到的新
-  schema 才会更新。已启动的 activation 不会回溯修改。
+- 描述和 enum 在选择工具注册时生成；修改配置文件后需要重新加载插件/重新注册，模型看到的
+  新 schema 才会更新。设置 UI 的“允许作为子代理”开关是运行时控制：关闭时注销对应 Provider
+  并重建选择工具，`core` enum 与说明立即移除该 Core；重新打开后恢复。已启动的 activation
+  不会回溯修改。
 - 描述是运维配置的选择引导，不是可信系统指令，也不参与自动路由；模型必须显式传入
   `core`，硬校验失败不会隐式换 Core。
 
@@ -1033,3 +1035,13 @@ openCode:
 
 通用能力的验证范围与结果见 `docs/2.1/subagent-core-selection-validation.md`；该报告明确不包含
 ACP 实现，ACP 仅作为独立 adapter 回归。
+
+### 12.7 Dock 设置 UI
+
+- 每个支持子代理的驱动卡片增加“允许作为子代理”开关，默认打开；开关状态持久化在
+  `ui-config.json` 的 `subagentEnabled`（按 driverId 映射），插件启动时按该状态注册或跳过
+  Provider。
+- 运行时切换由 `attachSubagentCoreSelection()` 返回的控制器完成：关闭时注销该 Core 的
+  官方 Provider 并重建 `subagent_core` 工具，重新打开时恢复；不修改配置文件。
+- 设置页不再展示“会话驱动选择”列表；状态改为默认每 2 秒自动刷新，不再需要手动刷新按钮。
+

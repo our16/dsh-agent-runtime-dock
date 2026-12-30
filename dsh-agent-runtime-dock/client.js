@@ -290,12 +290,17 @@ window.__ModuleLoader__.load({
 
     function SettingsSection() {
       const { state, error, hint, busy, load, mutate, dismissError } = useUiState(undefined)
+      // Settings is a live view: driver availability and subagent switches can
+      // change without a manual refresh button.
+      useEffect(() => {
+        const timer = setInterval(() => { void load() }, 2000)
+        return () => clearInterval(timer)
+      }, [load])
       if (state === null) {
         return h('div', { style: styles.page }, (error || hint)
           ? h(ErrorTip, { error, hint, onDismiss: dismissError })
           : 'Loading Agent Runtime…')
       }
-      const sessionEntries = Object.entries(state.sessionDrivers || {})
       return h('div', { style: styles.page, 'data-agent-runtime-settings': 'true' },
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
           h('h2', { style: styles.h2 }, 'Agent Runtime'),
@@ -335,6 +340,21 @@ window.__ModuleLoader__.load({
                 h('strong', { style: { fontSize: '13px' } }, driverLabel(driver.id)),
                 h('span', { style: styles.tagLevel }, driver.compatLevel || 'L0'),
                 h('span', { style: styles.settingHint }, driver.displayName + (driver.version ? ' · v' + driver.version : '')),
+                driver.subagentSupported === true
+                  ? h('label', {
+                      title: '关闭后该驱动不会出现在 subagent_core 的可选 Core 中',
+                      style: { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', opacity: busy ? 0.55 : 0.85, cursor: busy ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap' },
+                    },
+                      h('input', {
+                        type: 'checkbox',
+                        checked: driver.subagentEnabled !== false,
+                        disabled: busy,
+                        'data-subagent-enabled': driver.id,
+                        onChange: (event) => { void mutate('subagent-enabled', { driverId: driver.id, enabled: event.target.checked }) },
+                      }),
+                      '允许作为子代理',
+                    )
+                  : null,
               ),
               driver.versionSupport
                 ? h('div', { style: styles.settingHint, 'data-driver-version-support': driver.id },
@@ -351,28 +371,7 @@ window.__ModuleLoader__.load({
                 : null,
             )),
         ),
-        h('section', { style: styles.section },
-          h('div', { style: styles.sectionHeader },
-            h('span', { style: styles.sectionTitle }, '会话驱动选择'),
-            h('span', { style: styles.countBadge }, sessionEntries.length + ' 个'),
-          ),
-          sessionEntries.length === 0
-            ? h('div', { style: styles.sectionHint }, '当前没有未绑定会话的显式 driver 选择。')
-            : sessionEntries.map(([sessionId, driverId]) => h('div', { key: sessionId, style: styles.driverCard },
-              h('div', { style: styles.driverCardHead },
-                h('code', { style: { fontSize: '11px', opacity: 0.8 } }, sessionId),
-                h('span', { style: styles.labelWithIcon },
-                  h('span', { style: styles.settingHint }, '→'),
-                  h(DriverIcon, { driverId, size: 12 }),
-                  h('span', { style: styles.settingHint }, driverLabel(driverId)),
-                ),
-              ),
-            )),
-        ),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
-          h('button', { type: 'button', style: styles.button, disabled: busy, onClick: () => { void load() } }, '刷新'),
-          h('span', { style: styles.settingHint }, '配置由 Dock 提供；切换在会话开始前生效'),
-        ),
+        h('span', { style: styles.settingHint }, '状态自动刷新；配置由 Dock 提供，切换在会话开始前生效'),
       )
     }
 

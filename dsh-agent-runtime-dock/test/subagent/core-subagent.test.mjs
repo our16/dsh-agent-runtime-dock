@@ -387,3 +387,48 @@ test('SubagentProfile accepts recommendedFor/recommendedFor aliases and validate
   assert.throws(() => normalizeSubagentProfile({ enabled: true, whenToUse: [] }, { id: 'core.x' }), /whenToUse/)
   assert.throws(() => normalizeSubagentProfile({ enabled: true, avoidWhen: [''] }, { id: 'core.x' }), /avoidWhen/)
 })
+
+test('attachSubagentCoreSelection runtime toggle removes and restores provider and selector', () => {
+  const p = profile('core.toggle', { provider: 'core.toggle', description: 'Toggle core.' })
+  const subagents = fakeSubagents()
+  const toolList = []
+  const tools = {
+    register(definition) {
+      toolList.push(definition)
+      return () => {
+        const index = toolList.indexOf(definition)
+        if (index >= 0) toolList.splice(index, 1)
+      }
+    },
+  }
+  const report = attachSubagentCoreSelection({
+    entries: [{ coreId: 'core.toggle', profile: p, adapter: fakeAdapter().adapter }],
+    subagents,
+    tools,
+    defineTool: (options) => options,
+    resolveParentCore: () => 'native',
+    toolName: 'subagent_core',
+    effectFor: (callback) => callback(),
+  })
+  assert.deepEqual(report.supportedCoreIds(), ['core.toggle'])
+  assert.equal(subagents.providers.has('core.toggle'), true)
+  assert.equal(toolList.length, 1)
+  assert.deepEqual(toolList[0].parameters.core.enum, ['core.toggle'])
+  assert.equal(report.isEnabled('core.toggle'), true)
+
+  report.setEnabled('core.toggle', false)
+  assert.equal(subagents.providers.has('core.toggle'), false)
+  assert.equal(toolList.length, 0)
+  assert.equal(report.selector, false)
+  assert.equal(report.isEnabled('core.toggle'), false)
+  assert.equal(report.skipped.some((item) => item.coreId === 'core.toggle' && item.reason === 'subagent_disabled'), true)
+
+  report.setEnabled('core.toggle', true)
+  assert.equal(subagents.providers.has('core.toggle'), true)
+  assert.equal(toolList.length, 1)
+  assert.deepEqual(toolList[0].parameters.core.enum, ['core.toggle'])
+  assert.equal(report.selector, true)
+  report.dispose()
+  assert.equal(subagents.providers.has('core.toggle'), false)
+  assert.equal(toolList.length, 0)
+})

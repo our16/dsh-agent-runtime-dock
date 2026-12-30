@@ -24,7 +24,7 @@ import { AgentRuntimeManager } from './management/manager.mjs'
 import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-registry.mjs'
 import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
 import { createManagementConsole } from './management/console-server.mjs'
-import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
+import { createAgentRuntimeDockUiApi, readUiConfig, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
 import { createOpenCodeDriver, loadOpenCodeSdk } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
 import { normalizeAcpConfig } from './drivers/acp/profile.mjs'
@@ -116,6 +116,14 @@ export async function apply(ctx, config = {}) {
         ? undefined
         : path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'agent-runtime-dock', 'runtimes.json')
     )
+    const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
+    const initialUiConfig = uiConfigPath === undefined ? {} : readUiConfig(uiConfigPath)
+    const subagentEnabledByDriver = new Map()
+    if (initialUiConfig.subagentEnabled !== null && typeof initialUiConfig.subagentEnabled === 'object' && !Array.isArray(initialUiConfig.subagentEnabled)) {
+      for (const [driverId, enabled] of Object.entries(initialUiConfig.subagentEnabled)) {
+        if (typeof driverId === 'string' && driverId.length > 0) subagentEnabledByDriver.set(driverId, enabled !== false)
+      }
+    }
     const runtimeRegistry = new RuntimeRegistry({
       configStore: stateFile === undefined ? undefined : new JsonRuntimeConfigStore(stateFile),
     })
@@ -245,6 +253,7 @@ export async function apply(ctx, config = {}) {
       return undefined
     }
 
+    let subagentController
     const attachCoreSubagentIntegration = async (subCtx = ctx) => {
       if (!subagentCoreSelectionEnabled || subagentEntries.length === 0) return
       const subagents = subCtx?.subagents ?? subCtx?.get?.('subagents') ?? ctx.get?.('subagents') ?? ctx.subagents
@@ -255,8 +264,9 @@ export async function apply(ctx, config = {}) {
         defineTool = tools?.defineTool
       } catch { /* selector is optional; provider registration still works */ }
       const effectFor = typeof subCtx?.effect === 'function' ? subCtx.effect.bind(subCtx) : ctx.effect.bind(ctx)
-      attachSubagentCoreSelection({
+      subagentController = attachSubagentCoreSelection({
         entries: subagentEntries,
+        enabledFor: (entry) => subagentEnabledByDriver.get(entry.coreId) !== false,
         adapterFor: (entry) => {
           const owner = acpCores.find((item) => item.core.id === entry.coreId)
           if (owner !== undefined) {
@@ -309,7 +319,6 @@ export async function apply(ctx, config = {}) {
 
     // Native DSH UI backend. UI-owned selections persist next to the
     // management state file and are restored before the UI is served.
-    const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
     if (uiConfigPath !== undefined) {
       try { await seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
     }
@@ -359,6 +368,14 @@ export async function apply(ctx, config = {}) {
           const handler = createAgentRuntimeDockUiApi({
             dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession,
             onStateRequest: () => { if (openCodePrewarmEnabled) warmOpenCodeDetection() },
+            subagent: {
+              supported: () => new Set(subagentCoreSelectionEnabled ? subagentEntries.map((entry) => entry.coreId) : []),
+              isEnabled: (driverId) => subagentEnabledByDriver.get(driverId) !== false,
+              setEnabled: async (driverId, enabled) => {
+                subagentEnabledByDriver.set(driverId, enabled !== false)
+                subagentController?.setEnabled?.(driverId, enabled !== false)
+              },
+            },
             driverInstalled: async (drivers) => {
               const result = {}
               for (const driver of drivers) {
