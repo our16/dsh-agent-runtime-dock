@@ -95,8 +95,8 @@ selector tool (subagent_core)
 ### 4. 完整测试套件
 
 ```text
-tests   531
-pass    530
+tests   532
+pass    531
 fail    0
 skipped 1   # 需显式开启 DSH_LIVE_PI_E2E 的真实 Pi 模型测试
 ```

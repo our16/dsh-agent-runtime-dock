@@ -34,9 +34,7 @@ import { createAcpSubagentAdapter } from './drivers/acp/subagent-adapter.mjs'
 import { attachSubagentCoreSelection } from './subagent/registration.mjs'
 import { normalizeSubagentProfile } from './subagent/profile.mjs'
 import { createDriverSubagentAdapter } from './subagent/driver-adapter.mjs'
-
-const { AgentLoop } = await importDshPackage('dsh-agent-loop')
-const { createUserMessage } = await importDshPackage('dsh-llm')
+import { installBootFactory } from './boot-factory.mjs'
 
 export const name = 'agent-runtime-dock'
 export const inject = Object.freeze([
@@ -50,7 +48,7 @@ export const inject = Object.freeze([
   'approval',
 ])
 
-export async function apply(ctx, config = {}) {
+export async function apply(ctx, config = {}, options = {}) {
   // Defense in depth for direct `./plugin` entry imports: never register any
   // service, driver, or factory on an unsupported DSH host.
   assertDshHostCompatible()
@@ -78,7 +76,13 @@ export async function apply(ctx, config = {}) {
   let openCodeDriver
   let claudeDriver
   const acpCores = []
+  // The public entry installs this before importing this module. Direct
+  // callers of ./plugin still get the same boot-time waiting factory.
+  const boot = options.boot ?? installBootFactory(ctx)
+  const dockReady = boot.dockReady
   try {
+    const { AgentLoop } = await importDshPackage('dsh-agent-loop')
+    const { createUserMessage } = await importDshPackage('dsh-llm')
     capture = await captureAgentLoopFactory(ctx, AgentLoop, {
       loopConfig: { maxParallelToolCalls: config.maxParallelToolCalls ?? 1 },
       onEvent: (event, detail) => {
@@ -449,9 +453,7 @@ export async function apply(ctx, config = {}) {
     // this cooperates with FactoryOwnership cleanup rather than racing it.
     ctx.effect(() => () => nativeDriver.dispose(), 'agentRuntimeDock.nativeDriver.dispose()')
 
-    // The Dock becomes the ONE factory on the host registry. This call
-    // registers its own Cordis effect on this plugin context.
-    ctx.agents.setFactory(dock)
+    // The boot factory is already installed on the host registry.
     dock.factoryAttached = true
 
     // Warm the embedded OpenCode SDK import in the background so the first
@@ -478,8 +480,12 @@ export async function apply(ctx, config = {}) {
       },
       'agentRuntimeDock.dispose()',
     )
+    // Publish the fully initialized Dock last so waiting/auto-resume calls only
+    // proceed after every startup effect is registered.
+    dockReady.resolve(dock)
     // Cordis treats a plugin apply() return value as an effect; return nothing.
   } catch (error) {
+    dockReady.reject(error)
     dock.factoryAttached = false
     try { await consoleHandle?.close?.() } catch { /* ignore */ }
     manager?.dispose()

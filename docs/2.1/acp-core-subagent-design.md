@@ -1045,3 +1045,15 @@ ACP 实现，ACP 仅作为独立 adapter 回归。
   官方 Provider 并重建 `subagent_core` 工具，重新打开时恢复；不修改配置文件。
 - 设置页不再展示“会话驱动选择”列表；状态改为默认每 2 秒自动刷新，不再需要手动刷新按钮。
 
+
+
+### 12.8 启动期 auto-resume 竞态
+
+DSH 的 `session-auto-resume` 可能在插件捕获官方 AgentLoop 期间调用 `ctx.agents.resume()`。
+如果此时宿主工厂槽仍为空，会得到 `no agent factory registered (load an agent-loop plugin)`。
+
+修复方式：公开入口 `src/index.mjs` 在动态导入 DSH 依赖插件前，先通过
+`src/boot-factory.mjs` 同步安装一个 boot factory。它只做一件事：等待 `dockReady`，
+然后把 `start(ownerCtx, request)` 转发给初始化完成的 Dock。插件成功初始化后 resolve
+`dockReady` 并设置 `dock.factoryAttached = true`；初始化失败时 reject，插件 fiber 回滚并
+清除工厂槽。这样 auto-resume 在启动窗口内会等待，而不是立即失败。
