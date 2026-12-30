@@ -27,6 +27,11 @@ import { createManagementConsole } from './management/console-server.mjs'
 import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
 import { createOpenCodeDriver, loadOpenCodeSdk } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
+import { normalizeAcpConfig } from './drivers/acp/profile.mjs'
+import { AcpCoreManager } from './drivers/acp/manager.mjs'
+import { createAcpDriver } from './drivers/acp/driver.mjs'
+import { createCoreSubagentProvider } from './subagent/provider.mjs'
+import { createCoreSelectorTool } from './subagent/selector.mjs'
 
 const { AgentLoop } = await importDshPackage('dsh-agent-loop')
 
@@ -69,6 +74,7 @@ export async function apply(ctx, config = {}) {
   let startupDetection
   let openCodeDriver
   let claudeDriver
+  const acpCores = []
   try {
     capture = await captureAgentLoopFactory(ctx, AgentLoop, {
       loopConfig: { maxParallelToolCalls: config.maxParallelToolCalls ?? 1 },
@@ -177,6 +183,96 @@ export async function apply(ctx, config = {}) {
     dock.registerDriver(claudeDriver)
     ctx.effect(() => () => claudeDriver.dispose(), 'agentRuntimeDock.claudeDriver.dispose()')
 
+    // ACP Agent Cores: one shared ACP implementation, one Driver registration
+    // per configured Core. Non-blank session switching is intentionally absent.
+    const acpConfig = normalizeAcpConfig(config.acp)
+    for (const core of acpConfig.cores) {
+      const acpManager = new AcpCoreManager(core, {
+        onStderr: typeof config.acp?.onStderr === 'function' ? config.acp.onStderr : undefined,
+        onConnectionExit: typeof config.acp?.onConnectionExit === 'function' ? config.acp.onConnectionExit : undefined,
+      })
+      const acpDriver = createAcpDriver({ core, manager: acpManager, loopCtx: ctx })
+      dock.registerDriver(acpDriver)
+      acpCores.push({ core, manager: acpManager, driver: acpDriver, profile: core.subagent })
+      ctx.effect(() => () => acpDriver.dispose(), `agentRuntimeDock.acpDriver.dispose(${core.id})`)
+      ctx.effect(() => () => acpManager.dispose(), `agentRuntimeDock.acpCore.dispose(${core.id})`)
+    }
+
+    const resolveParentCore = (parent) => {
+      try {
+        const id = parent?.id ?? parent?.session?.id
+        if (typeof id === 'string' && id.length > 0) {
+          const binding = dock.getBinding?.(id)
+          if (typeof binding === 'string' && binding.length > 0) {
+            return binding === nativeDriverId || binding === 'native' ? 'native' : binding
+          }
+        }
+        if (typeof parent?.driverId === 'string' && parent.driverId.length > 0) {
+          return parent.driverId === nativeDriverId || parent.driverId === 'native' ? 'native' : parent.driverId
+        }
+      } catch { /* unknown parent is denied by profile checks */ }
+      return undefined
+    }
+
+    const attachCoreSubagentIntegration = async (subCtx = ctx) => {
+      if (acpCores.length === 0) return
+      const subagents = subCtx?.subagents ?? subCtx?.get?.('subagents') ?? ctx.get?.('subagents') ?? ctx.subagents
+      if (subagents === undefined || subagents === null || typeof subagents.registerProvider !== 'function') return
+      let defineTool
+      try {
+        const tools = await importDshPackage('dsh-tools')
+        defineTool = tools?.defineTool
+      } catch { /* selector is optional; provider registration still works */ }
+      const effectFor = typeof subCtx?.effect === 'function' ? subCtx.effect.bind(subCtx) : ctx.effect.bind(ctx)
+      for (const entry of acpCores) {
+        const profile = entry.profile
+        if (profile?.enabled !== true) continue
+        if (typeof subagents.getProvider === 'function' && subagents.getProvider(profile.provider) !== undefined) {
+          // An existing official provider wins; never overwrite it.
+          continue
+        }
+        const provider = createCoreSubagentProvider({
+          profile,
+          manager: entry.manager,
+          approval: ctx.approval ?? ctx.get?.('approval'),
+          dshCtx: ctx,
+          resolveParentCore,
+          executionMs: entry.core.timeouts?.executionMs,
+        })
+        try {
+          effectFor(() => subagents.registerProvider(provider), `agentRuntimeDock.coreSubagentProvider(${profile.provider})`)
+        } catch {
+          // Provider registration is optional; a duplicate/race must not break
+          // main session startup.
+        }
+      }
+      if (defineTool === undefined || typeof ctx.tools?.register !== 'function') return
+      const definition = createCoreSelectorTool({
+        profiles: acpCores.map((entry) => entry.profile),
+        subagents,
+        defineTool,
+        resolveParentCore,
+        toolName: acpConfig.selectorToolName,
+      })
+      if (definition === undefined) return
+      try {
+        effectFor(() => ctx.tools.register(definition), 'agentRuntimeDock.coreSubagentSelector')
+      } catch {
+        // A tool with the configured name already exists; keep existing tool.
+      }
+    }
+    if (acpCores.length > 0) {
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['subagents'], (subCtx) => {
+            void attachCoreSubagentIntegration(subCtx).catch(() => { /* optional integration */ })
+          })
+        } catch { /* optional */ }
+      } else {
+        void attachCoreSubagentIntegration(ctx).catch(() => { /* optional integration */ })
+      }
+    }
+
     // Native DSH UI backend. UI-owned selections persist next to the
     // management state file and are restored before the UI is served.
     const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
@@ -233,6 +329,10 @@ export async function apply(ctx, config = {}) {
               const result = {}
               for (const driver of drivers) {
                 if (driver.id === 'native' || driver.runtimeKind === 'dsh-native') {
+                  result[driver.id] = true
+                  continue
+                }
+                if (driver.runtimeKind === 'acp') {
                   result[driver.id] = true
                   continue
                 }
@@ -338,6 +438,10 @@ export async function apply(ctx, config = {}) {
     }
     await Promise.resolve(openCodeDriver?.dispose?.()).catch(() => {})
     await Promise.resolve(claudeDriver?.dispose?.()).catch(() => {})
+    for (const entry of acpCores) {
+      try { await entry.driver.dispose() } catch { /* ignore */ }
+      try { await entry.manager.dispose() } catch { /* ignore */ }
+    }
     dock.dispose()
     throw error
   }

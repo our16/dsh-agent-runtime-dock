@@ -215,7 +215,7 @@ interface DriverSessionLink {
 | `input` | `text`、`images`、`attachments`、`mediaTypes?` | `text` 必须为 `true`；`mediaTypes` 为非空字符串数组 |
 | `models` | `selection`、`dynamicDirectory`、`effort?` | `selection` 表示会话级模型切换；`effort` 仅在映射已验证并测试后可为 `true`（1.4：Claude 全量映射；1.5.2：OpenCode 按模型 `metadata.reasoningEfforts` 声明值 → variant，缺省回退已实测 `low/high/max`，其余值 fail-closed） |
 | `lifecycle` | `interrupt`、`steer`、`inject?`、`followupQueue`、`maintenance`、`cancelOnDispose` | 布尔值；未实现能力必须为 `false` 或省略；1.4 起 Claude/OpenCode 均声明 `maintenance: true`（facade 实现 `runMaintenance` 并通过 T-F3） |
-| `native` | `configSources`、`plugins`、`hooks`、`mcpServers`、`redaction`、`uiActivityProjection` | 尽可能如实声明，不得把部分扩展声明为完整原生支持 |
+| `native` | `configSources`、`plugins`、`hooks`、`mcpServers`、`redaction`、`uiActivityProjection`、`profile?` | 尽可能如实声明，不得把部分扩展声明为完整原生支持；`profile` 可选，目前支持 `'acp'`，声明 Runtime-native L3 能力面 |
 | `interaction?`（可选） | `steerModes?: 'none' \| 'current-turn' \| 'cross-turn'`、`questionModes?: 'none' \| 'blocking' \| 'timed'` | 未声明按不支持处理 |
 | `transcript?`（可选） | `alignment?: 'partial' \| 'aligned'`、`independentRebuild?: boolean` | 会话记录可重建性声明 |
 | `extension?`（可选） | `hostToolBridge?`、`hooks?`、`mcpServers?`、`plugins?`（`'none' \| 'partial' \| 'full'`） | 扩展能力声明 |
@@ -233,7 +233,7 @@ interface DriverSessionLink {
 
 - **L1 Driver Protocol Compatible**：`events.canonical === true` 且 `session.create === true`、`session.resume === true`、`session.createFromData === true`；
 - **L2 Host Capability Compatible**：满足 L1，且 `tools.hostBridge === 'full'`、`permissions.approval === true`、`permissions.callIdCorrelation === true`、`permissions.userQuestions === true`；
-- **L3 Native Runtime Compatible**：满足 L2，且 `native` 全部必填标志为 `true`，并通过 L3 一致性套件验证（静态推导仅为上限，不替代 L3 套件认证）；
+- **L3 Native Runtime Compatible**：满足 L2，且 `native` 全部必填标志为 `true`（若声明 `native.profile: 'acp'`，则按 ACP native profile 要求 `configSources`、`mcpServers`、`redaction`、`uiActivityProjection` 为 `true`；`plugins`/`hooks` 在 ACP 中没有标准对应，保持 `false` 且不计入 L3 前置），并通过 L3 一致性套件验证（静态推导仅为上限，不替代 L3 套件认证）；
 - 不满足 L1 为 **L0**（模型适配器，不属于 Driver 等级）。
 
 `validateDriver(driver)`：

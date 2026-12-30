@@ -266,6 +266,13 @@ export class DshEventProjection {
     this.provider = options.provider ?? 'opencode'
     this.model = options.model ?? 'unknown'
     this.appendRecord = options.appendRecord ?? ((type, data) => appendPluginRecord(this.session, type, data))
+    this.recordTypes = Object.freeze({
+      raw: options.recordTypes?.raw ?? OPENCODE_RAW_RECORD_TYPE,
+      tool: options.recordTypes?.tool ?? OPENCODE_TOOL_RECORD_TYPE,
+      lifecycle: options.recordTypes?.lifecycle ?? OPENCODE_LIFECYCLE_RECORD_TYPE,
+      control: options.recordTypes?.control ?? OPENCODE_CONTROL_RECORD_TYPE,
+      question: options.recordTypes?.question ?? OPENCODE_QUESTION_RECORD_TYPE,
+    })
     this.secrets = options.secrets ?? []
     this.turn = 0
     this.step = 0
@@ -509,7 +516,7 @@ export class DshEventProjection {
         this.openStep = null
         this.openTurn = this.turn
         this.session.append('turn/start', { turn: this.turn })
-        this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.started', turn: this.turn, native })
+        this._record(this.recordTypes.lifecycle, { kind: 'turn.started', turn: this.turn, native })
         return
       case 'step.started':
         this.step = payload.step ?? ++this.step
@@ -544,7 +551,7 @@ export class DshEventProjection {
         if (canonical.type === 'tool.started') this._recordToolStart(payload)
         else if (canonical.type === 'tool.completed') this._recordToolResult(payload, false)
         else if (canonical.type === 'tool.failed') this._recordToolResult(payload, true)
-        this._record(OPENCODE_TOOL_RECORD_TYPE, {
+        this._record(this.recordTypes.tool, {
           canonical: canonical.type,
           native,
           payload: this._safePayload(payload),
@@ -552,20 +559,20 @@ export class DshEventProjection {
         return
       case 'user.question.required': {
         const safe = this._safePayload(payload)
-        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
-        this._record(OPENCODE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        this._record(this.recordTypes.control, { canonical: canonical.type, native, payload: safe })
+        this._record(this.recordTypes.question, { kind: canonical.type, ...safe })
         return
       }
       case 'user.question.answered': {
         const safe = this._safePayload(payload)
-        this._record(OPENCODE_CONTROL_RECORD_TYPE, { canonical: canonical.type, native, payload: safe })
-        this._record(OPENCODE_QUESTION_RECORD_TYPE, { kind: canonical.type, ...safe })
+        this._record(this.recordTypes.control, { canonical: canonical.type, native, payload: safe })
+        this._record(this.recordTypes.question, { kind: canonical.type, ...safe })
         return
       }
       case 'tool.approval.resolved':
       case 'input.steered':
       case 'execution.interrupted':
-        this._record(OPENCODE_CONTROL_RECORD_TYPE, {
+        this._record(this.recordTypes.control, {
           canonical: canonical.type,
           native,
           payload: this._safePayload(payload),
@@ -586,7 +593,7 @@ export class DshEventProjection {
           this.openTurn = null
         }
         this.assistantCommittedInStep = false
-        this._record(OPENCODE_LIFECYCLE_RECORD_TYPE, { kind: 'turn.completed', reason: payload.reason, native })
+        this._record(this.recordTypes.lifecycle, { kind: 'turn.completed', reason: payload.reason, native })
         return
       case 'driver.raw':
       default: {
@@ -595,7 +602,7 @@ export class DshEventProjection {
         // driver.raw records emitted without a native event id.
         const record = { type: native?.type ?? 'unknown', data: redact(native?.raw ?? payload, this.secrets) }
         if (native?.id !== undefined) record.id = native.id
-        this._record(OPENCODE_RAW_RECORD_TYPE, record)
+        this._record(this.recordTypes.raw, record)
         return
       }
     }
