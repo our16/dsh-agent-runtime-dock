@@ -405,7 +405,7 @@ start(request)
 
 ```text
 subagent_core({
-  task: string,
+  prompt: string,        // 完整子任务
   description: string,   // 3-5 词任务标签
   core: enum,            // 由启用的 SubagentProfile 生成
   name?: string
@@ -431,6 +431,123 @@ subagent_core({
 - 只有官方缺失的 Core（例如本项目已有 DSH Model Binding 的 OpenCode SDK，或通过 Core Registry 配置的 ACP Core）才由插件提供 `CoreSubagentProvider`。
 - 配置校验必须拒绝重复的 provider 名和 toolName；不要用后加载覆盖已有注册。
 - 这是为了避免模型看到两个功能相同、行为不同的“Claude”或“ACP”工具。
+
+### 5.7 官方 Subagent 如何命中插件 Provider
+
+插件不替换、不拦截官方 `dsh-tool-subagent`，也不修改 `ctx.subagents`。它只通过官方接缝完成两件事：
+
+1. 用 `ctx.subagents.registerProvider(provider)` 注册一个有名字的 `CoreSubagentProvider`；
+2. 可选地注册一个薄的 `subagent_core` 工具，在调用官方 `ctx.subagents.startActivation()` 之前帮模型选择 provider 名。
+
+```text
+Parent Agent
+  │
+  ├─ 方式 A: official dsh-tool-subagent (provider = core.acp.gemini)
+  │            官方工具，描述由官方生成
+  │
+  └─ 方式 B: subagent_core (core = acp.gemini)
+               插件薄选择工具，描述包含 CoreProfile 的说明
+  │
+  ▼
+provider 名解析
+  └─ profile.provider，例如 core.acp.gemini
+  │
+  ▼
+official ctx.subagents.startActivation({
+  provider, prompt, parent, signal, delivery: 'parent', ...
+})
+  │
+  ├─ 官方按 provider 名查找 Provider 注册表
+  │     getProvider('core.acp.gemini') ──► 插件注册的 CoreSubagentProvider
+  ├─ 官方检查容量 / 深度 / 名称唯一性 / 父会话关系
+  ├─ 官方调用 CoreSubagentProvider.start(request)
+  │     └─ 校验 Parent Core 白名单、cwd
+  │     └─ adapter.run({ request, profile, parentCore })
+  │           └─ Core Adapter: ACP runOneShot / 其他 Core 的一次性执行
+  │     └─ 归一化 SubagentResult: { output, stopReason }
+  │     └─ 返回 SubagentRun { id, result, dispose }
+  │
+  └─ 官方负责 activation 生命周期、完成通知、结果投递
+```
+
+关键点：
+
+- **Provider 名是唯一接缝。** 官方运行时只认 `provider` 名字；只要名字指向插件注册的
+  Provider，官方工具或插件选择工具最终都会调用到 `CoreSubagentProvider.start()`。
+- **官方不会自动改道。** 官方内建的 spawn/fork 或绑定其他 provider 的工具仍走原有
+  Provider；只有调用方显式传入的 `provider` 名称命中插件注册项时才会走插件。插件不 patch
+  官方工具，也不拦截所有 subagent 调用。
+- **插件选择工具不执行子任务。** `subagent_core` 只做参数校验和 `startActivation()`；
+  它直接返回 `{ kind: 'activation', name }`，不等待结果、不保存结果、不发完成通知。
+- **方式 A 的描述限制。** 官方 `dsh-tool-subagent` 的工具描述由官方生成，插件无法向其中
+  注入场景说明；需要“一个入口 + Core 场景说明”时使用方式 B。
+- **方式 B 不改变官方语义。** `delivery: 'parent'`、容量、深度、名称冲突、完成通知和
+  `SubagentResult` 仍由官方 `ctx.subagents` 处理。
+- **已有 Provider 不覆盖。** 若官方或宿主已经注册同名 Provider，注册层保留已有实现；
+  不会为了插件偏好而替换它。
+
+### 5.8 Core 描述如何注入模型
+
+描述不是 SubagentProvider 协议字段，也不改写系统提示词；它不是从模型或 ACP 事件读取的，
+而是来自运维配置，在插件注册选择工具时编译成模型可见的工具 schema：
+
+```text
+operator config: core.subagent
+  displayName / description / whenToUse (recommendedFor) / avoidWhen / selectorVisible
+        │
+        ▼
+normalizeSubagentProfile()
+  - 校验字符串/数组、去重、冻结
+  - 默认 provider = core.<coreId>
+  - 默认 description = "Delegate a task to <displayName>."
+        │
+        ▼
+attachSubagentCoreSelection({ entries })
+  - 每个 enabled 的 Core 注册 SubagentProvider
+  - 收集已启用的 profile 供选择器使用
+        │
+        ▼
+createCoreSelectorTool()
+  ├─ selectorProfiles():
+  │     enabled === true
+  │     && selectorVisible !== false
+  │     && 对应 provider 已注册
+  ├─ core enum = 过滤后的 profile.coreId 列表
+  └─ description = selectorDescription(profiles)
+        │
+        ▼
+defineTool({ name, description, parameters })
+ctx.tools.register(tool)
+        │
+        ▼
+模型通过官方工具注册表看到工具；外部主 Agent 通过 Host Tool Bridge / MCP 看到同一工具
+```
+
+`selectorDescription()` 生成的描述结构固定为：
+
+```text
+Delegate a task to one registered Agent Core. Pick the core whose "Recommended when" matches the task; do not use a core outside this list unless the user explicitly requested it.
+- acp.gemini (Gemini): Gemini ACP Core
+  Recommended when: 代码审查和长文本分析; 需要独立调查的只读任务
+  Avoid when: 需要直接修改代码的实现任务
+- acp.qwen (Qwen): Qwen ACP Core
+  Recommended when: 测试生成和批量文件检查
+The chosen core runs the task once; this tool returns immediately and the official subagent runtime delivers the completion notice.
+```
+
+注入规则：
+
+- `description`：每个 Core 的一句话身份说明。
+- `whenToUse`：字符串或字符串数组；兼容别名 `recommendedFor`。渲染为 `Recommended when:`。
+- `avoidWhen`：字符串或字符串数组；渲染为 `Avoid when:`。
+- `displayName`：括号中的展示名；未配置时回退到 Core 的 `displayName` 或 `coreId`。
+- `selectorVisible: false`：Provider 仍可被官方工具按名字使用，但不出现在 `subagent_core`
+  的 `core` enum 和工具说明中。
+- 已禁用的 Core 不注册 Provider，也不进入选择器。
+- 描述和 enum 在选择工具注册时生成；修改配置后需要重新加载插件/重新注册，模型看到的新
+  schema 才会更新。已启动的 activation 不会回溯修改。
+- 描述是运维配置的选择引导，不是可信系统指令，也不参与自动路由；模型必须显式传入
+  `core`，硬校验失败不会隐式换 Core。
 
 ---
 
@@ -529,7 +646,8 @@ subagent:
 ### 6.5 配置管理
 
 - Profile 由 DSH 设置/管理配置持有；Core 注册代码只能提供默认建议。
-- 修改在下一次 Subagent 调用生效，不回溯修改已启动的 activation。
+- Profile 在插件加载时归一化为冻结对象；修改配置需要重新加载插件或重新注册，选择工具的
+  描述与 `core` enum 才会按新配置生成。不回溯修改已启动的 activation。
 - UI 应显示“不可用原因”（未启用、未认证、模型不可用、父 Core 不允许、连接不健康），而不是只显示灰色按钮。
 - 不把 Profile 的 `description` 当作可信系统指令；它由运维配置，不来自模型或 ACP 事件。
 
@@ -604,7 +722,7 @@ sequenceDiagram
     participant V as Core Provider
     participant X as Target Core
 
-    P->>C: task + core=acp.gemini
+    P->>C: prompt + core=acp.gemini
     C->>C: check Profile / parent allowlist / readiness
     C->>S: startActivation(provider=core.acp.gemini)
     S->>V: start(request)
@@ -616,7 +734,10 @@ sequenceDiagram
     S-->>P: completion notification (official)
 ```
 
-说明：Selector Tool 不保存结果、不发送完成通知；它在调用 `startActivation` 后立即返回。`delivery: parent` 和完成通知由官方管理器处理。
+说明：Selector Tool 的 `description` 与 `core` enum 在注册时由 `selectorDescription()` 和已注册的
+`SubagentProfile` 生成（见 5.8）；模型调用时只提交 `core`、`prompt`、`description` 等参数。
+Selector Tool 不保存结果、不发送完成通知；它在调用 `startActivation` 后立即返回。
+`delivery: parent` 和完成通知由官方管理器处理。
 
 ### 7.4 没有 Core 切换路径
 
@@ -863,6 +984,7 @@ acp:
 - ACP 更新到 canonical 映射、输入附件、模型映射、stdio MCP proxy：`test/drivers/acp-updates.test.mjs`、`test/drivers/acp-input.test.mjs`、`test/drivers/acp-mcp-proxy.test.mjs`
 - 真实 DSH 0.4 主机上的 ACP 主会话、工具投影、Host Tool Bridge、UserQuestions、模型/config、脱敏、取消、resume：`test/drivers/acp-driver.test.mjs`
 - Provider/Profile/Selector 与真实 DSH Provider 注册接缝：`test/subagent/core-subagent.test.mjs`、`test/subagent/plugin-subagent-registration.test.mjs`
+- 通用 subagent 选择器 + 非 ACP fake adapter + 真实官方 `ctx.subagents` / 工具注册：`test/subagent/real-dsh-generic.test.mjs`
 - 真实官方 `ctx.subagents` activation + 真实工具注册 + ACP provider：`test/subagent/real-dsh-subagent.test.mjs`
 - 可选真实 Pi E2E（Need `DSH_LIVE_PI_E2E=1` + Pi/pi-acp）：`test/subagent/live-pi-e2e.test.mjs`
 - ACP L3 能力 Profile 与 L3 推导：`test/drivers/acp-core.test.mjs`
@@ -881,3 +1003,6 @@ acp:
 | `src/drivers/acp/subagent-adapter.mjs` | ACP 专属的一次性执行适配（prompt 转换、审批、模型映射、`runOneShot`） |
 
 新增 Core 时只需提供一个 `adapter.run({ request, profile, parentCore })`，无需再实现 Subagent 选择、Provider 注册、父 Core 校验或官方 selection 工具。
+
+通用能力的验证范围与结果见 `docs/2.1/subagent-core-selection-validation.md`；该报告明确不包含
+ACP 实现，ACP 仅作为独立 adapter 回归。

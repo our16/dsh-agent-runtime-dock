@@ -73,10 +73,11 @@
 
   <!-- Host row 2 -->
   <rect x="42" y="178" width="536" height="84" rx="8" class="official"/>
-  <text x="310" y="202" text-anchor="middle" class="t h3">Official Subagent Runtime · ctx.subagents</text>
-  <text x="310" y="220" text-anchor="middle" class="t body">named SubagentProvider registry · activations · capacity · depth</text>
-  <text x="310" y="236" text-anchor="middle" class="t body">completion notification · parent delivery · SubagentResult</text>
-  <text x="310" y="251" text-anchor="middle" class="t small">This layer is not reimplemented by the plugin.</text>
+  <text x="310" y="200" text-anchor="middle" class="t h3">Official Subagent Runtime · ctx.subagents</text>
+  <text x="310" y="217" text-anchor="middle" class="t body">Provider registry: provider name → SubagentProvider</text>
+  <text x="310" y="233" text-anchor="middle" class="t body">activations · capacity · depth · provider.start(request)</text>
+  <text x="310" y="249" text-anchor="middle" class="t body">completion notification · parent delivery · SubagentResult</text>
+  <text x="310" y="260" text-anchor="middle" class="t small">Official lifecycle stays authoritative; plugin only registers providers.</text>
 
   <rect x="594" y="178" width="304" height="84" rx="8" class="official"/>
   <text x="746" y="202" text-anchor="middle" class="t h3">Official dsh-tool-subagent instances</text>
@@ -127,17 +128,17 @@
   <!-- Subagent integration -->
   <rect x="720" y="334" width="516" height="126" rx="8" class="new"/>
   <text x="978" y="356" text-anchor="middle" class="t h3">Official-seam Subagent integration</text>
-  <text x="978" y="372" text-anchor="middle" class="t body">adds providers and an optional selection surface; does not own subagent lifecycle</text>
+  <text x="978" y="372" text-anchor="middle" class="t body">registerProvider(name) · selector startActivation · provider.start(request)</text>
 
   <rect x="738" y="384" width="226" height="44" rx="7" class="box"/>
-  <text x="851" y="402" text-anchor="middle" class="t h3">CoreSubagentProvider (new)</text>
-  <text x="851" y="418" text-anchor="middle" class="t tiny">one-shot Core execution → official SubagentRun</text>
+  <text x="851" y="401" text-anchor="middle" class="t h3">CoreSubagentProvider (new)</text>
+  <text x="851" y="416" text-anchor="middle" class="t tiny">start(request) → adapter.run() → SubagentRun</text>
 
   <rect x="982" y="384" width="236" height="44" rx="7" class="box"/>
-  <text x="1100" y="402" text-anchor="middle" class="t h3">subagent_core selector (optional)</text>
-  <text x="1100" y="418" text-anchor="middle" class="t tiny">thin: choose Core → startActivation</text>
+  <text x="1100" y="401" text-anchor="middle" class="t h3">subagent_core selector (optional)</text>
+  <text x="1100" y="416" text-anchor="middle" class="t tiny">description + core enum → startActivation</text>
 
-  <text x="978" y="447" text-anchor="middle" class="t small">No Child Session Manager · No Result Store · No Scheduler · No automatic Router</text>
+  <text x="978" y="447" text-anchor="middle" class="t small">SubagentProfile (description/whenToUse/avoidWhen) → selectorDescription() → tool schema</text>
 
   <!-- Registry arrows -->
   <line x1="264" y1="397" x2="278" y2="397" class="arrow"/>
@@ -152,9 +153,10 @@
   <!-- Provider -> runtime adapters: dashed, one-shot -->
   <path d="M800 420 L800 474 L460 474 L460 478" class="dash-green"/>
 
-  <!-- Selector + provider -> official runtime: boundary connection -->
-  <line x1="300" y1="262" x2="300" y2="298" class="dash-green"/>
-  <text x="308" y="284" class="t tiny">provider registration / startActivation / result</text>
+  <!-- Selector + provider <-> official runtime: official seam -->
+  <path d="M520 262 L520 276 L700 276 L700 344 L720 344" class="dash-green"/>
+  <text x="530" y="290" class="t tiny">provider registry: name → CoreSubagentProvider</text>
+  <text x="530" y="303" class="t tiny">startActivation(provider) · official calls provider.start(request)</text>
 
   <!-- Row 2 adapters -->
   <rect x="42" y="478" width="450" height="132" rx="8" class="acp"/>
