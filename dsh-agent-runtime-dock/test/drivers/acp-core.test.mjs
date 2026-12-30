@@ -6,6 +6,8 @@ import { normalizeAcpCoreConfig } from '../../src/drivers/acp/profile.mjs'
 import { AcpCoreManager } from '../../src/drivers/acp/manager.mjs'
 import { acpCapabilities, acpManifest, effectiveAcpCapabilities } from '../../src/drivers/acp/capabilities.mjs'
 import { deriveCompatLevel, validateCapabilities, validateDriverManifest } from '../../src/protocol.mjs'
+import { createAcpSubagentAdapter, mapAcpManagerResult } from '../../src/drivers/acp/subagent-adapter.mjs'
+import { createCoreSubagentProvider } from '../../src/subagent/provider.mjs'
 
 const FAKE_AGENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test-support/fake-acp-agent.mjs')
 
@@ -196,4 +198,31 @@ test('effective ACP capabilities follow negotiated Agent capabilities', () => {
   assert.equal(minimal.session.resume, false)
   assert.equal(minimal.input.images, false)
   assert.equal(minimal.input.attachments, false)
+})
+
+
+test('ACP subagent adapter composes with the generic provider and maps manager results', async () => {
+  const descriptor = normalizeAcpCoreConfig({
+    id: 'acp.test', command: process.execPath, args: [FAKE_AGENT],
+    subagent: { enabled: true, provider: 'core.acp.test', allowedParentCores: ['claude-sdk'] },
+  })
+  const m = new AcpCoreManager(descriptor)
+  const provider = createCoreSubagentProvider({
+    profile: descriptor.subagent,
+    adapter: createAcpSubagentAdapter({ manager: m }),
+    resolveParentCore: () => 'claude-sdk',
+  })
+  try {
+    const run = await provider.start({
+      prompt: [{ type: 'text', text: 'tool please' }], cwd: process.cwd(),
+      signal: new AbortController().signal, parent: { id: 'parent-session' },
+    })
+    assert.match(run.id, /^acp-subagent-/)
+    assert.deepEqual(await run.result, { output: [{ type: 'text', text: 'Hello world' }], stopReason: 'completed' })
+    await run.dispose()
+  } finally {
+    await m.dispose()
+  }
+  assert.equal(mapAcpManagerResult({ output: [], stopReason: 'blocked' }).stopReason, 'error')
+  assert.equal(mapAcpManagerResult({ output: [], stopReason: 'max-tokens' }).stopReason, 'max-tokens')
 })
