@@ -849,3 +849,18 @@ acp:
 - 真实 DSH 0.4 主机上的 ACP 主会话、工具投影、Host Tool Bridge、UserQuestions、模型/config、脱敏、取消、resume：`test/drivers/acp-driver.test.mjs`
 - Provider/Profile/Selector 与真实 DSH Provider 注册接缝：`test/subagent/core-subagent.test.mjs`、`test/subagent/plugin-subagent-registration.test.mjs`
 - ACP L3 能力 Profile 与 L3 推导：`test/drivers/acp-core.test.mjs`
+
+### 12.6 Subagent 自选 Core 能力抽离
+
+`subagent 自选 core` 已从 ACP 中抽离为独立、可测试的通用层：
+
+| 模块 | 职责 |
+|---|---|
+| `src/subagent/profile.mjs` | 通用 `SubagentProfile` 归一化、profile 目录、重复 Core/Provider 校验 |
+| `src/subagent/errors.mjs` | 通用 `SUBAGENT_NOT_ALLOWED` / `SUBAGENT_ADAPTER_INVALID` 错误 |
+| `src/subagent/selector.mjs` | `subagent_core` 选择工具、profile 过滤、父 Core 白名单、显式 Core 校验 |
+| `src/subagent/registration.mjs` | 从 Core 条目注册官方 SubagentProvider + 单个选择工具，处理禁用/已有 Provider/失败隔离 |
+| `src/subagent/provider.mjs` | 通用的一次性 `CoreSubagentProvider`，只依赖注入的 `adapter.run()` |
+| `src/drivers/acp/subagent-adapter.mjs` | ACP 专属的一次性执行适配（prompt 转换、审批、模型映射、`runOneShot`） |
+
+新增 Core 时只需提供一个 `adapter.run({ request, profile, parentCore })`，无需再实现 Subagent 选择、Provider 注册、父 Core 校验或官方 selection 工具。

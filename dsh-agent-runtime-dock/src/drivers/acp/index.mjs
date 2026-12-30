@@ -14,3 +14,4 @@ export { AcpHostToolBridge, ACP_HOST_TOOL_SERVER_NAME } from './host-tool-bridge
 export { AcpQuestionBridge, mapElicitationToQuestions } from './question.mjs'
 export { AcpModelSelectionController, initialAcpModelSelection, normalizeAcpSelection, resolveAcpModelId } from './model-selection.mjs'
 export { AcpClientServices } from './client-services.mjs'
+export { createAcpSubagentAdapter, mapAcpManagerResult } from './subagent-adapter.mjs'

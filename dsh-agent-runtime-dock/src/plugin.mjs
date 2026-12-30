@@ -30,8 +30,8 @@ import { createClaudeDriver } from './drivers/claude/index.mjs'
 import { normalizeAcpConfig } from './drivers/acp/profile.mjs'
 import { AcpCoreManager } from './drivers/acp/manager.mjs'
 import { createAcpDriver } from './drivers/acp/driver.mjs'
-import { createCoreSubagentProvider } from './subagent/provider.mjs'
-import { createCoreSelectorTool } from './subagent/selector.mjs'
+import { createAcpSubagentAdapter } from './drivers/acp/subagent-adapter.mjs'
+import { attachSubagentCoreSelection } from './subagent/registration.mjs'
 
 const { AgentLoop } = await importDshPackage('dsh-agent-loop')
 
@@ -224,42 +224,27 @@ export async function apply(ctx, config = {}) {
         defineTool = tools?.defineTool
       } catch { /* selector is optional; provider registration still works */ }
       const effectFor = typeof subCtx?.effect === 'function' ? subCtx.effect.bind(subCtx) : ctx.effect.bind(ctx)
-      for (const entry of acpCores) {
-        const profile = entry.profile
-        if (profile?.enabled !== true) continue
-        if (typeof subagents.getProvider === 'function' && subagents.getProvider(profile.provider) !== undefined) {
-          // An existing official provider wins; never overwrite it.
-          continue
-        }
-        const provider = createCoreSubagentProvider({
-          profile,
-          manager: entry.manager,
-          approval: ctx.approval ?? ctx.get?.('approval'),
-          dshCtx: ctx,
-          resolveParentCore,
-          executionMs: entry.core.timeouts?.executionMs,
-        })
-        try {
-          effectFor(() => subagents.registerProvider(provider), `agentRuntimeDock.coreSubagentProvider(${profile.provider})`)
-        } catch {
-          // Provider registration is optional; a duplicate/race must not break
-          // main session startup.
-        }
-      }
-      if (defineTool === undefined || typeof ctx.tools?.register !== 'function') return
-      const definition = createCoreSelectorTool({
-        profiles: acpCores.map((entry) => entry.profile),
+      attachSubagentCoreSelection({
+        entries: acpCores.map((entry) => ({
+          coreId: entry.core.id,
+          profile: entry.profile,
+        })),
+        adapterFor: (entry) => {
+          const owner = acpCores.find((item) => item.core.id === entry.coreId)
+          return createAcpSubagentAdapter({
+            manager: owner.manager,
+            approval: ctx.approval ?? ctx.get?.('approval'),
+            dshCtx: ctx,
+            executionMs: owner.core.timeouts?.executionMs,
+          })
+        },
         subagents,
+        tools: ctx.tools,
         defineTool,
         resolveParentCore,
         toolName: acpConfig.selectorToolName,
+        effectFor,
       })
-      if (definition === undefined) return
-      try {
-        effectFor(() => ctx.tools.register(definition), 'agentRuntimeDock.coreSubagentSelector')
-      } catch {
-        // A tool with the configured name already exists; keep existing tool.
-      }
     }
     if (acpCores.length > 0) {
       if (typeof ctx.inject === 'function') {

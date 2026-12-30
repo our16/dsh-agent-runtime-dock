@@ -2,123 +2,169 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { normalizeAcpCoreConfig, normalizeSubagentProfile } from '../../src/drivers/acp/profile.mjs'
+import { normalizeAcpCoreConfig } from '../../src/drivers/acp/profile.mjs'
 import { AcpCoreManager } from '../../src/drivers/acp/manager.mjs'
-import { createCoreSubagentProvider, mapManagerResult } from '../../src/subagent/provider.mjs'
-import { createCoreSelectorTool, selectorProfiles } from '../../src/subagent/selector.mjs'
+import { createAcpSubagentAdapter, mapAcpManagerResult } from '../../src/drivers/acp/subagent-adapter.mjs'
+import { normalizeSubagentProfile } from '../../src/subagent/profile.mjs'
+import { normalizeSubagentProfiles } from '../../src/subagent/profile.mjs'
+import { createCoreSubagentProvider, normalizeSubagentResult } from '../../src/subagent/provider.mjs'
+import { createCoreSelectorTool, selectorProfiles, resolveCoreSelection } from '../../src/subagent/selector.mjs'
+import { attachSubagentCoreSelection } from '../../src/subagent/registration.mjs'
 
 const FAKE_AGENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test-support/fake-acp-agent.mjs')
 
-function core(overrides = {}) {
-  return normalizeAcpCoreConfig({
-    id: 'acp.test',
-    command: process.execPath,
-    args: [FAKE_AGENT],
-    subagent: {
-      enabled: true,
-      provider: 'core.acp.test',
-      description: 'Review and analysis.',
-      allowedParentCores: ['claude-sdk'],
-      ...(overrides.subagent ?? {}),
-    },
-    ...overrides,
-  })
+function profile(coreId, extra = {}) {
+  return normalizeSubagentProfile({
+    enabled: true,
+    description: `Use ${coreId}.`,
+    allowedParentCores: ['claude-sdk'],
+    ...extra,
+  }, { id: coreId, displayName: coreId })
 }
 
-test('subagent profile normalizes defaults and rejects invalid permission modes', () => {
-  const profile = normalizeSubagentProfile({ enabled: true, description: 'Review.' }, { id: 'acp.test', displayName: 'Test' })
-  assert.equal(profile.enabled, true)
-  assert.equal(profile.provider, 'core.acp.test')
-  assert.equal(profile.permission, 'inherit')
-  assert.deepEqual(profile.allowedParentCores, ['native'])
-  assert.equal(profile.selectorVisible, true)
-  assert.equal(normalizeSubagentProfile({ enabled: true, model: 'fast-model' }, { id: 'acp.test' }).model, 'fast-model')
-  assert.throws(() => normalizeSubagentProfile({ enabled: true, permission: 'always' }, { id: 'acp.test' }), /permission/)
-  assert.equal(normalizeSubagentProfile(false, { id: 'acp.test' }).enabled, false)
-})
-
-test('CoreSubagentProvider exposes official one-shot capabilities and returns an official-shaped result', async () => {
-  const descriptor = core()
-  const manager = new AcpCoreManager(descriptor)
-  const provider = createCoreSubagentProvider({
-    profile: descriptor.subagent,
-    manager,
-    dshCtx: undefined,
-    resolveParentCore: () => 'claude-sdk',
-  })
-  try {
-    assert.equal(provider.name, 'core.acp.test')
-    assert.equal(provider.inheritsParentContext, false)
-    assert.equal(provider.continuable, undefined)
-    assert.deepEqual(provider.capabilities, {
-      agentOptions: false,
-      agentPreset: false,
-      depthLimit: false,
-    })
-    const run = await provider.start({
-      prompt: [{ type: 'text', text: 'tool please' }],
-      cwd: process.cwd(),
-      signal: new AbortController().signal,
-      parent: { id: 'parent-session' },
-    })
-    assert.match(run.id, /^acp-subagent-/)
-    const result = await run.result
-    assert.equal(result.stopReason, 'completed')
-    assert.deepEqual(result.output, [{ type: 'text', text: 'Hello world' }])
-    await run.dispose()
-  } finally {
-    await manager.dispose()
-  }
-})
-
-test('CoreSubagentProvider enforces the parent Core allowlist before starting a process', async () => {
-  const descriptor = core()
-  const manager = new AcpCoreManager(descriptor)
-  const provider = createCoreSubagentProvider({
-    profile: descriptor.subagent,
-    manager,
-    resolveParentCore: () => 'opencode-sdk',
-  })
-  try {
-    await assert.rejects(
-      () => provider.start({
-        prompt: [{ type: 'text', text: 'hello' }],
-        cwd: process.cwd(),
-        signal: new AbortController().signal,
-        parent: { id: 'parent-session' },
-      }),
-      (error) => {
-        assert.equal(error.code, 'ACP_SUBAGENT_NOT_ALLOWED')
-        return true
-      },
-    )
-    assert.equal(manager.connection, undefined, 'denied parent must not spawn the ACP process')
-  } finally {
-    await manager.dispose()
-  }
-})
-
-test('provider maps manager stop reasons to the official subagent vocabulary', () => {
-  assert.equal(mapManagerResult({ output: [], stopReason: 'completed' }).stopReason, 'completed')
-  assert.equal(mapManagerResult({ output: [], stopReason: 'max-tokens' }).stopReason, 'max-tokens')
-  assert.equal(mapManagerResult({ output: [], stopReason: 'aborted' }).stopReason, 'aborted')
-  assert.equal(mapManagerResult({ output: [], stopReason: 'refusal' }).stopReason, 'refusal')
-  assert.equal(mapManagerResult({ output: [], stopReason: 'blocked', diagnostic: 'limit' }).stopReason, 'error')
-  assert.equal(mapManagerResult({ output: [], stopReason: 'blocked', diagnostic: 'limit' }).diagnostic, 'limit')
-})
-
-test('selector tool calls official startActivation with the chosen provider and never adds its own lifecycle', async () => {
-  const descriptor = core()
+function fakeAdapter(overrides = {}) {
   const calls = []
-  const subagents = {
-    getProvider(name) { return name === descriptor.subagent.provider ? { name } : undefined },
+  return {
+    calls,
+    adapter: {
+      async run(input) {
+        calls.push(input)
+        const result = typeof overrides.result === 'function'
+          ? overrides.result(input)
+          : (overrides.result ?? { output: [{ type: 'text', text: 'ok' }], stopReason: 'completed' })
+        return {
+          id: overrides.id ?? 'run-1',
+          result: Promise.resolve(result),
+          dispose: async () => { calls.push({ disposed: true }) },
+        }
+      },
+    },
+  }
+}
+
+function fakeSubagents(initial = []) {
+  const providers = new Map()
+  for (const provider of initial) providers.set(provider.name, provider)
+  const activations = []
+  return {
+    providers,
+    activations,
+    getProvider(name) { return providers.get(name) },
+    registerProvider(provider) {
+      if (providers.has(provider.name)) throw new Error('duplicate provider')
+      providers.set(provider.name, provider)
+      return () => { providers.delete(provider.name) }
+    },
     async startActivation(spec) {
-      calls.push(spec)
+      activations.push(spec)
       return { name: 'agent-1' }
     },
   }
+}
+
+test('generic SubagentProfile normalizes defaults, model and validation', () => {
+  const p = normalizeSubagentProfile({ enabled: true, description: 'Review.' }, { id: 'acp.test', displayName: 'Test' })
+  assert.equal(p.enabled, true)
+  assert.equal(p.provider, 'core.acp.test')
+  assert.equal(p.permission, 'inherit')
+  assert.deepEqual(p.allowedParentCores, ['native'])
+  assert.equal(p.selectorVisible, true)
+  assert.equal(normalizeSubagentProfile({ enabled: true, model: 'fast-model' }, { id: 'acp.test' }).model, 'fast-model')
+  assert.throws(() => normalizeSubagentProfile({ enabled: true, permission: 'always' }, { id: 'acp.test' }), /permission/)
+  assert.equal(normalizeSubagentProfile(false, { id: 'acp.test' }).enabled, false)
+  assert.equal(normalizeSubagentProfile(undefined, { id: 'acp.test' }).enabled, false)
+})
+
+test('normalizeSubagentProfiles rejects duplicate core ids and duplicate provider names', () => {
+  const catalog = normalizeSubagentProfiles([
+    { coreId: 'core.a', profile: profile('core.a') },
+    { coreId: 'core.b', profile: profile('core.b') },
+  ])
+  assert.deepEqual(catalog.list().map((item) => item.coreId), ['core.a', 'core.b'])
+  assert.equal(catalog.get('core.a').provider, 'core.core.a')
+  assert.equal(catalog.has('missing'), false)
+  assert.deepEqual(catalog.providerNames().sort(), ['core.core.a', 'core.core.b'])
+  assert.throws(() => normalizeSubagentProfiles([
+    { coreId: 'core.a', profile: profile('core.a') },
+    { coreId: 'core.a', profile: profile('core.a', { provider: 'other' }) },
+  ]), /duplicate subagent core/)
+  assert.throws(() => normalizeSubagentProfiles([
+    { coreId: 'core.a', profile: profile('core.a') },
+    { coreId: 'core.b', profile: profile('core.b', { provider: 'core.core.a' }) },
+  ]), /duplicate subagent provider/)
+})
+
+test('generic CoreSubagentProvider exposes one-shot capabilities and delegates to the injected adapter', async () => {
+  const p = profile('core.alpha', { provider: 'core.alpha' })
+  const { adapter, calls } = fakeAdapter()
+  const provider = createCoreSubagentProvider({
+    profile: p,
+    adapter,
+    resolveParentCore: () => 'claude-sdk',
+  })
+  assert.equal(provider.name, 'core.alpha')
+  assert.equal(provider.inheritsParentContext, false)
+  assert.equal(provider.continuable, undefined)
+  assert.deepEqual(provider.capabilities, { agentOptions: false, agentPreset: false, depthLimit: false })
+  const request = {
+    prompt: [{ type: 'text', text: 'do work' }],
+    cwd: process.cwd(),
+    signal: new AbortController().signal,
+    parent: { id: 'parent-session' },
+  }
+  const run = await provider.start(request)
+  assert.equal(run.id, 'run-1')
+  assert.deepEqual(await run.result, { output: [{ type: 'text', text: 'ok' }], stopReason: 'completed' })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].request, request)
+  assert.equal(calls[0].parentCore, 'claude-sdk')
+  await run.dispose()
+  await run.dispose()
+  assert.equal(calls.filter((item) => item.disposed === true).length, 1, 'dispose must be idempotent')
+})
+
+test('generic CoreSubagentProvider enforces parent allowlist and wildcard before adapter invocation', async () => {
+  const calls = []
+  const adapter = { async run() { calls.push('called'); return { result: Promise.resolve({ output: [], stopReason: 'completed' }) } } }
+  const denied = createCoreSubagentProvider({
+    profile: profile('core.alpha', { provider: 'core.alpha', allowedParentCores: ['claude-sdk'] }),
+    adapter,
+    resolveParentCore: () => 'opencode-sdk',
+  })
+  await assert.rejects(() => denied.start({
+    prompt: [{ type: 'text', text: 'x' }], cwd: process.cwd(), signal: new AbortController().signal, parent: { id: 'p' },
+  }), (error) => {
+    assert.equal(error.code, 'SUBAGENT_NOT_ALLOWED')
+    return true
+  })
+  assert.equal(calls.length, 0)
+  const wildcard = createCoreSubagentProvider({
+    profile: profile('core.beta', { provider: 'core.beta', allowedParentCores: ['*'] }),
+    adapter,
+    resolveParentCore: () => 'anything',
+  })
+  await wildcard.start({
+    prompt: [{ type: 'text', text: 'x' }], cwd: process.cwd(), signal: new AbortController().signal, parent: { id: 'p' },
+  })
+  assert.deepEqual(calls, ['called'])
+})
+
+test('generic result normalization accepts official stop reasons and maps unknown reasons to error', () => {
+  assert.deepEqual(normalizeSubagentResult({ output: [], stopReason: 'completed' }), { output: [], stopReason: 'completed' })
+  assert.deepEqual(normalizeSubagentResult({ output: [], stopReason: 'max-tokens' }), { output: [], stopReason: 'max-tokens' })
+  assert.deepEqual(normalizeSubagentResult({ output: [], stopReason: 'aborted' }), { output: [], stopReason: 'aborted' })
+  assert.deepEqual(normalizeSubagentResult({ output: [], stopReason: 'refusal' }), { output: [], stopReason: 'refusal' })
+  assert.deepEqual(normalizeSubagentResult({ output: [], stopReason: 'blocked', diagnostic: 'limit' }), {
+    output: [], stopReason: 'error', diagnostic: 'limit',
+  })
+  assert.equal(normalizeSubagentResult({ output: [], stopReason: 'error', diagnostic: 'x'.repeat(5000) }).diagnostic.length, 4096)
+})
+
+test('selector tool calls official startActivation with the chosen provider and enforces parent policy', async () => {
+  const p = profile('acp.test', { description: 'Review and analysis.' })
+  const subagents = fakeSubagents([{ name: p.provider }])
   const tool = createCoreSelectorTool({
-    profiles: [descriptor.subagent],
+    profiles: [p],
     subagents,
     defineTool: (options) => options,
     resolveParentCore: () => 'claude-sdk',
@@ -126,48 +172,223 @@ test('selector tool calls official startActivation with the chosen provider and 
   })
   assert.ok(tool)
   assert.equal(tool.name, 'subagent_core')
-  assert.equal(tool.parameters.core.enum[0], 'acp.test')
+  assert.deepEqual(tool.parameters.core.enum, ['acp.test'])
   assert.match(tool.description, /Review and analysis/)
   const controller = new AbortController()
   const result = await tool.execute(
-    { description: 'code review', prompt: 'review this', core: 'acp.test' },
+    { description: 'code review', prompt: 'review this', core: 'acp.test', name: 'rev' },
     { agent: { id: 'parent-session' }, signal: controller.signal },
   )
   assert.deepEqual(result, { kind: 'activation', name: 'agent-1' })
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].provider, 'core.acp.test')
-  assert.equal(calls[0].delivery, 'parent')
-  assert.deepEqual(calls[0].prompt, [{ type: 'text', text: 'review this' }])
-  assert.equal(calls[0].signal, controller.signal)
+  assert.equal(subagents.activations.length, 1)
+  assert.equal(subagents.activations[0].provider, p.provider)
+  assert.equal(subagents.activations[0].name, 'rev')
+  assert.equal(subagents.activations[0].delivery, 'parent')
+  assert.deepEqual(subagents.activations[0].prompt, [{ type: 'text', text: 'review this' }])
+  assert.equal(subagents.activations[0].signal, controller.signal)
 })
 
-test('selector rejects disallowed parents and hides disabled or unavailable profiles', async () => {
-  const descriptor = core()
-  const subagents = {
-    getProvider(name) { return name === descriptor.subagent.provider ? { name } : undefined },
-    async startActivation() { throw new Error('must not start') },
-  }
+test('selector filters unavailable/disabled/hidden profiles and rejects unknown or disallowed cores', async () => {
+  const visible = profile('core.a', { provider: 'core.a' })
+  const hidden = profile('core.b', { provider: 'core.b', selectorVisible: false })
+  const disabled = profile('core.c', { provider: 'core.c', enabled: false })
+  const missingProvider = profile('core.d', { provider: 'core.d' })
+  const profiles = selectorProfiles([visible, hidden, disabled, missingProvider], (name) => name !== 'core.d')
+  assert.deepEqual(profiles.map((item) => item.coreId), ['core.a'])
+  const subagents = fakeSubagents([{ name: 'core.a' }])
   const tool = createCoreSelectorTool({
-    profiles: [descriptor.subagent],
-    subagents,
-    defineTool: (options) => options,
-    resolveParentCore: () => 'opencode-sdk',
-    toolName: 'subagent_core',
+    profiles: [visible, hidden], subagents, defineTool: (options) => options,
+    resolveParentCore: () => 'claude-sdk', toolName: 'subagent_core',
   })
-  await assert.rejects(
-    () => tool.execute({ description: 'review', prompt: 'review', core: 'acp.test' }, {
-      agent: { id: 'parent' }, signal: new AbortController().signal,
-    }),
-    (error) => {
-      assert.equal(error.code, 'ACP_SUBAGENT_NOT_ALLOWED')
-      return true
+  await assert.rejects(() => tool.execute({ description: 'x', prompt: 'x', core: 'unknown' }, {
+    agent: { id: 'p' }, signal: new AbortController().signal,
+  }), (error) => error.code === 'SUBAGENT_NOT_ALLOWED')
+  await assert.rejects(async () => resolveCoreSelection({ core: 'core.a' }, [visible], 'opencode-sdk'), (error) => {
+    assert.equal(error.code, 'SUBAGENT_NOT_ALLOWED')
+    return true
+  })
+  assert.equal(createCoreSelectorTool({
+    profiles: [], subagents, defineTool: (options) => options, resolveParentCore: () => 'native',
+  }), undefined)
+})
+
+test('attachSubagentCoreSelection registers enabled providers and one selector without overwriting existing providers', () => {
+  const pA = profile('core.a', { provider: 'core.a' })
+  const pB = profile('core.b', { provider: 'core.b', enabled: false })
+  const pExisting = profile('core.existing', { provider: 'core.existing' })
+  const existing = { name: 'core.existing' }
+  const subagents = fakeSubagents([existing])
+  const toolsList = []
+  const tools = { register(definition) { toolsList.push(definition); return () => {} } }
+  const labels = []
+  const report = attachSubagentCoreSelection({
+    entries: [
+      { coreId: 'core.a', profile: pA, adapter: fakeAdapter().adapter },
+      { coreId: 'core.b', profile: pB, adapter: fakeAdapter().adapter },
+      { coreId: 'core.existing', profile: pExisting, adapter: fakeAdapter().adapter },
+    ],
+    subagents,
+    tools,
+    defineTool: (options) => options,
+    resolveParentCore: () => 'claude-sdk',
+    toolName: 'subagent_core',
+    effectFor: (callback, label) => { labels.push(label); return callback() },
+  })
+  assert.deepEqual(report.providers, ['core.a'])
+  assert.equal(report.selector, true)
+  assert.deepEqual(report.skipped.map((item) => `${item.coreId}:${item.reason}`).sort(), ['core.b:disabled', 'core.existing:provider_exists'])
+  assert.equal(subagents.providers.get('core.existing'), existing)
+  assert.equal(subagents.providers.get('core.a').name, 'core.a')
+  assert.equal(toolsList.length, 1)
+  assert.deepEqual(toolsList[0].parameters.core.enum, ['core.a', 'core.existing'])
+  assert.ok(labels.includes('coreSubagentProvider(core.a)'))
+  assert.ok(labels.includes('coreSubagentSelector'))
+})
+
+test('ACP adapter composes with the generic provider and maps manager results', async () => {
+  const descriptor = normalizeAcpCoreConfig({
+    id: 'acp.test', command: process.execPath, args: [FAKE_AGENT],
+    subagent: { enabled: true, provider: 'core.acp.test', allowedParentCores: ['claude-sdk'] },
+  })
+  const manager = new AcpCoreManager(descriptor)
+  const provider = createCoreSubagentProvider({
+    profile: descriptor.subagent,
+    adapter: createAcpSubagentAdapter({ manager }),
+    resolveParentCore: () => 'claude-sdk',
+  })
+  try {
+    const run = await provider.start({
+      prompt: [{ type: 'text', text: 'tool please' }], cwd: process.cwd(),
+      signal: new AbortController().signal, parent: { id: 'parent-session' },
+    })
+    assert.match(run.id, /^acp-subagent-/)
+    assert.deepEqual(await run.result, { output: [{ type: 'text', text: 'Hello world' }], stopReason: 'completed' })
+    await run.dispose()
+  } finally {
+    await manager.dispose()
+  }
+  assert.equal(mapAcpManagerResult({ output: [], stopReason: 'blocked' }).stopReason, 'error')
+  assert.equal(mapAcpManagerResult({ output: [], stopReason: 'max-tokens' }).stopReason, 'max-tokens')
+})
+
+test('generic provider rejects invalid adapter, missing cwd and propagates adapter infrastructure rejection', async () => {
+  const p = profile('core.alpha', { provider: 'core.alpha' })
+  assert.throws(() => createCoreSubagentProvider({ profile: p, adapter: {} }), (error) => {
+    assert.equal(error.code, 'SUBAGENT_ADAPTER_INVALID')
+    return true
+  })
+  const { adapter } = fakeAdapter()
+  const provider = createCoreSubagentProvider({ profile: p, adapter, resolveParentCore: () => 'claude-sdk' })
+  await assert.rejects(() => provider.start({
+    prompt: [{ type: 'text', text: 'x' }], cwd: '', signal: new AbortController().signal, parent: { id: 'p' },
+  }), /absolute cwd/)
+  const broken = createCoreSubagentProvider({
+    profile: p,
+    adapter: {
+      async run() {
+        return {
+          id: 'broken',
+          result: Promise.reject(new Error('infrastructure fault')),
+          dispose: async () => {},
+        }
+      },
     },
-  )
-  const hidden = selectorProfiles([
-    { ...descriptor.subagent, enabled: false },
-    { ...descriptor.subagent, selectorVisible: false },
-    descriptor.subagent,
-  ], (name) => name === descriptor.subagent.provider)
-  assert.equal(hidden.length, 1)
-  assert.equal(hidden[0].coreId, 'acp.test')
+    resolveParentCore: () => 'claude-sdk',
+  })
+  const run = await broken.start({
+    prompt: [{ type: 'text', text: 'x' }], cwd: process.cwd(), signal: new AbortController().signal, parent: { id: 'p' },
+  })
+  await assert.rejects(() => run.result, /infrastructure fault/)
+})
+
+test('attachSubagentCoreSelection reports adapter and provider registration failures without breaking other Cores', () => {
+  const ok = profile('core.ok', { provider: 'core.ok' })
+  const badAdapter = profile('core.bad', { provider: 'core.bad' })
+  const duplicate = profile('core.dup', { provider: 'core.ok' })
+  const failing = profile('core.fail', { provider: 'core.fail' })
+  const subagents = {
+    providers: new Map(),
+    getProvider(name) { return this.providers.get(name) },
+    registerProvider(provider) {
+      if (provider.name === 'core.ok') this.providers.set(provider.name, provider)
+      if (provider.name === 'core.fail') throw new Error('registration fault')
+      return () => {}
+    },
+    async startActivation() { return { name: 'agent-1' } },
+  }
+  const errors = []
+  const report = attachSubagentCoreSelection({
+    entries: [
+      { coreId: 'core.ok', profile: ok, adapter: fakeAdapter().adapter },
+      { coreId: 'core.bad', profile: badAdapter },
+      { coreId: 'core.dup', profile: duplicate, adapter: fakeAdapter().adapter },
+      { coreId: 'core.fail', profile: failing, adapter: fakeAdapter().adapter },
+    ],
+    adapterFor: () => { throw new Error('adapter factory failed') },
+    subagents,
+    tools: undefined,
+    defineTool: undefined,
+    resolveParentCore: () => 'claude-sdk',
+    effectFor: (callback) => { callback() },
+    onError: (error, context) => errors.push({ message: error.message, stage: context.stage }),
+  })
+  assert.deepEqual(report.providers, ['core.ok'])
+  assert.equal(report.selector, false)
+  assert.ok(report.errors.some((item) => item.stage === 'adapter'))
+  assert.ok(report.errors.some((item) => item.stage === 'register'))
+  assert.ok(report.skipped.some((item) => item.coreId === 'core.dup' && item.reason === 'provider_exists'))
+  assert.equal(errors.length >= 2, true)
+  assert.equal(subagents.providers.get('core.ok').name, 'core.ok')
+})
+
+test('attachSubagentCoreSelection registers the selector only when tools and defineTool are available', () => {
+  const p = profile('core.a', { provider: 'core.a' })
+  const subagents = fakeSubagents()
+  const toolsList = []
+  const report = attachSubagentCoreSelection({
+    entries: [{ coreId: 'core.a', profile: p, adapter: fakeAdapter().adapter }],
+    subagents,
+    tools: { register(definition) { toolsList.push(definition); return () => {} } },
+    defineTool: undefined,
+    resolveParentCore: () => 'native',
+    effectFor: (callback) => { callback() },
+  })
+  assert.deepEqual(report.providers, ['core.a'])
+  assert.equal(report.selector, false)
+  assert.equal(toolsList.length, 0)
+})
+
+test('selector rejects missing calling agent and missing provider at execution time', async () => {
+  const p = profile('core.a', { provider: 'core.a' })
+  const subagents = fakeSubagents([{ name: 'core.a' }])
+  const tool = createCoreSelectorTool({
+    profiles: [p], subagents, defineTool: (options) => options, resolveParentCore: () => 'claude-sdk',
+  })
+  await assert.rejects(() => tool.execute({ description: 'x', prompt: 'x', core: 'core.a' }, {}), (error) => {
+    assert.equal(error.code, 'SUBAGENT_NOT_ALLOWED')
+    return true
+  })
+  subagents.providers.clear()
+  await assert.rejects(() => tool.execute({ description: 'x', prompt: 'x', core: 'core.a' }, {
+    agent: { id: 'p' }, signal: new AbortController().signal,
+  }), /not registered/)
+})
+
+test('SubagentProfile normalizes custom provider, toolName, tags, hidden visibility and wildcard parents', () => {
+  const p = normalizeSubagentProfile({
+    enabled: true,
+    provider: 'custom.provider',
+    toolName: 'my_subagent',
+    tags: ['review', 'review', 'analysis'],
+    selectorVisible: false,
+    allowedParentCores: ['*'],
+    maxDepth: 2,
+  }, { id: 'core.x', displayName: 'X' })
+  assert.equal(p.provider, 'custom.provider')
+  assert.equal(p.toolName, 'my_subagent')
+  assert.deepEqual(p.tags, ['review', 'analysis'])
+  assert.equal(p.selectorVisible, false)
+  assert.deepEqual(p.allowedParentCores, ['*'])
+  assert.equal(p.maxDepth, 2)
+  assert.equal(p.description, 'Delegate a task to X.')
 })

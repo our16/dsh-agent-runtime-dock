@@ -7,7 +7,7 @@
  * activation, capacity, depth, completion notice and result delivery.
  */
 
-import { acpError, ACP_ERROR_CODES } from '../drivers/acp/errors.mjs'
+import { SUBAGENT_CORE_ERROR_CODES, subagentError } from './errors.mjs'
 import { isSubagentParentAllowed } from './provider.mjs'
 
 function isPlainObject(value) {
@@ -33,13 +33,13 @@ export function resolveCoreSelection(args, profiles, parentCore) {
   if (!isPlainObject(args)) throw new TypeError('subagent_core arguments must be an object')
   const profile = (Array.isArray(profiles) ? profiles : []).find((entry) => entry.coreId === args.core)
   if (profile === undefined) {
-    throw acpError(ACP_ERROR_CODES.SUBAGENT_NOT_ALLOWED, `Subagent core "${String(args.core)}" is not available`, {
+    throw subagentError(SUBAGENT_CORE_ERROR_CODES.NOT_ALLOWED, `Subagent core "${String(args.core)}" is not available`, {
       details: { core: args.core },
     })
   }
   if (!isSubagentParentAllowed(profile, parentCore)) {
-    throw acpError(
-      ACP_ERROR_CODES.SUBAGENT_NOT_ALLOWED,
+    throw subagentError(
+      SUBAGENT_CORE_ERROR_CODES.NOT_ALLOWED,
       `Subagent core "${profile.coreId}" is not allowed for parent core "${String(parentCore ?? 'unknown')}"`,
       { details: { coreId: profile.coreId, parentCore } },
     )
@@ -116,13 +116,13 @@ export function createCoreSelectorTool(options) {
     async execute(args, exec) {
       const parent = exec?.agent
       if (parent === undefined || parent === null) {
-        throw acpError(ACP_ERROR_CODES.SUBAGENT_NOT_ALLOWED, 'subagent_core requires a calling agent')
+        throw subagentError(SUBAGENT_CORE_ERROR_CODES.NOT_ALLOWED, 'subagent_core requires a calling agent')
       }
       const parentCore = resolveParentCore(parent)
       const profile = resolveCoreSelection(args, profiles, parentCore)
       if (typeof subagents.getProvider === 'function' && subagents.getProvider(profile.provider) === undefined) {
-        throw acpError(
-          ACP_ERROR_CODES.SUBAGENT_NOT_ALLOWED,
+        throw subagentError(
+          SUBAGENT_CORE_ERROR_CODES.NOT_ALLOWED,
           `Subagent provider "${profile.provider}" is not registered`,
           { details: { coreId: profile.coreId, provider: profile.provider } },
         )

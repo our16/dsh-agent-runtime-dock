@@ -7,13 +7,13 @@
  */
 
 import { DRIVER_ID_PATTERN } from '../../protocol.mjs'
+import { normalizeSubagentProfile } from '../../subagent/profile.mjs'
 
 const DEFAULT_PROTOCOL_VERSION = 1
 const DEFAULT_MAX_SESSIONS = 4
 const DEFAULT_INITIALIZE_TIMEOUT_MS = 30_000
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const DEFAULT_CANCEL_TIMEOUT_MS = 2_000
-const SUBAGENT_PERMISSION_MODES = new Set(['inherit', 'unattended'])
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -48,9 +48,6 @@ function positiveInteger(value, label, fallback) {
   return value
 }
 
-function normalizedSlug(value) {
-  return value.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
-}
 
 function normalizeStringArray(value, label, fallback) {
   if (value === undefined) return fallback
@@ -58,67 +55,6 @@ function normalizeStringArray(value, label, fallback) {
     throw new TypeError(`${label} must be an array of non-empty strings`)
   }
   return [...new Set(value)]
-}
-
-/**
- * Normalize an optional per-Core Subagent profile. A disabled profile still
- * carries stable defaults so diagnostics and UI can explain why the Core is
- * not offered as a subagent target.
- */
-export function normalizeSubagentProfile(raw, core = {}) {
-  const coreId = nonEmptyString(core.id ?? core.coreId, 'core.id')
-  if (raw !== undefined && raw !== null && raw !== true && raw !== false && !isPlainObject(raw)) {
-    throw new TypeError(`acp core "${coreId}" subagent profile must be an object, true or false`)
-  }
-  const config = raw === true || raw === false ? {} : (raw ?? {})
-  const enabled = raw === false
-    ? false
-    : raw === true
-      ? true
-      : config.enabled !== undefined
-        ? config.enabled === true
-        : raw !== undefined && raw !== null
-  const provider = optionalString(config.provider, `acp core "${coreId}" subagent.provider`)
-    ?? `core.${coreId}`
-  const displayName = optionalString(config.displayName, `acp core "${coreId}" subagent.displayName`)
-    ?? core.displayName
-    ?? coreId
-  const description = optionalString(config.description, `acp core "${coreId}" subagent.description`)
-    ?? `Delegate a task to ${displayName}.`
-  const tags = normalizeStringArray(config.tags, `acp core "${coreId}" subagent.tags`, [])
-  const model = optionalString(config.model, `acp core "${coreId}" subagent.model`)
-  const allowedParentCores = normalizeStringArray(
-    config.allowedParentCores,
-    `acp core "${coreId}" subagent.allowedParentCores`,
-    ['native'],
-  )
-  const permission = config.permission ?? 'inherit'
-  if (!SUBAGENT_PERMISSION_MODES.has(permission)) {
-    throw new TypeError(`acp core "${coreId}" subagent.permission must be "inherit" or "unattended"`)
-  }
-  const selectorVisible = config.selectorVisible !== false
-  const toolName = optionalString(config.toolName, `acp core "${coreId}" subagent.toolName`)
-    ?? `subagent_${normalizedSlug(coreId)}`
-  if (typeof provider !== 'string' || provider.length === 0) {
-    throw new TypeError(`acp core "${coreId}" subagent.provider must be a non-empty string`)
-  }
-  if (typeof toolName !== 'string' || toolName.length === 0) {
-    throw new TypeError(`acp core "${coreId}" subagent.toolName must be a non-empty string`)
-  }
-  return Object.freeze({
-    coreId,
-    enabled,
-    provider,
-    displayName,
-    description,
-    tags: Object.freeze(tags),
-    allowedParentCores: Object.freeze(allowedParentCores),
-    permission,
-    selectorVisible,
-    toolName,
-    ...(model === undefined ? {} : { model }),
-    maxDepth: config.maxDepth ?? 'provider-managed',
-  })
 }
 
 /**
@@ -241,3 +177,5 @@ export function resolveAcpExtensions(core = {}) {
   }
   return { mcpServers, hooks }
 }
+
+export { normalizeSubagentProfile }
