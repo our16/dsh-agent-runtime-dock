@@ -73,6 +73,7 @@ export class AcpRuntimeContext {
     this.availableModels = Array.isArray(input.availableModels) ? input.availableModels : []
     this.currentModelId = input.currentModelId
     this.secrets = Array.isArray(input.secrets) ? input.secrets : []
+    this.appendRecord = undefined
     this.hooks = input.hooks ?? {}
     this.disposing = false
     this.disposed = false
@@ -100,6 +101,7 @@ export class AcpRuntimeContext {
       provider: this.coreId,
       model: 'acp',
       secrets: this.secrets,
+      ...(this.appendRecord === undefined ? {} : { appendRecord: this.appendRecord }),
     })
     this.adapter = new AcpEventAdapter({
       sessionId: this.dshSessionId,

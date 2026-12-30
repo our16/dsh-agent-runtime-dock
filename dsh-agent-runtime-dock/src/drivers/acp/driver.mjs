@@ -13,6 +13,7 @@ import { resolveAcpExtensions } from './profile.mjs'
 import { acpManifest, ACP_RUNTIME_ID, ACP_RUNTIME_KIND } from './capabilities.mjs'
 import { AcpRuntimeContext, AcpSessionRuntime } from './session.mjs'
 import { AcpHostToolBridge } from './host-tool-bridge.mjs'
+import { createPluginRecordAppender } from '../../session-store-host.mjs'
 import { AcpModelSelectionController, initialAcpModelSelection } from './model-selection.mjs'
 
 const DEFAULT_CWD = () => process.cwd()
@@ -200,6 +201,7 @@ export function buildAcpDriver(options = {}) {
       if (bridge !== undefined) bridge.nativeSessionId = opened.sessionId
       await copyResultModelState(context, opened.result)
       await applyConfigOptions(connection, opened.sessionId, core)
+      context.appendRecord = await createPluginRecordAppender(handle.agent.session)
       context.attachFacade(handle.agent)
       context.disposeAgent = () => handle.dispose()
       active.set(dshSessionId, context)
@@ -299,6 +301,7 @@ export function buildAcpDriver(options = {}) {
       if (bridge !== undefined) bridge.nativeSessionId = nativeSessionId
       await copyResultModelState(context, resumed.result)
       await applyConfigOptions(connection, nativeSessionId, core)
+      context.appendRecord = await createPluginRecordAppender(handle.agent.session)
       context.attachFacade(handle.agent)
       runtime.turnCounter = handle.agent.session.snapshotEvents().filter((event) => event.type === 'turn/start').length
       context.disposeAgent = () => handle.dispose()
