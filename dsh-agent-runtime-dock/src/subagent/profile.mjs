@@ -34,6 +34,18 @@ function normalizeStringArray(value, label, fallback) {
   return [...new Set(value)]
 }
 
+function normalizeTextList(value, label) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string') {
+    if (value.trim().length === 0) throw new TypeError(`${label} must be a non-empty string`)
+    return Object.freeze([value.trim()])
+  }
+  if (!Array.isArray(value) || value.length === 0 || value.some((item) => typeof item !== 'string' || item.trim().length === 0)) {
+    throw new TypeError(`${label} must be a non-empty string or array of non-empty strings`)
+  }
+  return Object.freeze([...new Set(value.map((item) => item.trim()))])
+}
+
 /**
  * Normalize a per-Core Subagent profile. Presence of an object/ture enables
  * the profile unless `enabled: false`; absence/false disables it.
@@ -58,6 +70,8 @@ export function normalizeSubagentProfile(raw, core = {}) {
     ?? coreId
   const description = optionalString(config.description, `core "${coreId}" subagent.description`)
     ?? `Delegate a task to ${displayName}.`
+  const whenToUse = normalizeTextList(config.whenToUse ?? config.recommendedFor, `core "${coreId}" subagent.whenToUse`)
+  const avoidWhen = normalizeTextList(config.avoidWhen, `core "${coreId}" subagent.avoidWhen`)
   const tags = normalizeStringArray(config.tags, `core "${coreId}" subagent.tags`, [])
   const model = optionalString(config.model, `core "${coreId}" subagent.model`)
   const allowedParentCores = normalizeStringArray(
@@ -84,6 +98,8 @@ export function normalizeSubagentProfile(raw, core = {}) {
     provider,
     displayName,
     description,
+    ...(whenToUse === undefined ? {} : { whenToUse }),
+    ...(avoidWhen === undefined ? {} : { avoidWhen }),
     tags: Object.freeze(tags),
     allowedParentCores: Object.freeze(allowedParentCores),
     permission,

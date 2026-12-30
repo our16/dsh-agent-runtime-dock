@@ -8,7 +8,7 @@ import { createAcpSubagentAdapter, mapAcpManagerResult } from '../../src/drivers
 import { normalizeSubagentProfile } from '../../src/subagent/profile.mjs'
 import { normalizeSubagentProfiles } from '../../src/subagent/profile.mjs'
 import { createCoreSubagentProvider, normalizeSubagentResult } from '../../src/subagent/provider.mjs'
-import { createCoreSelectorTool, selectorProfiles, resolveCoreSelection } from '../../src/subagent/selector.mjs'
+import { createCoreSelectorTool, selectorProfiles, selectorDescription, resolveCoreSelection } from '../../src/subagent/selector.mjs'
 import { attachSubagentCoreSelection } from '../../src/subagent/registration.mjs'
 
 const FAKE_AGENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../test-support/fake-acp-agent.mjs')
@@ -391,4 +391,32 @@ test('SubagentProfile normalizes custom provider, toolName, tags, hidden visibil
   assert.deepEqual(p.allowedParentCores, ['*'])
   assert.equal(p.maxDepth, 2)
   assert.equal(p.description, 'Delegate a task to X.')
+})
+
+
+test('selector description exposes clear Recommended when / Avoid when guidance per core', () => {
+  const guided = profile('core.review', {
+    description: 'Code review core.',
+    whenToUse: ['a change needs independent review', 'security-sensitive diff'],
+    avoidWhen: ['the task requires editing files'],
+  })
+  const fallback = profile('core.generic', { description: 'Generic fallback core.' })
+  const text = selectorDescription([guided, fallback])
+  assert.match(text, /Recommended when: a change needs independent review; security-sensitive diff/)
+  assert.match(text, /Avoid when: the task requires editing files/)
+  assert.match(text, /core\.review \(core\.review\): Code review core\./)
+  assert.match(text, /core\.generic \(core\.generic\): Generic fallback core\./)
+})
+
+test('SubagentProfile accepts recommendedFor/recommendedFor aliases and validates guidance', () => {
+  const p = normalizeSubagentProfile({
+    enabled: true,
+    description: 'Review.',
+    recommendedFor: 'reviewing code changes',
+    avoidWhen: ['writing code'],
+  }, { id: 'core.x' })
+  assert.deepEqual(p.whenToUse, ['reviewing code changes'])
+  assert.deepEqual(p.avoidWhen, ['writing code'])
+  assert.throws(() => normalizeSubagentProfile({ enabled: true, whenToUse: [] }, { id: 'core.x' }), /whenToUse/)
+  assert.throws(() => normalizeSubagentProfile({ enabled: true, avoidWhen: [''] }, { id: 'core.x' }), /avoidWhen/)
 })

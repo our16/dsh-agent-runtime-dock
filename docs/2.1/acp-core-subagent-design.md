@@ -452,7 +452,9 @@ Core 可以提供推荐默认值，但不能在运行时自我修改 Profile，�
 | `toolName` | 否 | 方式 A 的工具名；同作用域唯一 |
 | `selectorVisible` | 否 | 是否出现在 `subagent_core` 的 `core` 枚举中 |
 | `displayName` | 否 | 选择列表中的显示名 |
-| `description` | 是 | 场景说明，模型和用户可见 |
+| `description` | 是 | 一句话说明这个 Core 是什么 |
+| `whenToUse` | 建议 | 推荐选择该 Core 的任务场景（字符串或字符串数组）；会写入工具说明 |
+| `avoidWhen` | 否 | 不建议选择该 Core 的场景；会写入工具说明 |
 | `tags` | 否 | 场景标签，用于 UI/检索；不参与自动路由 |
 | `allowedParentCores` | 是 | 允许发起调用的父 Core 列表，包含 `native` |
 | `model` | 否 | DSH Model Resolver 可解析的模型选择 |
@@ -488,7 +490,12 @@ subagent:
   provider: core.acp.gemini
   selectorVisible: true
   displayName: Gemini
-  description: "适合代码审查、长文本分析和独立调查；不用于直接修改代码。"
+  description: "Gemini ACP Core"
+  whenToUse:
+    - "代码审查和长文本分析"
+    - "需要独立调查的只读任务"
+  avoidWhen:
+    - "需要直接修改代码的实现任务"
   tags:
     - review
     - analysis
@@ -510,7 +517,9 @@ subagent:
   provider: core.acp.qwen
   selectorVisible: true
   displayName: Qwen
-  description: "适合测试生成和批量文件检查。"
+  description: "Qwen ACP Core"
+  whenToUse:
+    - "测试生成和批量文件检查"
   allowedParentCores:
     - native
     - claude-sdk
@@ -819,8 +828,10 @@ Claude Code SDK 能力矩阵已对齐：ACP 在 session/events/tools/permissions
 ### 12.4 配置入口
 
 ```yaml
+subagentCoreSelection:
+  enabled: true          # 全局开关；false 时不注册 Core SubagentProvider 与选择工具
+  toolName: subagent_core
 acp:
-  selectorToolName: subagent_core
   cores:
     - id: acp.gemini
       displayName: Gemini (ACP)
@@ -837,7 +848,11 @@ acp:
       subagent:
         enabled: true
         provider: core.acp.gemini
-        description: "适合代码审查、长文本分析和独立调查。"
+        description: "Gemini ACP Core"
+        whenToUse:
+          - "代码审查和长文本分析"
+        avoidWhen:
+          - "直接修改代码"
         allowedParentCores: [native, claude-sdk, opencode-sdk]
         permission: inherit
 ```
@@ -848,6 +863,8 @@ acp:
 - ACP 更新到 canonical 映射、输入附件、模型映射、stdio MCP proxy：`test/drivers/acp-updates.test.mjs`、`test/drivers/acp-input.test.mjs`、`test/drivers/acp-mcp-proxy.test.mjs`
 - 真实 DSH 0.4 主机上的 ACP 主会话、工具投影、Host Tool Bridge、UserQuestions、模型/config、脱敏、取消、resume：`test/drivers/acp-driver.test.mjs`
 - Provider/Profile/Selector 与真实 DSH Provider 注册接缝：`test/subagent/core-subagent.test.mjs`、`test/subagent/plugin-subagent-registration.test.mjs`
+- 真实官方 `ctx.subagents` activation + 真实工具注册 + ACP provider：`test/subagent/real-dsh-subagent.test.mjs`
+- 可选真实 Pi E2E（Need `DSH_LIVE_PI_E2E=1` + Pi/pi-acp）：`test/subagent/live-pi-e2e.test.mjs`
 - ACP L3 能力 Profile 与 L3 推导：`test/drivers/acp-core.test.mjs`
 
 ### 12.6 Subagent 自选 Core 能力抽离

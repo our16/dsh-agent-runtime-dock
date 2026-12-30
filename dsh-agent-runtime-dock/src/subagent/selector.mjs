@@ -23,10 +23,19 @@ export function selectorProfiles(profiles, availableProvider) {
 }
 
 export function selectorDescription(profiles) {
-  const lines = profiles.map((profile) => `- ${profile.coreId} — ${profile.description}`)
-  return 'Delegate a task to one registered Agent Core. Choose the core that matches the task:\n'
+  const lines = profiles.map((profile) => {
+    const out = [`- ${profile.coreId} (${profile.displayName ?? profile.coreId}): ${profile.description}`]
+    if (Array.isArray(profile.whenToUse) && profile.whenToUse.length > 0) {
+      out.push(`  Recommended when: ${profile.whenToUse.join('; ')}`)
+    }
+    if (Array.isArray(profile.avoidWhen) && profile.avoidWhen.length > 0) {
+      out.push(`  Avoid when: ${profile.avoidWhen.join('; ')}`)
+    }
+    return out.join('\n')
+  })
+  return 'Delegate a task to one registered Agent Core. Pick the core whose "Recommended when" matches the task; do not use a core outside this list unless the user explicitly requested it.\n'
     + lines.join('\n')
-    + '\nThe chosen core runs the task once; this tool returns immediately and the official subagent runtime delivers the completion notice. Do not use a core outside this list.'
+    + '\nThe chosen core runs the task once; this tool returns immediately and the official subagent runtime delivers the completion notice.'
 }
 
 export function resolveCoreSelection(args, profiles, parentCore) {
@@ -93,7 +102,7 @@ export function createCoreSelectorTool(options) {
         type: 'string',
         required: true,
         enum: cores,
-        description: 'The Agent Core to run the task. Pick the core whose scenario matches the task.',
+        description: 'The Agent Core to run the task. Pick the core whose Recommended when / Avoid when guidance matches the task.',
       },
       name: {
         type: 'string',

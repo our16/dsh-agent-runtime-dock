@@ -126,3 +126,41 @@ dshTest('plugin does not overwrite an existing official provider with the same n
     await host.dispose()
   }
 })
+
+
+dshTest('subagentCoreSelection.enabled=false turns off both provider and selector registration', async () => {
+  const host = await createTestHost()
+  try {
+    const subagents = fakeSubagents()
+    host.ctx.provide('subagents', subagents)
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-acp-subagent-off-'))
+    const mounted = await host.mountPlugin({
+      acp: {
+        cores: [{
+          id: 'acp.test',
+          displayName: 'Fake ACP',
+          command: process.execPath,
+          args: [FAKE_AGENT],
+          subagent: {
+            enabled: true,
+            provider: 'core.acp.test',
+            description: 'Review and analysis.',
+            allowedParentCores: ['native'],
+          },
+        }],
+      },
+      subagentCoreSelection: { enabled: false },
+      management: {
+        stateFile: path.join(root, 'runtimes.json'),
+        autoDetectOnStart: false,
+        console: { enabled: false },
+      },
+    })
+    assert.equal(mounted.error, undefined, String(mounted.error?.stack ?? mounted.error))
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(subagents.providers.size, 0)
+    assert.equal(host.ctx.tools.get('subagent_core'), undefined)
+  } finally {
+    await host.dispose()
+  }
+})

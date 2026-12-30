@@ -186,6 +186,14 @@ export async function apply(ctx, config = {}) {
     // ACP Agent Cores: one shared ACP implementation, one Driver registration
     // per configured Core. Non-blank session switching is intentionally absent.
     const acpConfig = normalizeAcpConfig(config.acp)
+    const subagentSelectionConfig = config.subagentCoreSelection ?? {}
+    if (subagentSelectionConfig === null || typeof subagentSelectionConfig !== 'object' || Array.isArray(subagentSelectionConfig)) {
+      throw new TypeError('subagentCoreSelection config must be an object')
+    }
+    const subagentCoreSelectionEnabled = subagentSelectionConfig.enabled !== false
+    const selectorToolName = typeof subagentSelectionConfig.toolName === 'string' && subagentSelectionConfig.toolName.length > 0
+      ? subagentSelectionConfig.toolName
+      : acpConfig.selectorToolName
     for (const core of acpConfig.cores) {
       const acpManager = new AcpCoreManager(core, {
         onStderr: typeof config.acp?.onStderr === 'function' ? config.acp.onStderr : undefined,
@@ -215,7 +223,7 @@ export async function apply(ctx, config = {}) {
     }
 
     const attachCoreSubagentIntegration = async (subCtx = ctx) => {
-      if (acpCores.length === 0) return
+      if (!subagentCoreSelectionEnabled || acpCores.length === 0) return
       const subagents = subCtx?.subagents ?? subCtx?.get?.('subagents') ?? ctx.get?.('subagents') ?? ctx.subagents
       if (subagents === undefined || subagents === null || typeof subagents.registerProvider !== 'function') return
       let defineTool
@@ -242,11 +250,11 @@ export async function apply(ctx, config = {}) {
         tools: ctx.tools,
         defineTool,
         resolveParentCore,
-        toolName: acpConfig.selectorToolName,
+        toolName: selectorToolName,
         effectFor,
       })
     }
-    if (acpCores.length > 0) {
+    if (subagentCoreSelectionEnabled && acpCores.length > 0) {
       if (typeof ctx.inject === 'function') {
         try {
           ctx.inject(['subagents'], (subCtx) => {
