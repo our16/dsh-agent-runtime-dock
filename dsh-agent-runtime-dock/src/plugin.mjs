@@ -24,11 +24,17 @@ import { AgentRuntimeManager } from './management/manager.mjs'
 import { JsonRuntimeConfigStore, RuntimeRegistry } from './management/runtime-registry.mjs'
 import { SessionModelBindingStore } from './management/session-model-binding-store.mjs'
 import { createManagementConsole } from './management/console-server.mjs'
-import { createAgentRuntimeDockUiApi, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
+import { createAgentRuntimeDockUiApi, readUiConfig, seedDockFromUiConfig, UI_API_PREFIX, uiConfigPathFromStateFile } from './management/ui-api.mjs'
 import { createOpenCodeDriver, loadOpenCodeSdk } from './drivers/opencode/index.mjs'
 import { createClaudeDriver } from './drivers/claude/index.mjs'
-
-const { AgentLoop } = await importDshPackage('dsh-agent-loop')
+import { normalizeAcpConfig } from './drivers/acp/profile.mjs'
+import { AcpCoreManager } from './drivers/acp/manager.mjs'
+import { createAcpDriver } from './drivers/acp/driver.mjs'
+import { createAcpSubagentAdapter } from './drivers/acp/subagent-adapter.mjs'
+import { attachSubagentCoreSelection } from './subagent/registration.mjs'
+import { normalizeSubagentProfile } from './subagent/profile.mjs'
+import { createDriverSubagentAdapter } from './subagent/driver-adapter.mjs'
+import { installBootFactory } from './boot-factory.mjs'
 
 export const name = 'agent-runtime-dock'
 export const inject = Object.freeze([
@@ -42,7 +48,7 @@ export const inject = Object.freeze([
   'approval',
 ])
 
-export async function apply(ctx, config = {}) {
+export async function apply(ctx, config = {}, options = {}) {
   // Defense in depth for direct `./plugin` entry imports: never register any
   // service, driver, or factory on an unsupported DSH host.
   assertDshHostCompatible()
@@ -69,7 +75,14 @@ export async function apply(ctx, config = {}) {
   let startupDetection
   let openCodeDriver
   let claudeDriver
+  const acpCores = []
+  // The public entry installs this before importing this module. Direct
+  // callers of ./plugin still get the same boot-time waiting factory.
+  const boot = options.boot ?? installBootFactory(ctx)
+  const dockReady = boot.dockReady
   try {
+    const { AgentLoop } = await importDshPackage('dsh-agent-loop')
+    const { createUserMessage } = await importDshPackage('dsh-llm')
     capture = await captureAgentLoopFactory(ctx, AgentLoop, {
       loopConfig: { maxParallelToolCalls: config.maxParallelToolCalls ?? 1 },
       onEvent: (event, detail) => {
@@ -107,6 +120,14 @@ export async function apply(ctx, config = {}) {
         ? undefined
         : path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'agent-runtime-dock', 'runtimes.json')
     )
+    const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
+    const initialUiConfig = uiConfigPath === undefined ? {} : readUiConfig(uiConfigPath)
+    const subagentEnabledByDriver = new Map()
+    if (initialUiConfig.subagentEnabled !== null && typeof initialUiConfig.subagentEnabled === 'object' && !Array.isArray(initialUiConfig.subagentEnabled)) {
+      for (const [driverId, enabled] of Object.entries(initialUiConfig.subagentEnabled)) {
+        if (typeof driverId === 'string' && driverId.length > 0) subagentEnabledByDriver.set(driverId, enabled !== false)
+      }
+    }
     const runtimeRegistry = new RuntimeRegistry({
       configStore: stateFile === undefined ? undefined : new JsonRuntimeConfigStore(stateFile),
     })
@@ -177,9 +198,131 @@ export async function apply(ctx, config = {}) {
     dock.registerDriver(claudeDriver)
     ctx.effect(() => () => claudeDriver.dispose(), 'agentRuntimeDock.claudeDriver.dispose()')
 
+    const openCodeSubagentProfile = normalizeSubagentProfile(config.openCode?.subagent, {
+      id: openCodeDriverId,
+      displayName: openCodeDriver?.manifest?.displayName ?? 'OpenCode',
+    })
+    const claudeSubagentProfile = normalizeSubagentProfile(config.claude?.subagent, {
+      id: claudeDriverId,
+      displayName: claudeDriver?.manifest?.displayName ?? 'Claude Code',
+    })
+
+    // ACP Agent Cores: one shared ACP implementation, one Driver registration
+    // per configured Core. Non-blank session switching is intentionally absent.
+    const acpConfig = normalizeAcpConfig(config.acp)
+    const subagentSelectionConfig = config.subagentCoreSelection ?? {}
+    if (subagentSelectionConfig === null || typeof subagentSelectionConfig !== 'object' || Array.isArray(subagentSelectionConfig)) {
+      throw new TypeError('subagentCoreSelection config must be an object')
+    }
+    const subagentCoreSelectionEnabled = subagentSelectionConfig.enabled !== false
+    const selectorToolName = typeof subagentSelectionConfig.toolName === 'string' && subagentSelectionConfig.toolName.length > 0
+      ? subagentSelectionConfig.toolName
+      : acpConfig.selectorToolName
+    for (const core of acpConfig.cores) {
+      const acpManager = new AcpCoreManager(core, {
+        onStderr: typeof config.acp?.onStderr === 'function' ? config.acp.onStderr : undefined,
+        onConnectionExit: typeof config.acp?.onConnectionExit === 'function' ? config.acp.onConnectionExit : undefined,
+      })
+      const acpDriver = createAcpDriver({ core, manager: acpManager, loopCtx: ctx })
+      dock.registerDriver(acpDriver)
+      acpCores.push({ core, manager: acpManager, driver: acpDriver, profile: core.subagent })
+      ctx.effect(() => () => acpDriver.dispose(), `agentRuntimeDock.acpDriver.dispose(${core.id})`)
+      ctx.effect(() => () => acpManager.dispose(), `agentRuntimeDock.acpCore.dispose(${core.id})`)
+    }
+
+    const subagentEntries = acpCores.map((entry) => ({
+      coreId: entry.core.id,
+      profile: entry.profile,
+    }))
+    if (claudeSubagentProfile.enabled) {
+      subagentEntries.push({ coreId: claudeDriverId, profile: claudeSubagentProfile })
+    }
+    if (openCodeSubagentProfile.enabled) {
+      subagentEntries.push({ coreId: openCodeDriverId, profile: openCodeSubagentProfile })
+    }
+
+    const resolveParentCore = (parent) => {
+      try {
+        const id = parent?.id ?? parent?.session?.id
+        if (typeof id === 'string' && id.length > 0) {
+          const binding = dock.getBinding?.(id)
+          if (typeof binding === 'string' && binding.length > 0) {
+            return binding === nativeDriverId || binding === 'native' ? 'native' : binding
+          }
+        }
+        if (typeof parent?.driverId === 'string' && parent.driverId.length > 0) {
+          return parent.driverId === nativeDriverId || parent.driverId === 'native' ? 'native' : parent.driverId
+        }
+      } catch { /* unknown parent is denied by profile checks */ }
+      return undefined
+    }
+
+    let subagentController
+    const attachCoreSubagentIntegration = async (subCtx = ctx) => {
+      if (!subagentCoreSelectionEnabled || subagentEntries.length === 0) return
+      const subagents = subCtx?.subagents ?? subCtx?.get?.('subagents') ?? ctx.get?.('subagents') ?? ctx.subagents
+      if (subagents === undefined || subagents === null || typeof subagents.registerProvider !== 'function') return
+      let defineTool
+      try {
+        const tools = await importDshPackage('dsh-tools')
+        defineTool = tools?.defineTool
+      } catch { /* selector is optional; provider registration still works */ }
+      const effectFor = typeof subCtx?.effect === 'function' ? subCtx.effect.bind(subCtx) : ctx.effect.bind(ctx)
+      subagentController = attachSubagentCoreSelection({
+        entries: subagentEntries,
+        enabledFor: (entry) => subagentEnabledByDriver.get(entry.coreId) !== false,
+        adapterFor: (entry) => {
+          const owner = acpCores.find((item) => item.core.id === entry.coreId)
+          if (owner !== undefined) {
+            return createAcpSubagentAdapter({
+              manager: owner.manager,
+              approval: ctx.approval ?? ctx.get?.('approval'),
+              dshCtx: ctx,
+              executionMs: owner.core.timeouts?.executionMs,
+            })
+          }
+          if (entry.coreId === claudeDriverId) {
+            return createDriverSubagentAdapter({
+              driver: claudeDriver,
+              ctx,
+              manager,
+              createUserMessage,
+              driverId: claudeDriverId,
+            })
+          }
+          if (entry.coreId === openCodeDriverId) {
+            return createDriverSubagentAdapter({
+              driver: openCodeDriver,
+              ctx,
+              manager,
+              createUserMessage,
+              driverId: openCodeDriverId,
+            })
+          }
+          throw new Error(`no subagent adapter registered for core ${entry.coreId}`)
+        },
+        subagents,
+        tools: ctx.tools,
+        defineTool,
+        resolveParentCore,
+        toolName: selectorToolName,
+        effectFor,
+      })
+    }
+    if (subagentCoreSelectionEnabled && subagentEntries.length > 0) {
+      if (typeof ctx.inject === 'function') {
+        try {
+          ctx.inject(['subagents'], (subCtx) => {
+            void attachCoreSubagentIntegration(subCtx).catch(() => { /* optional integration */ })
+          })
+        } catch { /* optional */ }
+      } else {
+        void attachCoreSubagentIntegration(ctx).catch(() => { /* optional integration */ })
+      }
+    }
+
     // Native DSH UI backend. UI-owned selections persist next to the
     // management state file and are restored before the UI is served.
-    const uiConfigPath = stateFile === undefined ? undefined : uiConfigPathFromStateFile(stateFile)
     if (uiConfigPath !== undefined) {
       try { await seedDockFromUiConfig(dock, uiConfigPath) } catch { /* stale UI config must not break startup */ }
     }
@@ -229,10 +372,22 @@ export async function apply(ctx, config = {}) {
           const handler = createAgentRuntimeDockUiApi({
             dock, configPath: uiConfigPath, isBlank: sessionIsBlank, rebind: rebindBlankSession,
             onStateRequest: () => { if (openCodePrewarmEnabled) warmOpenCodeDetection() },
+            subagent: {
+              supported: () => new Set(subagentCoreSelectionEnabled ? subagentEntries.map((entry) => entry.coreId) : []),
+              isEnabled: (driverId) => subagentEnabledByDriver.get(driverId) !== false,
+              setEnabled: async (driverId, enabled) => {
+                subagentEnabledByDriver.set(driverId, enabled !== false)
+                subagentController?.setEnabled?.(driverId, enabled !== false)
+              },
+            },
             driverInstalled: async (drivers) => {
               const result = {}
               for (const driver of drivers) {
                 if (driver.id === 'native' || driver.runtimeKind === 'dsh-native') {
+                  result[driver.id] = true
+                  continue
+                }
+                if (driver.runtimeKind === 'acp') {
                   result[driver.id] = true
                   continue
                 }
@@ -298,9 +453,7 @@ export async function apply(ctx, config = {}) {
     // this cooperates with FactoryOwnership cleanup rather than racing it.
     ctx.effect(() => () => nativeDriver.dispose(), 'agentRuntimeDock.nativeDriver.dispose()')
 
-    // The Dock becomes the ONE factory on the host registry. This call
-    // registers its own Cordis effect on this plugin context.
-    ctx.agents.setFactory(dock)
+    // The boot factory is already installed on the host registry.
     dock.factoryAttached = true
 
     // Warm the embedded OpenCode SDK import in the background so the first
@@ -327,8 +480,12 @@ export async function apply(ctx, config = {}) {
       },
       'agentRuntimeDock.dispose()',
     )
+    // Publish the fully initialized Dock last so waiting/auto-resume calls only
+    // proceed after every startup effect is registered.
+    dockReady.resolve(dock)
     // Cordis treats a plugin apply() return value as an effect; return nothing.
   } catch (error) {
+    dockReady.reject(error)
     dock.factoryAttached = false
     try { await consoleHandle?.close?.() } catch { /* ignore */ }
     manager?.dispose()
@@ -338,6 +495,10 @@ export async function apply(ctx, config = {}) {
     }
     await Promise.resolve(openCodeDriver?.dispose?.()).catch(() => {})
     await Promise.resolve(claudeDriver?.dispose?.()).catch(() => {})
+    for (const entry of acpCores) {
+      try { await entry.driver.dispose() } catch { /* ignore */ }
+      try { await entry.manager.dispose() } catch { /* ignore */ }
+    }
     dock.dispose()
     throw error
   }

@@ -38,6 +38,16 @@ export const L3_NATIVE_REQUIREMENTS = Object.freeze([
   'uiActivityProjection',
 ])
 
+/**
+ * Runtime-native L3 profiles. The default profile is the historical Claude
+ * native surface (all six flags). A protocol runtime such as ACP declares its
+ * own applicable native surface; non-applicable flags remain explicitly false
+ * in the manifest and are never counted as supported.
+ */
+export const L3_NATIVE_PROFILES = Object.freeze({
+  acp: Object.freeze(['configSources', 'mcpServers', 'redaction', 'uiActivityProjection']),
+})
+
 export const DRIVER_HOST_PERMISSIONS = Object.freeze([
   'session.read',
   'session.appendKnown',
@@ -225,6 +235,7 @@ const CAPABILITY_SCHEMA = Object.freeze({
     mcpServers: 'boolean',
     redaction: 'boolean',
     uiActivityProjection: 'boolean',
+    profile: ['acp'],
   },
   interaction: {
     steerModes: ['none', 'current-turn', 'cross-turn'],
@@ -249,6 +260,7 @@ const OPTIONAL_CAPABILITY_FIELDS = new Set([
   'transcript.alignment', 'transcript.independentRebuild',
   'extension.hostToolBridge', 'extension.hooks',
   'extension.mcpServers', 'extension.plugins',
+  'native.profile',
 ])
 
 function isPlainObject(value) {
@@ -388,8 +400,12 @@ export function deriveCompatLevel(capabilities) {
     permissions?.callIdCorrelation === true &&
     permissions?.userQuestions === true
   if (!l2) return 'L1'
+  const profile = native?.profile
+  const requirements = (typeof profile === 'string' && L3_NATIVE_PROFILES[profile] !== undefined)
+    ? L3_NATIVE_PROFILES[profile]
+    : L3_NATIVE_REQUIREMENTS
   const l3Ready =
-    isPlainObject(native) && L3_NATIVE_REQUIREMENTS.every((field) => native[field] === true)
+    isPlainObject(native) && requirements.every((field) => native[field] === true)
   return l3Ready ? 'L3' : 'L2'
 }
 

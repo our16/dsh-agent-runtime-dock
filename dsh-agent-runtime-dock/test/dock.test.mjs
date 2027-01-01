@@ -361,9 +361,13 @@ test('case-06: Dock core is driver-agnostic and contains no direct host factory/
   const dockSource = fs.readFileSync(path.join(here, '..', 'src', 'dock.mjs'), 'utf8')
   const nativeSource = fs.readFileSync(path.join(here, '..', 'src', 'native-driver.mjs'), 'utf8')
   const pluginSource = fs.readFileSync(path.join(here, '..', 'src', 'plugin.mjs'), 'utf8')
+  const entrySource = fs.readFileSync(path.join(here, '..', 'src', 'index.mjs'), 'utf8')
+  const bootFactorySource = fs.readFileSync(path.join(here, '..', 'src', 'boot-factory.mjs'), 'utf8')
 
-  // Only the plugin entry registers the single host factory, and only once.
-  assert.equal((pluginSource.match(/ctx\.agents\.setFactory\(/g) ?? []).length, 1)
+  // Only the boot-factory helper registers the single host factory, and only once.
+  assert.equal((bootFactorySource.match(/ctx\.agents\.setFactory\(bootFactory\)/g) ?? []).length, 1)
+  assert.equal(pluginSource.includes('setFactory('), false)
+  assert.equal(entrySource.includes('setFactory('), false)
   assert.equal(dockSource.includes('setFactory('), false)
   assert.equal(nativeSource.includes('setFactory('), false)
   assert.equal(nativeSource.includes('ctx.agents'), false)

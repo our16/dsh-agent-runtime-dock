@@ -110,15 +110,20 @@ function assertKnownDriver(dock, driverId) {
   if (!known) throw codedError('DRIVER_UNKNOWN', `Driver "${driverId}" is not registered`)
 }
 
-export function persistUiConfig(dock, configPath) {
+export function persistUiConfig(dock, configPath, options = {}) {
   const sessionDrivers = {}
   if (dock.sessionDrivers && typeof dock.sessionDrivers.forEach === 'function') {
     for (const [key, value] of dock.sessionDrivers) sessionDrivers[key] = value
   }
+  const existing = readUiConfig(configPath)
+  const subagentEnabled = options.subagentEnabled ?? existing.subagentEnabled
   writeUiConfig(configPath, {
     version: UI_CONFIG_VERSION,
     defaultDriver: dock.getDefaultDriver?.() ?? null,
     sessionDrivers,
+    ...(subagentEnabled !== null && typeof subagentEnabled === 'object' && !Array.isArray(subagentEnabled)
+      ? { subagentEnabled }
+      : {}),
     updatedAt: new Date().toISOString(),
   })
 }
@@ -193,6 +198,26 @@ export async function setUiSessionDriver(dock, configPath, sessionId, driverId, 
   persistUiConfig(dock, configPath)
   if (typeof hooks.buildState === 'function') return await hooks.buildState(sessionId)
   return buildUiState(dock, sessionId)
+}
+
+export async function setUiSubagentEnabled(dock, configPath, driverId, enabled, hooks = {}) {
+  assertKnownDriver(dock, driverId)
+  const supported = hooks.subagent?.supported?.()
+  if (supported !== undefined && !supported.has(driverId)) {
+    throw codedError('UI_API_INVALID', `Driver "${driverId}" does not support subagent selection`)
+  }
+  const existing = readUiConfig(configPath)
+  const subagentEnabled = {
+    ...(existing.subagentEnabled !== null && typeof existing.subagentEnabled === 'object' && !Array.isArray(existing.subagentEnabled)
+      ? existing.subagentEnabled
+      : {}),
+    [driverId]: enabled !== false,
+  }
+  if (typeof hooks.subagent?.setEnabled === 'function') {
+    await hooks.subagent.setEnabled(driverId, enabled !== false)
+  }
+  persistUiConfig(dock, configPath, { subagentEnabled })
+  return subagentEnabled
 }
 
 function sendJson(res, status, body) {
@@ -428,8 +453,8 @@ function assertSameOriginJsonPost(req) {
 }
 
 /** HTTP handler for the `/agent-runtime-dock/api` prefix route. */
-export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest, driverInstalled }) {
-  const hooks = { isBlank, rebind, onStateRequest, driverInstalled }
+export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind, onStateRequest, driverInstalled, subagent }) {
+  const hooks = { isBlank, rebind, onStateRequest, driverInstalled, subagent }
   const stateFor = async (sessionId) => {
     let blank = false
     if (typeof isBlank === 'function' && typeof sessionId === 'string' && sessionId.length > 0) {
@@ -446,6 +471,19 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind,
           }))
         }
       } catch { /* runtime detection is optional for the settings view */ }
+    }
+    if (hooks.subagent !== undefined) {
+      try {
+        const supported = hooks.subagent.supported?.()
+        const supportedSet = supported instanceof Set ? supported : new Set(Array.isArray(supported) ? supported : [])
+        state.drivers = state.drivers.map((driver) => ({
+          ...driver,
+          subagentSupported: supportedSet.has(driver.id),
+          ...(supportedSet.has(driver.id)
+            ? { subagentEnabled: hooks.subagent.isEnabled?.(driver.id) !== false }
+            : {}),
+        }))
+      } catch { /* subagent switch state is optional */ }
     }
     return state
   }
@@ -471,6 +509,12 @@ export function createAgentRuntimeDockUiApi({ dock, configPath, isBlank, rebind,
       if (req.method === 'POST' && rest === 'session-driver') {
         const body = await readJsonBody(req)
         sendJson(res, 200, await setUiSessionDriver(dock, configPath, body.sessionId, body.driverId ?? null, { ...hooks, buildState: stateFor }))
+        return
+      }
+      if (req.method === 'POST' && rest === 'subagent-enabled') {
+        const body = await readJsonBody(req)
+        await setUiSubagentEnabled(dock, configPath, body.driverId, body.enabled !== false, { ...hooks })
+        sendJson(res, 200, await stateFor())
         return
       }
       sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'unknown agent-runtime-dock UI endpoint' } })

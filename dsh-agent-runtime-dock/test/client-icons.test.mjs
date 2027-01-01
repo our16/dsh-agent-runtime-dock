@@ -163,7 +163,7 @@ async function settle() {
   await new Promise((resolve) => setImmediate(resolve))
 }
 
-test('client icons: settings driver cards, session list and default picker keep labels and render inline brand SVGs', async () => {
+test('client icons: settings driver cards and default picker keep labels and render inline brand SVGs', async () => {
   const runtime = createMiniHookRuntime()
   const state = baseState({ sessionDrivers: { 'session-1': 'claude' } })
   const { slots } = mountClient({
@@ -186,14 +186,14 @@ test('client icons: settings driver cards, session list and default picker keep 
   assert.ok(textOfNode(trigger).includes('dsh'), 'trigger label must remain visible')
   assert.ok(textOfNode(trigger).includes('▾'), 'trigger chevron must remain')
   const icons = driverIcons(tree)
-  assert.equal(icons.length, 5, 'trigger, three driver cards and session list should show icons')
+  assert.equal(icons.length, 4, 'trigger and three driver cards should show icons')
   for (const icon of icons) {
     assert.equal(icon.props['aria-hidden'], true, 'every driver icon must be decorative')
     assert.equal(icon.props.viewBox, '0 0 24 24')
   }
   const keys = icons.map((icon) => icon.props['data-driver-icon'])
   assert.equal(keys.filter((key) => key === 'dsh').length, 2, 'dsh icon appears in trigger and native card')
-  assert.equal(keys.filter((key) => key === 'claude').length, 2, 'claude icon appears in card and session list')
+  assert.equal(keys.filter((key) => key === 'claude').length, 1, 'claude icon appears in its driver card')
   assert.equal(keys.filter((key) => key === 'opencode').length, 1)
   const iconFor = (key) => icons.find((icon) => icon.props['data-driver-icon'] === key)
   assert.equal(iconFor('dsh').props.fill, '#4D6BFE')
@@ -201,10 +201,7 @@ test('client icons: settings driver cards, session list and default picker keep 
   assert.equal(iconFor('opencode').props.fill, 'currentColor')
   assert.equal(walkNodes(iconFor('claude'), (node) => node.type === 'path')[0].props.d.startsWith('m4.7144 15.9555'), true)
   assert.equal(walkNodes(iconFor('opencode'), (node) => node.type === 'path')[0].props.d, 'M22 24H2V0h20zM17 4.8H7v14.4h10z')
-  const smallIcons = icons.filter((icon) => icon.props.width === 12)
-  assert.equal(smallIcons.length, 1, 'session driver list renders a smaller driver icon')
-  assert.equal(smallIcons[0].props['data-driver-icon'], 'claude')
-  assert.equal(walkNodes(tree, (node) => node.type === 'code' && textOfNode(node) === 'session-1').length, 1, 'session id must stay visible')
+  assert.equal(walkNodes(tree, (node) => node.type === 'code' && textOfNode(node) === 'session-1').length, 0, 'session driver selection list is no longer displayed')
   const text = textOfNode(tree)
   for (const label of ['dsh', 'claude', 'opencode']) assert.ok(text.includes(label), 'missing label ' + label)
   const installedDots = walkNodes(tree, (node) => node.props && node.props['data-driver-installed'] !== undefined)

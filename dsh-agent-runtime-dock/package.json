@@ -1,6 +1,6 @@
 {
   "name": "dsh-agent-runtime-dock",
-  "version": "2.0.5",
+  "version": "2.1.0",
   "description": "DeepSeek Harness 0.4 plugin for running Claude Code and OpenCode as session drivers alongside the native Agent Loop.",
   "icon": "./icon.svg",
   "type": "module",
@@ -38,6 +38,10 @@
     "./drivers/standard": "./src/drivers/standard-driver.mjs",
     "./drivers/opencode": "./src/drivers/opencode/index.mjs",
     "./drivers/claude": "./src/drivers/claude/index.mjs",
+    "./drivers/acp": "./src/drivers/acp/index.mjs",
+    "./drivers/acp/*": "./src/drivers/acp/*.mjs",
+    "./subagent": "./src/subagent/index.mjs",
+    "./subagent/*": "./src/subagent/*.mjs",
     "./runtime/external-agent-facade": "./src/runtime/external-agent-facade.mjs",
     "./runtime/*": "./src/runtime/*.mjs",
     "./dsh-compat": "./src/dsh-compat.mjs",

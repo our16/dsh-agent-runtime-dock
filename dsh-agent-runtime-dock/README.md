@@ -4,7 +4,7 @@
 
 DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
-> 当前版本：**2.0.5**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [2.0.2 验收报告](../docs/2.0.2/acceptance-report.md)。
+> 当前版本：**2.1.0**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [2.1 验证报告](../docs/2.1/subagent-core-selection-validation.md)。
 
 仓库：<https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm：<https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
@@ -21,6 +21,7 @@ DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入
 
 **已支持的能力**
 
+- **Subagent 自选 Core Loop（2.1.0）**：父会话（Native / Claude / OpenCode）可以通过 `subagent_core` 选择工具把子任务委托给其他已注册 Core（Claude Code / OpenCode），官方 `ctx.subagents` 负责 activation 生命周期、容量与完成通知；每个 Core 的场景说明（`whenToUse` / `avoidWhen`）写入工具描述，供模型显式选择，硬校验失败不自动换 Core。设置页驱动卡片提供「允许作为子代理」开关，支持父 Core 白名单 `allowedParentCores`。验证见 [2.1 验证报告](../docs/2.1/subagent-core-selection-validation.md)。
 - **2.0.5 更新**：新增 DSH 大鲸鱼领队 + 外部 Core 小鲸鱼漩涡插件图标；规则见 [图标更新指南](../docs/icon-update-guide.md)。
 - **2.0.2 更新**：Claude/OpenCode 运行时版本不强制校验（只要可调用）；设置页已注册驱动卡片显示绿/灰安装状态点。
 - **2.0.1 修复**：失败资源回收、rebind 下沉与回滚、控制台/UI API 安全、OpenCode 空白会话懒启动、Claude 任意 http(s) baseURL 请求 `/v1/messages`、未安装外部 CLI 的 OpenCode SDK 兜底。

@@ -6,10 +6,8 @@
  * from the persistence backend (or directly from SessionData).
  */
 
-import { importDshPackage } from './dsh-packages.mjs'
+import { resolveSessionStoreFor } from './session-store-host.mjs'
 import { SESSION_LINK_RECORD_TYPE, sessionLinkFromEvents } from './link.mjs'
-
-const { appendPluginRecord } = await importDshPackage('dsh-session-store')
 
 export class SessionLinkStore {
   /**
@@ -51,6 +49,7 @@ export class SessionLinkStore {
       throw new Error('cannot persist driver link: handle has no live session')
     }
     // appendPluginRecord snapshots JSON and validates the plugin record grammar.
-    appendPluginRecord(session, this.recordType, link)
+    const store = await resolveSessionStoreFor(session)
+    store.appendPluginRecord(session, this.recordType, link)
   }
 }

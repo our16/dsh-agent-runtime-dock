@@ -10,6 +10,7 @@
  */
 
 import { assertDshHostCompatible } from './dsh-compat.mjs'
+import { installBootFactory } from './boot-factory.mjs'
 
 export { AgentRuntimeDock, createAgentRuntimeDock } from './dock.mjs'
 export { DriverRegistry } from './registry.mjs'
@@ -65,6 +66,14 @@ export async function apply(ctx, config = {}) {
   // Strong host-version gate: refuse to even load the DSH-dependent plugin
   // module when the running host is outside the supported range.
   assertDshHostCompatible()
-  const plugin = await import('./plugin.mjs')
-  return plugin.apply(ctx, config)
+  // Install the factory synchronously before the dynamic import so DSH
+  // session auto-resume waits for the Dock instead of seeing an empty slot.
+  const boot = installBootFactory(ctx)
+  try {
+    const plugin = await import('./plugin.mjs')
+    return await plugin.apply(ctx, config, { boot })
+  } catch (error) {
+    boot.dockReady.reject(error)
+    throw error
+  }
 }
