@@ -52,6 +52,7 @@ DSH 0.4 只有**一个 `ctx.agents.setFactory()` 槽位**，且官方 `AgentLoop
 
 ## 当前进度
 
+- **2.1.0 — Subagent 自选 Core Loop（2027-01-01）**：父会话（Native / Claude / OpenCode）可以通过 `subagent_core` 选择工具把子任务委托给其他已注册 Core（Claude Code / OpenCode）；官方 `ctx.subagents` 负责 activation 生命周期、容量与完成通知，插件只提供 `CoreSubagentProvider` 适配与场景说明。父 Core 白名单、运行时「允许作为子代理」开关与启动期 boot factory 竞态修复随版本发布。ACP Core 适配代码为实验性（草案设计，仅在显式配置 `acp.cores` 时启用），不在本版本支持范围。验证见 [2.1 验证报告](./docs/2.1/subagent-core-selection-validation.md)。
 - **2.0.5 — 插件图标发布（2026-12-29）**：新增 256×256 SVG 插件图标（`dsh-agent-runtime-dock/icon.svg`）——中心为 DSH 蓝色大鲸鱼领队，外围是 Claude / OpenCode / Pi / 未来 Core 小鲸鱼漩涡队列，每条小鲸鱼带紧凑品牌徽标；`package.json` 暴露 `icon` / `./icon` 并将 `icon.svg` 纳入发布文件。更新规则见 [图标更新指南](./docs/icon-update-guide.md)。
 - **2.0.2 — 运行时版本放宽 + 驱动安装状态小点（2026-12-29）**：Claude Code / OpenCode 运行时版本不再按版本号强校验（DSH 宿主范围门禁保持）；OpenCode 接受任意可调用的 SDK/CLI 版本；设置页驱动卡片根据 CLI 发现结果显示绿/灰安装状态点。验证见 [2.0.2 验收报告](./docs/2.0.2/acceptance-report.md)。
 - **2.0.1 — 生命周期、安全、OpenCode 懒启动与 Claude baseURL 修复（2026-12-28）**：补齐失败资源回收、将空白会话 rebind 下沉到 Dock 并修复回滚；收紧控制台/UI API 安全；OpenCode 空白会话切换改为首条消息懒启动并刷新 Link；Claude 接受任意合法 http(s) baseURL，归一化尾部 `/v1`/`/v1/messages` 并请求 `<base>/v1/messages`；未安装外部 CLI 时 OpenCode 回退随包 `@opencode/sdk` 2.6.7。验证见 [2.0.1 验收报告](./docs/2.0.1/acceptance-report.md)。

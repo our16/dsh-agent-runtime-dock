@@ -4,7 +4,7 @@
 
 A DeepSeek Harness (DSH) 0.4 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
-> Current version: **2.0.5**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.0.2 acceptance report](../docs/2.0.2/acceptance-report.md) for verification and known limitations.
+> Current version: **2.1.0**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.1 validation report](../docs/2.1/subagent-core-selection-validation.md) for verification and known limitations.
 
 Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm: <https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
@@ -21,6 +21,7 @@ Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent
 
 **Capabilities**
 
+- **Subagent core-loop selection (2.1.0)**: parent sessions (Native / Claude / OpenCode) can delegate subtasks to other registered Agent Cores (Claude Code / OpenCode) via the `subagent_core` selector tool; the official `ctx.subagents` runtime owns activation lifecycle, capacity and completion notices. Per-core scenario guidance (`whenToUse` / `avoidWhen`) is compiled into the tool description for explicit model choice — hard-validation failures never auto-fallback to another core. Driver cards in Settings offer an "allow as subagent" switch, and parent-core allowlists (`allowedParentCores`) are enforced. See the [2.1 validation report](../docs/2.1/subagent-core-selection-validation.md).
 - **2.0.5 updates**: adds the plugin icon — a DSH whale leader with a swirling school of external Agent Core whales; see the [icon update guide](../docs/icon-update-guide.md).
 - **2.0.2 updates**: Claude/OpenCode runtime versions are not hard-gated (any callable runtime is accepted); registered driver cards show green/gray install dots.
 - **2.0.1 fixes**: failed resource cleanup, rebind moved into Dock with rollback, console/UI API hardening, lazy OpenCode host startup for blank sessions, Claude accepting any http(s) base URL and calling `/v1/messages`, and OpenCode falling back to the bundled SDK when no external CLI is installed.

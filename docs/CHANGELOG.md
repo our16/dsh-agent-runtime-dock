@@ -2,6 +2,18 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 2.1.0 — 2027-01-01
+
+2.1.0 为 Subagent 自选 Core Loop 版本：父会话可以把子任务显式委托给其他已注册 Agent Core（Claude Code / OpenCode），生命周期、容量与结果投递仍完全由官方 `ctx.subagents` 管理；插件只提供 Provider 适配与一个薄的选择工具。
+
+- **通用 Subagent Core 层**：新增 `src/subagent/`（`profile` / `provider` / `selector` / `registration` / `errors` / `driver-adapter`），与任何具体 Driver 解耦——新增一个可被 Subagent 选择的 Core 只需提供 `adapter.run({ request, profile, parentCore })`；通用测试不导入任何 ACP 模块，也不启动 ACP 进程。
+- **`subagent_core` 选择工具**：单一入口 + 每个 Core 的场景说明（`description` / `whenToUse` / `avoidWhen` / `selectorVisible`），在注册时编译进模型可见的工具 schema；`core` enum 只来自已启用且 Provider 已注册的 Profile。选择是模型显式决策：硬校验（Subagent 启用、父 Core 白名单、Provider 存在、可用性）失败返回明确错误，不自动换 Core、不自动回退。
+- **Claude / OpenCode 子代理接入**：driver-backed adapter 通过现有 Driver 创建短生命周期子 DSH Session（`origin: subagent`、`parentSession` 指向父会话），复用模型绑定、Host Tool Bridge、审批与 Transcript 投影，任务结束 dispose，不登记为官方 Subagent catalog 子会话；官方同名 Provider 优先，插件不覆盖已有注册。
+- **父 Core 白名单与运行时开关**：`allowedParentCores`（含 `native` 与通配符）校验发起会话的 Core，父 Core 未知时按不允许处理；`subagentCoreSelection.enabled` 全局开关；设置页每个支持子代理的驱动卡片提供「允许作为子代理」开关（持久化在 `ui-config.json` 的 `subagentEnabled`），运行时注销/恢复对应 Provider 并重建选择工具，已启动的 activation 不回溯；设置页状态改为默认 2 秒自动刷新。
+- **启动期竞态修复**：公开入口在动态导入 DSH 依赖插件前先同步安装 boot factory；`session-auto-resume` 在插件捕获官方 AgentLoop 期间调用 `ctx.agents.resume()` 不再得到 `no agent factory registered`。
+- **ACP Core（实验性，不在本版本支持范围）**：ACP Driver / CoreSubagentProvider 适配代码随包发布，仅在显式配置 `acp.cores` 时启用；ACP 设计文档仍为草案（[2.1 ACP 设计](./2.1/acp-core-subagent-design.md)）。本版本仅承诺通用 Subagent 自选 Core（Claude / OpenCode）。
+- **验证**：通用单元/契约测试 16/16；真实 DSH 0.4 宿主上的 generic、Claude（parent/target）、OpenCode（parent/target）E2E 全部通过；完整套件 531/532（1 个真实 Pi 模型测试需 `DSH_LIVE_PI_E2E=1` 显式开启，默认跳过）。详见 [2.1 验证报告](./2.1/subagent-core-selection-validation.md)。
+
 ## 2.0.5 — 2026-12-29
 
 2.0.5 为插件图标发布版本（2.0.2 之后的图标专项版本）：新增 DSH 大鲸鱼领队 + 外部 Agent Core 小鲸鱼漩涡 SVG 图标，并固化后续图标更新规则。
