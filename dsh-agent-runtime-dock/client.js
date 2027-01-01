@@ -269,6 +269,7 @@ window.__ModuleLoader__.load({
       tag: { display: 'inline-flex', alignItems: 'center', padding: '1px 7px', fontSize: '11px', borderRadius: '999px', border: '1px solid rgba(128,128,128,0.28)', opacity: 0.8 },
       tagLevel: { display: 'inline-flex', padding: '1px 7px', fontSize: '11px', borderRadius: '999px', border: '1px solid rgba(127,179,255,0.45)', color: '#8cb8ff' },
       countBadge: { fontSize: '11px', opacity: 0.6, padding: '1px 7px', borderRadius: '999px', border: '1px solid rgba(128,128,128,0.28)' },
+      builtinTag: { marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', padding: '1px 7px', fontSize: '11px', borderRadius: '999px', border: '1px solid rgba(128,128,128,0.28)', opacity: 0.75, whiteSpace: 'nowrap' },
       button: { alignSelf: 'flex-start', padding: '4px 12px', fontSize: '12px', borderRadius: '6px', cursor: 'pointer', background: 'transparent', color: 'inherit', border: '1px solid rgba(128,128,128,0.35)' },
       chip: { display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.2, color: 'inherit' },
       chipLabel: { opacity: 0.6, whiteSpace: 'nowrap', flexShrink: 0 },
@@ -354,7 +355,13 @@ window.__ModuleLoader__.load({
                       }),
                       '允许作为子代理',
                     )
-                  : null,
+                  : driver.runtimeKind === 'dsh-native'
+                    ? h('span', {
+                        'data-subagent-builtin': driver.id,
+                        title: '官方内置子代理（spawn / fork），始终可用，不可取消',
+                        style: styles.builtinTag,
+                      }, '内置子代理')
+                    : null,
               ),
               driver.versionSupport
                 ? h('div', { style: styles.settingHint, 'data-driver-version-support': driver.id },

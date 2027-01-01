@@ -665,7 +665,7 @@ test('client: SettingsSection auto-refreshes, hides session list, and toggles su
   const requests = []
   const state = () => ({
     drivers: [
-      { id: 'native', displayName: 'dsh', features: [] },
+      { id: 'native', displayName: 'dsh', runtimeKind: 'dsh-native', features: [] },
       { id: 'claude', displayName: 'Claude Code', features: [], subagentSupported: true, subagentEnabled: claudeEnabled },
     ],
     defaultDriver: 'native',
@@ -698,6 +698,11 @@ test('client: SettingsSection auto-refreshes, hides session list, and toggles su
   await flush()
   assert.ok(requests.length > before, 'automatic refresh must request state')
   tree = runtime.render(settings, {})
+  const builtin = walkNodes(tree, (node) => node.props && node.props['data-subagent-builtin'] === 'native')[0]
+  assert.ok(builtin, 'native driver must show a built-in subagent badge')
+  assert.equal(textOfNode(builtin), '内置子代理')
+  assert.equal(builtin.type, 'span', 'built-in badge must not be interactive')
+  assert.equal(walkNodes(tree, (node) => node.props && node.props['data-subagent-enabled'] === 'native').length, 0, 'native must not expose a cancellable subagent switch')
   const toggle = walkNodes(tree, (node) => node.props && node.props['data-subagent-enabled'] === 'claude')[0]
   assert.ok(toggle, 'supported driver must show a subagent switch')
   assert.equal(toggle.props.checked, true, 'subagent switch defaults on')
