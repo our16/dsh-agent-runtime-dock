@@ -4,7 +4,7 @@
 
 DeepSeek Harness (DSH) 0.4 的 Agent Runtime 插件：在同一个 DSH 会话入口中按会话选择 **DSH 原生**、**Claude Code** 或 **OpenCode** 驱动；模型配置与凭证仍由 DSH 统一提供。
 
-> 当前版本：**2.1.0**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [2.1 验证报告](../docs/2.1/subagent-core-selection-validation.md)。
+> 当前版本：**2.1.1**。变更见 [CHANGELOG](../docs/CHANGELOG.md)，验证与已知限制见 [2.1 验证报告](../docs/2.1/subagent-core-selection-validation.md)。
 
 仓库：<https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm：<https://www.npmjs.com/package/dsh-agent-runtime-dock>
 

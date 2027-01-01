@@ -92,9 +92,9 @@ Set-Location dsh-agent-runtime-dock
 
 ### 5.0 当前迭代基线（2027-01-01）
 
-- **当前发布版本：`dsh-agent-runtime-dock@2.1.0`**（npm `latest`；Subagent 自选 Core Loop 版本）。
-- **下一个版本从 `2.1.1` 开始**（按变更类型选择 PATCH/MINOR/MAJOR）；不要基于记忆或历史文档从 `2.0.x` 重新递增。
-- **已发布版本序列（截至 2027-01-01）**：`2.1.0`（Subagent 自选 Core Loop：Claude / OpenCode 作为子代理目标 + `subagent_core` 选择工具）← `2.0.5`（插件图标）← `2.0.2`（运行时版本放宽 + 驱动安装状态点）← `2.0.1`（生命周期/安全/OpenCode 懒启动/Claude baseURL）← `2.0.0`（DSH 0.4 适配）。`2.0.3`、`2.0.4` **从未发布**，不要回填或当作已发布版本。ACP Core 适配代码自 `2.1.0` 起随包发布但为**实验性**（草案设计，仅显式配置 `acp.cores` 时启用）；在其成为受支持能力之前，相关迭代按 MINOR 规划并单独承诺。
+- **当前发布版本：`dsh-agent-runtime-dock@2.1.1`**（npm `latest`；2.1.0 Subagent 自选 Core Loop 的设置页 native 内置子代理徽标补丁）。
+- **下一个版本从 `2.1.2` 开始**（按变更类型选择 PATCH/MINOR/MAJOR）；不要基于记忆或历史文档从 `2.0.x` 重新递增。
+- **已发布版本序列（截至 2027-01-01）**：`2.1.1`（native 内置子代理徽标）← `2.1.0`（Subagent 自选 Core Loop：Claude / OpenCode 作为子代理目标 + `subagent_core` 选择工具）← `2.0.5`（插件图标）← `2.0.2`（运行时版本放宽 + 驱动安装状态点）← `2.0.1`（生命周期/安全/OpenCode 懒启动/Claude baseURL）← `2.0.0`（DSH 0.4 适配）。`2.0.3`、`2.0.4` **从未发布**，不要回填或当作已发布版本。ACP Core 适配代码自 `2.1.0` 起随包发布但为**实验性**（草案设计，仅显式配置 `acp.cores` 时启用）；在其成为受支持能力之前，相关迭代按 MINOR 规划并单独承诺。
 - **每次跨版本升级前必须核对以下来源**，取“当前最高已发布版本 + 本次递增位”：
   1. `node -p "require('./dsh-agent-runtime-dock/package.json').version"`
   2. `docs/CHANGELOG.md` 最上方的 `## X.Y.Z — YYYY-MM-DD`

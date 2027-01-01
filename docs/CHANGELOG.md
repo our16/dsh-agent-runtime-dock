@@ -2,6 +2,13 @@
 
 本文件记录 `dsh-agent-runtime-dock` 的版本变更；各阶段设计、验收证据与测试明细统一保留在 `docs/` 下的对应报告中。
 
+## 2.1.1 — 2027-01-01
+
+2.1.1 为 2.1.0 的设置页 UI 补丁：明确 native (`dsh`) 驱动的内置子代理语义，避免与插件注册的 Core 开关混淆。
+
+- **设置页 native 驱动卡片**：显示非交互「内置子代理」徽标（提示：官方内置子代理 `spawn` / `fork`，始终可用、不可取消）。native 子代理由官方 `dsh-subagent-spawn-in-process` / `dsh-subagent-fork-in-process` 提供并随官方 `dsh-base` bundle 默认挂载；插件不为 native 注册 Provider，因此该卡片保持无开关是正确的所有权边界（设计决策 D6：不重复注册官方已有 Provider）。
+- **测试**：`test/management/console-ui.test.mjs` 覆盖 native 徽标渲染（非交互、无 `data-subagent-enabled` 开关）与 claude 开关行为回归。
+
 ## 2.1.0 — 2027-01-01
 
 2.1.0 为 Subagent 自选 Core Loop 版本：父会话可以把子任务显式委托给其他已注册 Agent Core（Claude Code / OpenCode），生命周期、容量与结果投递仍完全由官方 `ctx.subagents` 管理；插件只提供 Provider 适配与一个薄的选择工具。

@@ -4,7 +4,7 @@
 
 A DeepSeek Harness (DSH) 0.4 Agent Runtime plugin: choose **DSH Native**, **Claude Code** or **OpenCode** per DSH session, while models and credentials stay managed by DSH.
 
-> Current version: **2.1.0**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.1 validation report](../docs/2.1/subagent-core-selection-validation.md) for verification and known limitations.
+> Current version: **2.1.1**. See the [CHANGELOG](../docs/CHANGELOG.md) and the [2.1 validation report](../docs/2.1/subagent-core-selection-validation.md) for verification and known limitations.
 
 Repository: <https://github.com/our16/dsh-agent-runtime-dock/tree/main/dsh-agent-runtime-dock> · npm: <https://www.npmjs.com/package/dsh-agent-runtime-dock>
 
